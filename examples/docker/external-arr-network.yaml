@@ -1,0 +1,5 @@
+# Optional: join the existing private network where the four Arr containers run.
+networks:
+  media:
+    external: true
+    name: ${MEDIA_NETWORK_NAME:-media}

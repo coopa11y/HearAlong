@@ -1,0 +1,28 @@
+# Use after compose.example.yaml. See README.md for the host and provider paths.
+x-media-mappings: &media-mappings >-
+  [{"overlayPath":"/overlay/movies","normalPath":"/library-movies","canonicalPath":"${PROVIDER_MOVIES_PATH:-/library/movies}","companionCanonicalPath":"/companion-movies","companionPath":"/companion-movies","outputGroup":"Movies","mediaType":"movie"},{"overlayPath":"/overlay/tv","normalPath":"/library-tv","canonicalPath":"${PROVIDER_TV_PATH:-/library/tv}","companionCanonicalPath":"/companion-tv","companionPath":"/companion-tv","outputGroup":"TV","mediaType":"series"}]
+
+services:
+  hearalong:
+    volumes: &library-mounts
+      - "${MOVIES_HOST_PATH:?Set MOVIES_HOST_PATH}:/library-movies:ro"
+      - "${TV_HOST_PATH:?Set TV_HOST_PATH}:/library-tv:ro"
+      - "${COMPANION_MOVIES_HOST_PATH:?Set COMPANION_MOVIES_HOST_PATH}:/companion-movies:ro"
+      - "${COMPANION_TV_HOST_PATH:?Set COMPANION_TV_HOST_PATH}:/companion-tv:ro"
+  hearalong-decoder:
+    environment:
+      HEARALONG_DECODER_INPUT_ROOTS: /library-movies:/library-tv:/companion-movies:/companion-tv:/mnt/Aligned_Audio
+    volumes: *library-mounts
+  preparation-tools:
+    environment:
+      HEARALONG_PREPARATION_MAPPINGS: *media-mappings
+    volumes: *library-mounts
+  preparation-worker:
+    environment:
+      HEARALONG_PREPARATION_MAPPINGS: *media-mappings
+    volumes: *library-mounts
+  hearalong-arr-controller:
+    environment:
+      HEARALONG_PREPARATION_MAPPINGS: *media-mappings
+      HEARALONG_DECODER_PATHS: '{"/library-movies":"/library-movies","/library-tv":"/library-tv","/companion-movies":"/companion-movies","/companion-tv":"/companion-tv","/output":"/mnt/Aligned_Audio"}'
+    volumes: *library-mounts

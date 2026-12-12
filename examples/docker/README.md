@@ -1,0 +1,67 @@
+# Docker and Compose examples
+
+Run commands from the HearAlong repository root. Start with the [Docker quick start](../../docs/getting-started.md). The [base Compose file](../../compose.example.yaml) and [environment template](../../.env.example) are the shared starting point; the examples here are overrides, not separate installations.
+
+Do not commit your `.env` or private Compose overrides. If you add or remove an override, use the same project name and Compose file list for subsequent `up`, `logs`, and `down` commands.
+
+## Separate movie and TV libraries
+
+Use [split-libraries.yaml](split-libraries.yaml) when movies and television are stored separately, or when the optional Arr controller needs four distinct read-only roots. Add these settings to your existing `.env`, replacing the sample paths:
+
+```dotenv
+MOVIES_HOST_PATH=/srv/media/movies
+TV_HOST_PATH=/srv/media/tv
+COMPANION_MOVIES_HOST_PATH=/srv/companion/movies
+COMPANION_TV_HOST_PATH=/srv/companion/tv
+PROVIDER_MOVIES_PATH=/library/movies
+PROVIDER_TV_PATH=/library/tv
+```
+
+The four host paths are on the Docker server, not the browser device. The two provider paths must match what Emby or Jellyfin reports, even when it runs on another machine. Use absolute POSIX paths with no trailing slash, quotes, or backslashes in the provider paths.
+
+In **Admin settings → Media servers → Manage → Primary media folders**, map the movie provider path to `/library-movies` with aligned-audio group `Movies`, and the TV path to `/library-tv` with group `TV`. If using separate companion copies, pair those container roots with `/companion-movies` and `/companion-tv` under **Companion audio → Audio sources**. See [first-run setup](../../docs/getting-started.md#complete-first-run-setup).
+
+```sh
+docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml config --quiet
+docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml up -d --build hearalong preparation-worker
+```
+
+For [optional Arr searches](../../docs/arr-integration.md), add [external-arr-network.yaml](external-arr-network.yaml) if the Arr services are on an existing Docker network. Set `MEDIA_NETWORK_NAME` to that exact network. The override does not attach the main app, decoder, or preparation worker to Arr's network.
+
+## Run pinned images
+
+Use [pinned-images.yaml](pinned-images.yaml) when you have access to prebuilt images listed in a reviewed release's `image-pins.json`. Use the recorded `image@sha256:…` references, not local image IDs or moving tags:
+
+- Set `HEARALONG_APP_IMAGE` for the app and its required decoder.
+- Set `HEARALONG_WORKER_IMAGE` if starting the preparation monitor or manual worker.
+- Set `HEARALONG_CONTROLLER_IMAGE` if enabling the optional Arr controller.
+
+These values are complete image references from your release manifest. The Compose files do not assume a GitHub repository or package name, so the same installer works with private builds or a public release without changing the YAML.
+
+Authenticate if needed, then `docker pull` each exact reference before starting. Use the preflight launcher below; plain `docker compose config` does not verify that tags are digests. The launcher's `--check` checks the Compose pins without pulling. Before starting services, the launcher also checks the local HearAlong images for matching version and source-commit labels. Use the app and installed plugins from one manifest. The overrides remove builds and prevent implicit pulls. If Compose cannot read the `!reset` tags, update the Docker Compose v2 plugin.
+
+```sh
+node scripts/release/pinned-compose.mjs --check
+node scripts/release/pinned-compose.mjs
+```
+
+For optional services, pass `--preparation` and/or `--controller` to both commands. Use `--project-name`, `--env-file`, and repeatable `--compose-file` options to match your existing deployment. Subsequent Compose commands must use the same project and file list, including [pinned worker](pinned-worker.yaml) or [pinned controller](pinned-controller.yaml) when enabled. Before an update, keep the Compose files, image manifest, and configuration backup together. See [Recovery and rollback](../../docs/development/releases.md#recovery-and-rollback).
+
+With the launcher, `--env-file ./site.env` uses that file for both Compose interpolation and the app container's environment. To keep those separate, set `HEARALONG_ENV_FILE` to the absolute path of the app's environment file. When running plain `docker compose` instead of the launcher, set `HEARALONG_ENV_FILE` explicitly if the app should use a file other than `.env`.
+
+## Build the Dockerfiles from source
+
+The shipped Dockerfiles, including their pinned dependencies, are the build examples. Build from the repository root so each Dockerfile has the full source context:
+
+```sh
+version=$(node -p "require('./package.json').version")
+docker build --build-arg VERSION="$version" -t "hearalong:$version" .
+docker build --build-arg VERSION="$version" -f ops/preparation/Dockerfile -t "hearalong-worker:$version" .
+docker build --build-arg VERSION="$version" -f ops/preparation/Controller.Dockerfile -t "hearalong-controller:$version" .
+```
+
+- [App and decoder Dockerfile](../../Dockerfile): one image, two services. Compose starts the decoder on a private Unix socket with no network.
+- [Companion preparation worker Dockerfile](../../ops/preparation/Dockerfile): optional audio preparation with no network at runtime.
+- [Arr controller Dockerfile](../../ops/preparation/Controller.Dockerfile): optional search and import handoff, off by default.
+
+Do not start just the application image with `docker run` and no decoder. Use Compose to give both services the socket and matching read-only media paths. See [architecture](../../docs/reference/architecture.md) and [release verification](../../docs/development/releases.md) for details.

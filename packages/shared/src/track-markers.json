@@ -1,0 +1,13 @@
+{
+  "descriptionPattern": "\\b(?:audio[ -]+description|descriptive[ -]+audio|audio[ -]+descriptive|audio[ -]+descripci[oó]n|audiodescripci[oó]n|audiodeskription|audiodescription|aud[ií]odescri[cç][aã]o|ad)\\b",
+  "examples": [
+    { "title": "Spanish", "flagged": true, "described": true },
+    { "title": "Audiodescripción", "flagged": false, "described": true },
+    { "title": "AUDIODESCRIPCIÓN", "flagged": false, "described": true },
+    { "title": "Deutsch Audiodeskription", "flagged": false, "described": true },
+    { "title": "Narration", "flagged": false, "described": false },
+    { "title": "Director Commentary", "flagged": false, "described": false },
+    { "title": "English [AD]", "flagged": false, "described": true },
+    { "title": "Adventure", "flagged": false, "described": false }
+  ]
+}

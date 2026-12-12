@@ -1,0 +1,366 @@
+name: Verify images
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      refresh_images:
+        type: boolean
+        default: false
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Resolve release version
+        id: meta
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Resolve release image packages
+        if: inputs.publish
+        id: images
+        env:
+          HEARALONG_REPOSITORY_PRIVATE: ${{ github.event.repository.private == true }}
+          HEARALONG_PUBLISH_IMAGES: ${{ vars.HEARALONG_PUBLISH_IMAGES }}
+          HEARALONG_IMAGE_NAMESPACE: ${{ vars.HEARALONG_IMAGE_NAMESPACE }}
+          HEARALONG_APP_IMAGE_NAME: ${{ vars.HEARALONG_APP_IMAGE_NAME }}
+          HEARALONG_WORKER_IMAGE_NAME: ${{ vars.HEARALONG_WORKER_IMAGE_NAME }}
+          HEARALONG_CONTROLLER_IMAGE_NAME: ${{ vars.HEARALONG_CONTROLLER_IMAGE_NAME }}
+        run: node scripts/release/image-targets.mjs publish >> "$GITHUB_OUTPUT"
+      - name: Require the public release tag to match this commit
+        if: inputs.publish && github.event.repository.private != true
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash scripts/release/verify-release-tag.sh
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.15.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level low
+      - run: node scripts/release/check-python-advisories.mjs
+      - run: pnpm lint
+      - run: node scripts/generate-language-aliases.mjs --check
+      - run: pnpm docs:check
+      - run: pnpm docs:check-compose
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes
+          -r ops/preparation/policy-wheels-linux-amd64-cp315.lock
+      - run: python -m unittest discover -s scripts/release -p 'test_*.py'
+      - run: python -m unittest discover -s ops/preparation -p 'test_*.py'
+      - run: python -m unittest discover -s test/fixtures/emby -p 'test_*.py'
+      - run: pnpm build
+      - run: node test/smoke/smoke-built-server.mjs
+      - run: pnpm test:tooling
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+        with:
+          driver: docker-container
+      - name: Build the versioned application image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: hearalong:test
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            HEARALONG_DOCS_SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            HEARALONG_DOCS_SOURCE_REVISION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=app
+          cache-to: ${{ inputs.publish && 'type=gha,scope=app,mode=max,ignore-error=true' || '' }}
+          pull: ${{ inputs.refresh_images }}
+          no-cache: ${{ inputs.refresh_images }}
+
+      - name: Verify bundled browser notices in the final app image
+        run: node test/smoke/check-browser-notices.mjs --image hearalong:test
+
+      - name: Build the versioned preparation worker
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ops/preparation/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: hearalong-worker:test
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=worker
+          cache-to: ${{ inputs.publish && 'type=gha,scope=worker,mode=max,ignore-error=true' || '' }}
+          pull: ${{ inputs.refresh_images }}
+          no-cache: ${{ inputs.refresh_images }}
+
+      - name: Build the installed engine test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ops/preparation/Dockerfile
+          target: engine-test
+          platforms: linux/amd64
+          load: true
+          tags: hearalong-engine-test:ci
+          cache-from: type=gha,scope=worker
+      - name: Run the full bundled companion engine suite
+        run: docker run --rm --network none --cpus 2 --memory 4g hearalong-engine-test:ci
+      - name: Build the isolated FFmpeg toolchain for scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ops/preparation/Dockerfile
+          target: ffmpeg-build
+          platforms: linux/amd64
+          load: true
+          tags: hearalong-ffmpeg-builder:ci
+          cache-from: type=gha,scope=worker
+      - name: Check for fixable serious advisories in the FFmpeg toolchain
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong-ffmpeg-builder:ci
+          scanners: vuln
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+      - name: Build the isolated Arr controller
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ops/preparation/Controller.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: hearalong-controller:test
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=controller
+          cache-to: ${{ inputs.publish && 'type=gha,scope=controller,mode=max,ignore-error=true' || '' }}
+          pull: ${{ inputs.refresh_images }}
+          no-cache: ${{ inputs.refresh_images }}
+      - name: Verify candidate images belong to one release
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_REVISION: ${{ github.sha }}
+          EXPECTED_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: node scripts/release/image-release.mjs hearalong:test hearalong-worker:test hearalong-controller:test
+      - name: Verify the shared alias snapshot against production ICU
+        run: >-
+          docker run --rm --network none --entrypoint node
+          --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/generate-language-aliases.mjs,target=/check/scripts/generate-language-aliases.mjs,readonly"
+          --mount "type=bind,source=$GITHUB_WORKSPACE/packages/shared/src/language-aliases.json,target=/check/packages/shared/src/language-aliases.json,readonly"
+          hearalong:test /check/scripts/generate-language-aliases.mjs --check-runtime
+      - name: Free runner disk space for disposable provider tests
+        env:
+          CI_BUILDER: ${{ steps.buildx.outputs.name }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          [[ "$CI_BUILDER" =~ ^builder-[a-f0-9-]+$ ]]
+          # The three release images are already loaded into Docker. Only
+          # discard this job's test-only tags and its dedicated builder cache.
+          docker image rm hearalong-engine-test:ci hearalong-ffmpeg-builder:ci
+          docker buildx prune --builder "$CI_BUILDER" --force --all
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          df -h "$docker_root"
+          free_kib=$(df -Pk "$docker_root" | awk 'NR==2 {print $4}')
+          if (( free_kib < 4 * 1024 * 1024 )); then
+            echo "::error::Jellyfin requires at least 4 GiB free on the Docker runner filesystem."
+            exit 1
+          fi
+      - name: Verify disposable Jellyfin setup and restart
+        run: bash test/smoke/run-jellyfin-smoke.sh hearalong:test
+      - name: Verify plugin lifecycle and shared policy mounts
+        run: node test/smoke/smoke-plugin-images.mjs
+      - name: Verify that the controller cannot execute a media decoder
+        run: >-
+          docker run --rm --network none --entrypoint sh hearalong-controller:test -ec
+          'for tool in ffmpeg ffprobe hearalong-companion; do test -z "$(command -v "$tool")"; done'
+      - name: Verify that the isolated worker supports surround audio output
+        run: docker run --rm --network none --entrypoint ffmpeg hearalong-worker:test -v error -f lavfi -i 'aevalsrc=0|0|0|0|0|0:s=48000:c=5.1' -t 0.2 -c:a ac3 -f matroska -y /tmp/surround.mka
+      - name: Verify the SoundFile library loaded by the worker
+        run: >-
+          docker run --rm --network none
+          --mount "type=bind,source=$GITHUB_WORKSPACE/ops/preparation/verify-native-sndfile.py,target=/tmp/verify-native-sndfile.py,readonly"
+          --entrypoint python hearalong-worker:test /tmp/verify-native-sndfile.py
+      - name: Verify the production artifact inventory
+        run: |
+          docker run --rm --network none --entrypoint sh hearalong:test -ec '
+            test -z "$(command -v npm)"
+            test ! -e /app/server/src && test ! -e /app/server/vitest.config.ts
+            test -z "$(find /app/server/dist -name "*.test.js" -print)"
+            test -z "$(find /app/web -name "*.map" -print)"
+          '
+          docker run --rm --network none --entrypoint sh hearalong-controller:test -ec '
+            test -z "$(find /opt/hearalong -name "test_*.py" -print)"
+          '
+          docker run --rm --network none --entrypoint sh hearalong-worker:test -ec '
+            test -f /opt/companion-engine/ENGINE_ORIGIN_COMMIT
+            test ! -e /opt/engine-test-python
+            for path in /opt/companion-engine/src /opt/companion-engine/tests /opt/companion-engine/tools /opt/hearalong/synthetic_prepare_test.py /opt/hearalong/verify-native-sndfile.py; do
+              test ! -e "$path"
+            done
+            for file in arr_client arr_settings arr_topology companion_search search_journal; do
+              test ! -e "/opt/hearalong/$file.py"
+            done
+          '
+          worker_python=$(docker run --rm --network none --entrypoint python hearalong-worker:test --version)
+          controller_python=$(docker run --rm --network none --entrypoint python hearalong-controller:test --version)
+          test "$worker_python" = "$controller_python"
+      - name: Record resolved package and native component inventories
+        run: |
+          docker run --rm --network none --entrypoint sh hearalong:test -ec '
+            apk info -v
+            node -p "JSON.stringify(process.versions)"
+            ffmpeg -version
+          ' > app-packages.txt
+          docker run --rm --network none --entrypoint sh hearalong-controller:test -ec '
+            apk info -v
+            python --version
+            python -c "import ssl; print(ssl.OPENSSL_VERSION)"
+          ' > controller-packages.txt
+          docker run --rm --network none --entrypoint sh hearalong-worker:test -ec '
+            apk info -v
+            python --version
+            python -c "import ssl; print(ssl.OPENSSL_VERSION)"
+            cat /opt/companion-engine/ENGINE_ORIGIN_COMMIT /opt/ffmpeg/SOURCE_SHA256 /licenses/libsndfile/REVISION
+            sha256sum /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe
+            find /opt/venv -name hearalong-native.sha256 -exec cat {} \;
+          ' > worker-packages.txt
+      - name: Retain package and native component inventories
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-inventories-${{ github.sha }}-${{ github.run_attempt }}
+          path: '*-packages.txt'
+      - name: Verify synthetic companion preparation
+        shell: bash
+        run: |
+          for mode in description regular; do
+            regular=0
+            if [ "$mode" = regular ]; then regular=1; fi
+            log="$RUNNER_TEMP/worker-$mode-receipt.log"
+            docker run --rm --network none --cpus 2 --memory 3g -e HEARALONG_PREPARATION_THREADS=2 \
+              -e PYTHONPATH=/opt/hearalong -e "HEARALONG_SYNTHETIC_REGULAR_AUDIO=$regular" \
+              --mount "type=bind,source=$GITHUB_WORKSPACE/test/smoke/synthetic_prepare_test.py,target=/tmp/synthetic_prepare_test.py,readonly" \
+              --entrypoint python hearalong-worker:test /tmp/synthetic_prepare_test.py | tee "$log"
+            node test/smoke/check-worker-receipt.mjs "$log"
+          done
+      - name: Inventory all application image advisories
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong:test
+          scanners: vuln
+          ignore-unfixed: false
+          format: json
+          output: app-advisories.json
+          exit-code: 0
+      - name: Inventory all preparation worker image advisories
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong-worker:test
+          scanners: vuln
+          ignore-unfixed: false
+          format: json
+          output: worker-advisories.json
+          exit-code: 0
+      - name: Inventory all Arr controller image advisories
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong-controller:test
+          scanners: vuln
+          ignore-unfixed: false
+          format: json
+          output: controller-advisories.json
+          exit-code: 0
+      - name: Summarize the complete inventory
+        env: &candidate_images
+          APP_IMAGE: hearalong:test
+          WORKER_IMAGE: hearalong-worker:test
+          CONTROLLER_IMAGE: hearalong-controller:test
+        run: node scripts/release/image-advisories.mjs
+      - name: Retain unfiltered image advisories even when the release gate fails
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-advisories-${{ github.sha }}-${{ github.run_attempt }}
+          path: '*-advisories.json'
+          retention-days: 90
+          if-no-files-found: warn
+      - name: Scan application image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong:test
+          scanners: vuln,secret
+          ignore-unfixed: true
+          exit-code: 1
+      - name: Scan preparation worker image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong-worker:test
+          scanners: vuln,secret
+          ignore-unfixed: true
+          exit-code: 1
+      - name: Scan Arr controller image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          version: v0.77.0
+          image-ref: hearalong-controller:test
+          scanners: vuln,secret
+          ignore-unfixed: true
+          exit-code: 1
+
+      - name: Hold release for unresolved high or critical image advisories
+        if: inputs.publish
+        env: *candidate_images
+        run: node scripts/release/image-advisories.mjs --gate
+
+      - name: Publish the exact tested images and record digest pins
+        if: inputs.publish
+        env:
+          APP: ${{ steps.images.outputs.app }}
+          WORKER: ${{ steps.images.outputs.worker }}
+          CONTROLLER: ${{ steps.images.outputs.controller }}
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main && test "$GITHUB_EVENT_NAME" = workflow_dispatch || exit 1
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          bash scripts/release/publish-images.sh
+
+      - name: Retain digest manifest
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hearalong-pins-${{ github.sha }}
+          path: image-pins.json
+          retention-days: 30
+          if-no-files-found: error

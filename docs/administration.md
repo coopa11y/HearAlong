@@ -1,0 +1,168 @@
+# Administration
+
+This guide covers routine operation after setup is complete.
+
+## Health and logs
+
+Open **Admin settings → Diagnostics**. Use **Run check** in an individual row or select **Run all checks** above the table. Read **Status** and **Last run** for the outcome and timestamp. If a check needs attention, the row provides a next step. Optional services that are not in use are not treated as failures. Use **Copy support summary** to share completed checks without credentials, addresses, server or library names, or media paths. See the [Troubleshooting guide](troubleshooting.md#check-the-browser-or-the-installation) for listener and browser checks.
+
+Check container state and recent logs:
+
+```powershell
+docker compose -f compose.example.yaml ps
+docker compose -f compose.example.yaml logs --tail 200 hearalong
+```
+
+Check `http://localhost:8097/api/health` from the Docker host (adjust the port if you changed it). This Docker health check returns `setup-required` before setup, `ok` when the app and decoder are available, or HTTP 503 if the decoder is unavailable. An offline media server does not make HearAlong itself unhealthy. An authenticated administrator can test the connection from its Settings row or query `/api/media-server/health` for the original server and append `?server=<connection-id>` for an additional server. Do not publish diagnostics that contain private library names or paths.
+
+For media preparation, inspect the status shown in Settings before using worker logs. The interface intentionally summarizes work without exposing filesystem paths.
+
+## Back up
+
+Stop the core service before taking a filesystem-level backup of its persistent configuration:
+
+```powershell
+docker compose -f compose.example.yaml stop hearalong
+```
+
+Copy the entire `/config` mount, not selected files. On a Linux or Unraid shell, this works with the default named volume as well as a host directory:
+
+```sh
+umask 077
+mkdir -p "$HOME/private-hearalong-backups"
+archive="$HOME/private-hearalong-backups/hearalong-config-$(date +%Y%m%d-%H%M%S).tar"
+(set -C; docker compose -f compose.example.yaml run --rm --no-deps -T --entrypoint tar hearalong -C /config -cf - . > "$archive") &&
+  tar -tf "$archive"
+```
+
+Use an appropriate private backup destination outside the repository. If you use Compose overrides, include the same file list and project name or you can back up the wrong volume. Once the archive is readable, restart:
+
+```powershell
+docker compose -f compose.example.yaml start hearalong
+```
+
+The configuration directory contains `setup-state.json` (the current atomic configuration and secret generation), a setup-initialized marker, the account database (`accounts.sqlite`, including personal preferences and listening history), and the rebuildable library catalog. Back up the directory while the service is stopped and protect it like an API key. Do not delete the account database to refresh the catalog. Back up prepared audio and worker state separately.
+
+For installations using optional preparation or Arr integration, back up the worker policy and aligned audio if you need to restore them without reprocessing. Keep the Arr search journal if you use it: losing the journal loses deduplication history. Back up the controller-only `arr-active` volume separately, as it contains credentials. Stop the relevant services before copying writable state. Keep both source libraries.
+
+## Update
+
+1. Read the release notes for the version you intend to install.
+2. Back up `/config`.
+3. Choose the intended tagged source release or its exact published image digests.
+4. Recreate the enabled services using the same Compose files. For prebuilt images, follow the [pinned image example](../examples/docker/README.md#run-pinned-images).
+5. Check health, Settings, one Browse refresh, and one short playback session.
+
+```powershell
+git fetch --tags
+git checkout vX.Y.Z
+docker compose -f compose.example.yaml up -d --build hearalong
+```
+
+If you use preparation or the Arr controller, also update those enabled services using your normal overrides and profiles. Avoid tracking the moving `main` branch on an unattended production server.
+
+## Restore
+
+An older archive cannot say which passwords, sessions, administrators, linked profiles, or device grants were revoked after it was created. **Do not boot HearAlong from an extracted archive.** The offline restore guard keeps the new volume offline until access has been reconciled.
+
+Stop the app and any enabled preparation worker and Arr controller. Keep the original config volume intact. Create a new empty, private configuration directory owned by the app user (UID and GID 1000 in the supplied image). Use the same Compose project name and overrides so the commands refer to that installation:
+
+```bash
+compose=(docker compose -f compose.example.yaml)
+"${compose[@]}" stop hearalong || exit 1
+# Also stop preparation-worker and hearalong-arr-controller if enabled.
+export HEARALONG_CONFIG_PATH=/absolute/path/to/new-config
+archive=/absolute/path/to/trusted-config-backup.tar
+recovery=( "${compose[@]}" run --rm --no-deps -T --entrypoint node hearalong dist/setup/recover-owner.js )
+"${recovery[@]}" --begin-restore || exit 1
+"${compose[@]}" run --rm --no-deps -T --entrypoint tar hearalong \
+  -x -f - -C /config --exclude='./.hearalong-runtime.sqlite*' --exclude='./.hearalong-restore-pending' \
+  < "$archive" || exit 1
+"${recovery[@]}" --review || exit 1
+```
+
+Review the archived accounts, profiles and device grants. If you keep the review, store it privately. Choose an owner password different from the one in the backup. If finalization is interrupted, keep the app stopped and retry with a fresh password. If extraction was interrupted, start again in a separate empty volume.
+
+```bash
+IFS= read -r -s -p "New owner password: " hearalong_new_password
+printf '\n'
+if ! printf '%s\n' "$hearalong_new_password" | "${recovery[@]}" --finish-restore; then
+  unset hearalong_new_password
+  printf 'Restore was not opened. Keep services stopped.\n' >&2
+  exit 1
+fi
+unset hearalong_new_password
+"${recovery[@]}" --review || exit 1
+"${compose[@]}" up -d hearalong
+```
+
+Persist the new config path in your deployment environment. Sign in as owner with the new password. Restoring preserves saved media-server connections, preferences and listening history, but clears every old session and delegated grant, disables managed accounts, and invalidates their archived passwords. Issue fresh passwords, reenable only approved accounts, and explicitly relink profiles or devices. Reconfirm archived media-server credentials and paths, verify playback, and review automation before restarting optional services.
+
+The library catalog is rebuildable. If only `library.sqlite` is damaged, stop the service, preserve the file for diagnosis, remove it from the active configuration directory, and run a library refresh after restart.
+
+### Recover owner access
+
+If the owner forgot their password but the installation is intact, stop HearAlong and run the normal app image with the **active** configuration volume mounted. Use `node dist/setup/recover-owner.js --reset-owner` and supply the new password through private standard input. For example, from Bash in your Compose project directory:
+
+```bash
+compose=(docker compose -f compose.example.yaml)
+# Include your normal -p project and -f override.yaml options in the array above.
+"${compose[@]}" stop hearalong || exit 1
+IFS= read -r -s -p "New owner password: " hearalong_new_password
+printf '\n'
+if printf '%s\n' "$hearalong_new_password" |
+  "${compose[@]}" run --rm --no-deps -T --entrypoint node hearalong dist/setup/recover-owner.js --reset-owner; then
+  unset hearalong_new_password
+  "${compose[@]}" up -d hearalong
+else
+  unset hearalong_new_password
+  printf 'Recovery failed; HearAlong was not restarted.\n' >&2
+fi
+```
+
+Check that the reset succeeded before restarting. Only the owner is signed out. Active connections, keys, paths, automation settings, managed accounts, listener grants, and other users' sessions are preserved. The command refuses unclaimed or damaged state; do not use a backup for a routine password reset.
+
+If initialized owner state is missing or invalid, HearAlong does not issue a fresh claim code or silently restore a password from backup. Stop HearAlong, the preparation worker, and the Arr controller if enabled. Use the same Compose file list and project for all operations. Mount a separate trusted backup directory read-only and run `node dist/setup/recover-owner.js /backup` in the app image with the active configuration volume mounted. Provide a fresh owner password through private standard input, never as an argument or shell history entry. Recovery revokes all sessions and atomically saves the restored configuration with the new owner password. If interrupted or unsuccessful, leave the services stopped and retry using the same trusted backup; restart only after success. The Compose search opt-in is separate: leave it off until you verify access and the Arr bindings. Use `--review` to inspect the account database without modifying it.
+
+## Change configuration
+
+Use **Settings** for deployment configuration and the all-server library refresh schedule. Use **Server activity** for individual provider health and refreshes, worker heartbeat and retries, inventory findings, and explicitly requested searches. Settings tabs retain edits while you switch between them; leaving Settings discards unsaved edits. Acknowledging a shared notification clears it for every administrator. A personal notification clears only for its recipient. Neither action resolves the underlying problem.
+
+Under **Server activity**, choose **Refresh now** to refresh the selected server, or open **Browse → Library actions → Refresh library**. The app reports when a refresh starts, completes, or fails. In **Inventory findings**, **Refresh findings** reads the latest controller report; it does not request a search or start a new backfill.
+
+Follow [Getting started](getting-started.md#connect-another-media-server) to use Emby, Jellyfin, and Plex in the same installation. Changing a connection's provider or URL requires a new credential, library access selection, and path verification. Listener grants are tied to the provider, URL, and reported server identity. To grant access to a replacement server, select **Settings → Users and access → Manage** for the listener, then **Change playback access** under that server.
+
+## Manage accounts
+
+After setup, open **Account and settings → Admin settings**, then select the **Users and access** tab. The owner is always an administrator.
+
+- **Listener:** Give this account a separate username and password. Linking a media server profile is recommended; it follows that profile across playback devices and enables read-only Browse for titles the profile can access. A shared-device grant follows that device regardless of who is playing and does not grant Browse. Listeners cannot refresh the shared index, control the TV, or change server settings. If the media server can't verify a linked profile's access, the listener doesn't see the shared catalog.
+- **Administrator:** Can configure the service, manage listener accounts, view the shared Browse catalog, and operate playback on allowed devices. Only the owner can create, disable, or reset delegated administrators. The owner cannot be disabled from this screen.
+
+The HearAlong administrator grants the profile link. There is no approval prompt in Emby or Jellyfin, and listeners do not enter their media server passwords in HearAlong. Confirm with the profile owner before linking their profile to someone else's HearAlong account.
+
+### Shared playback without a media server account
+
+A guest listening on headphones does not need a Plex, Emby, or Jellyfin login. Create a HearAlong listener account and grant access to a **Shared playback device**. The guest signs in to HearAlong and joins whatever is playing on that device. This does not grant Browse or TV controls. To give a listener account access to Browse, link a media server profile instead.
+
+### Link a Plex listener profile
+
+Select the Plex server, then choose **Plex profile** in **Add account** or **Change playback access**. Select **Prepare Plex sign-in** and have the listener approve the link in the Plex tab using their own Plex account with access to this server. Return to HearAlong, select **Check Plex sign-in**, confirm the displayed profile, and save. This does not change the HearAlong login. HearAlong follows that profile across devices and shows only titles the linked account can access. If the link is revoked in Plex, repeat the authorization to restore it. Authorizations are separate per server and cannot grant TV controls to a listener.
+
+Plex profile links require a claimed Plex server and Plex authentication to be enforced for requests from HearAlong. Do not include HearAlong in Plex's allowed-without-authentication networks. This flow uses Plex-hosted approval; share access to the Plex server with the listener first. Plex Home managed profiles that cannot authorize the link can use **Shared playback device**.
+
+### Listener passwords and sessions
+
+Use distinct passwords and share temporary passwords privately. A password issued by **Reset password** permits only the password change and sign-out, and expires after 24 hours. The user signs in, chooses a different password, then signs in again. A new administrative reset replaces the old one. Disabling an account or resetting its password invalidates all of that account's sessions.
+
+Under **My account**, people can change their password, manage playback preferences, review their own listening history, and sign out other devices. Browser-session sign-in is the default, with a 24-hour server expiry. **Stay signed in on this device** remembers the browser for up to 30 days. Resetting a listener's password from a remembered browser requires the acting administrator's current password.
+
+## Remove HearAlong
+
+Stopping and removing containers does not remove host data:
+
+```powershell
+docker compose -f compose.example.yaml --profile media-preparation --profile arr-automation down
+```
+
+Review the resolved paths before deleting configuration, worker state, work directories, or prepared audio. Keep a backup until you have confirmed that no other service uses those directories.

@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+injectWorkspacePackages: true
+minimumReleaseAgeExclude:
+  # Only these reviewed, lockfile-pinned releases are exempt from the age gate.
+  - '@tanstack/query-core@5.108.6'
+  - '@tanstack/react-query@5.108.6'
+overrides:
+  cross-spawn@^7.0.0: 7.1.2
+  minimatch@^11.0.0: 11.0.10

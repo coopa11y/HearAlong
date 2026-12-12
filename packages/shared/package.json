@@ -1,0 +1,29 @@
+{
+  "name": "@hearalong/shared",
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "files": ["dist"],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./plugin-policy.schema.json": {
+      "types": "./src/plugin-policy.schema.json",
+      "default": "./dist/plugin-policy.schema.json"
+    },
+    "./language-aliases.json": {
+      "types": "./src/language-aliases.json",
+      "default": "./dist/language-aliases.json"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

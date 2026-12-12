@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#061628" />
+    <title>HearAlong browser diagnostics</title>
+    <link rel="stylesheet" href="/pwa-diagnostics.css" />
+  </head>
+  <body>
+    <main>
+      <h1>HearAlong browser diagnostics</h1>
+      <section aria-labelledby="sound-title">
+        <h2 id="sound-title">Sound output</h2>
+        <p>Play a short tone on this device. This won’t start companion audio or control the TV.</p>
+        <button type="button" id="test-audio">Play test sound</button>
+        <p id="sound-status" role="status"></p>
+      </section>
+      <h2>Installed app and offline cache</h2>
+      <p id="summary" role="status" aria-live="polite">Running diagnostics…</p>
+      <ul id="results"></ul>
+      <p id="next-step" hidden></p>
+      <button type="button" id="retry" hidden>Retry diagnostics</button>
+      <p><a href="/docs/troubleshooting.html">Back to Troubleshooting</a> · <a href="/">Return to HearAlong</a></p>
+    </main>
+    <script type="module" src="/pwa-diagnostics.js"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# Docker Compose v2 with !reset support. Pull the reviewed digests first.
+services:
+  hearalong:
+    image: ${HEARALONG_APP_IMAGE:?Set HEARALONG_APP_IMAGE}
+    build: !reset null
+    pull_policy: never
+  hearalong-decoder:
+    image: ${HEARALONG_APP_IMAGE:?Set HEARALONG_APP_IMAGE}
+    build: !reset null
+    pull_policy: never

@@ -1,0 +1,85 @@
+# Using HearAlong
+
+This guide is for listeners. Server setup and Docker access are not required.
+
+## Sign in and join playback
+
+1. Open the HearAlong address provided by the server owner.
+2. Sign in with your HearAlong username and password. They do not have to match your media server credentials.
+3. Start a movie or episode in Emby, Jellyfin, or Plex on the television or another playback device.
+4. Confirm the correct title and device in HearAlong.
+5. Select **Join companion audio**.
+
+HearAlong follows an approved playback session. Joining does not start or pause the TV, change its audio track, or update its watch progress. Headphone audio stays joined while you open Browse or Settings on the same media server. Listeners can join but cannot control the TV.
+
+## Add HearAlong to your phone
+
+You can keep using HearAlong in your browser or add it to your Home Screen as a web app. Open the same HTTPS address supplied by your server owner. No app-store download is needed. Use the browser menu to install; HearAlong does not prompt you when you open the page.
+
+- **iPhone (Safari):** Open **Share** (under the page menu in some Safari layouts), choose **Add to Home Screen**, turn on **Open as Web App** if shown, then choose **Add**. If **Add to Home Screen** is missing, look under **Edit Actions** in the share sheet. See [Apple's Safari instructions](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27).
+- **Android (Chrome):** Open Chrome's **More options** menu and choose **Add to Home screen** or **Install and create shortcut**, depending on your Chrome version. Choose **Install** if offered; a shortcut alone opens the browser tab. See [Google's Chrome instructions](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
+
+If installation is unavailable, you can still listen in the browser. The Home Screen app may ask you to sign in again. It still needs a connection to your HearAlong server to find playback and stream audio.
+
+## Choose audio tracks
+
+Open **Audio options** when you need to inspect or change tracks:
+
+- **TV audio**, available to administrators when the primary device supports remote track changes, controls which track plays on the main device.
+- **Headphone audio** controls which track plays on this device.
+
+The labels come from the media file. A companion track can be any selectable audio stream, including another language, commentary, or audio description. Audio description is a track property, not a language: the same language can have both a regular track and a described track.
+
+### Play audio description through headphones
+
+In **Audio options**, leave the regular soundtrack selected for the primary player, then choose the audio description track for companion audio. Listen on the device running HearAlong while everyone else hears the regular soundtrack. Use the [Browse filters](#browse-compatible-content) to find titles with a described track.
+
+### Adjust headphone timing
+
+Open **Audio options → Timing adjustment**. Use **Earlier** if the headphone audio is consistently behind the TV, or **Later** if speech starts ahead of the TV. Each step changes the manual offset by 100 ms. Use **Reset timing** to return to zero. If the gap grows during playback or jumps after a seek, see [Companion audio is out of sync](troubleshooting.md#companion-audio-is-out-of-sync).
+
+## Browse compatible content
+
+Browse initially uses your saved primary language, companion language, and companion track type. Administrators can browse the shared catalog. Listeners linked to a profile can browse only titles that profile can access on the active media server. A shared-device-only login doesn't have Browse.
+
+Use **Search library** to find a title. Use **Up/Down** to review suggestions, **Enter** to jump to a title without starting playback, or **Escape** to dismiss the suggestions. **Skip to results** moves past the filter controls to the full results.
+
+Open **Filters** to narrow the catalog by:
+
+- content type reported by the media provider
+- primary language
+- companion language or availability (**Missing companion audio** includes only titles checked and confirmed missing, not scans in progress, errors, or tracks needing review)
+- companion track type (audio description or not audio description), independently of language
+
+Television is grouped by series and season when the media server identifies the series. Otherwise, each episode shows its series name, episode number, and title directly. After adjusting filters, select **Show results** to collapse the controls, announce the result count, and focus the results heading.
+
+A general language such as Chinese includes its variants; a specific option such as Traditional Chinese only matches that tag. This applies to both primary and companion filters. If a language combination finds nothing, select **Show all languages** to remove the language and companion track type filters while keeping your search and content type. Browse filters do not change your account, library access, or the TV's audio. Select **Use account defaults** to clear the overrides. Listener filters are remembered for that account in the current browser. **Library actions → Copy Browse link** includes the administrator’s current filters, even when they come from account defaults. Search text is excluded unless you select **Include my search text**. An administrator opening the link still sees only their own authorized catalog.
+
+## Playback preferences
+
+In Settings, each HearAlong account can choose what happens when the next episode begins:
+
+- **Always continue** follows it automatically.
+- **Ask before continuing** pauses companion playback and asks first.
+- **Stop after this item** disconnects at the boundary.
+
+Open **Account and settings** with the person icon or your picture in the app header, next to Notifications for administrators. The menu contains **My account**, **Wiki**, and **Sign out**. Administrators also see **Admin settings**. Under **My account → Profile picture**, you can change or remove your display picture. HearAlong stores only a small, square copy, without the original image metadata. The picture is private to your account.
+
+In **My account → Playback preferences**, choose a primary language, a companion language, and optionally a companion track type. Common languages are always listed, and languages indexed on the selected media server appear as the library updates. Choose **Other language code** to set an unlisted language. For example, choose Japanese as the companion language if you want Japanese in your headphones, or choose English and **Audio description** for described English. This sets your Browse defaults and helps HearAlong pick a headphone track when joining. If the preferred track is unavailable, HearAlong can use another track; you can also choose a track manually. None of these settings changes the TV track.
+
+Open **My account → Listening history** to see or clear your history. HearAlong stores up to 100 distinct items per account and does not record what merely appears in Now playing. For device checks, open **Wiki → [Troubleshooting](troubleshooting.md)**. Administrators can check the installation under **Admin settings → Diagnostics** and find the running version under **Server activity → About this installation**.
+
+## Phones, background audio, and assistive technology
+
+For the most reliable mobile behavior:
+
+- Join audio from a direct tap; mobile browsers require a user gesture.
+- Keep the browser's media notification or lock-screen controls available.
+- Allow audio playback and disable aggressive battery restrictions for the browser or installed app.
+- Use the on-screen recovery action if the operating system suspends audio.
+
+HearAlong uses semantic controls, visible focus, restrained status announcements, reduced-motion support, and large touch targets. Physical Apple VoiceOver, Bluetooth audio, and installed Android background behavior are not yet verified. See the [device test matrix](ACCESSIBILITY_TEST_MATRIX.md) for current coverage.
+
+## Leave companion audio
+
+Use **Stop headphone audio** to end listening on this device without changing the TV. Lock-screen and headset commands are detached from the primary player after the companion session ends.

@@ -1,0 +1,119 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { SessionStatus } from "@hearalong/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useEpisodeFollowing } from "./useEpisodeFollowing.js";
+
+const status = (id: string): SessionStatus => ({
+  state: "ready",
+  sessionId: "living-room",
+  deviceName: "Living Room TV",
+  availableSessions: [{ id: "living-room", deviceName: "Living Room TV", title: "Test Series", paused: false }],
+  nowPlaying: { id, title: "Test Series", subtitle: id, seriesName: "Test Series", positionMs: 5_000, durationMs: 60_000, paused: false },
+  televisionAudio: { selectedIndex: 1, streams: [{ index: 1, label: "English", language: "eng", audioDescription: false }] },
+  companionAudio: { available: true, reason: null, streamIndex: 2, streamTitle: "English AD", streams: [{ index: 2, label: "English AD", language: "eng", audioDescription: true }] },
+  checkedAt: "2026-11-23T00:00:00.000Z",
+});
+
+describe("next-episode following", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks at the boundary and only continues after the user confirms", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      requests.push(String(input));
+      return new Response(JSON.stringify({ changed: false }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const joinedItemIdRef: { current: string | null } = { current: "episode-1" };
+    const joiningRef = { current: false };
+    const startAudio = vi.fn(async (next: SessionStatus) => { joinedItemIdRef.current = next.nowPlaying?.id ?? null; });
+    const synchronizePhonePlayback = vi.fn(async () => undefined);
+    const leave = vi.fn();
+    const releasePlayback = vi.fn();
+    const props = {
+      joined: true,
+      behavior: "ask" as const,
+      status: status("episode-1"),
+      offsetMs: 0,
+      companionStreamIndexRef: { current: 2 },
+      joinedItemIdRef,
+      joiningRef,
+      fetchStatus: vi.fn(async () => status("episode-3")),
+      startAudio,
+      suspendPlayback: releasePlayback,
+      synchronizePhonePlayback,
+      leave,
+      setError: vi.fn(),
+    };
+    const { result, rerender } = renderHook((next) => useEpisodeFollowing(next), { initialProps: props });
+
+    rerender({ ...props, status: status("episode-2") });
+    await waitFor(() => expect(result.current.pendingStatus?.nowPlaying?.id).toBe("episode-2"));
+    expect(startAudio).not.toHaveBeenCalled();
+    expect(releasePlayback).toHaveBeenCalledOnce();
+    rerender({ ...props, status: status("episode-3") });
+    await waitFor(() => expect(result.current.pendingStatus?.nowPlaying?.id).toBe("episode-3"));
+
+    act(() => result.current.continueFollowing());
+    await waitFor(() => expect(synchronizePhonePlayback).toHaveBeenCalledOnce());
+    expect(startAudio).toHaveBeenCalledExactlyOnceWith(status("episode-3"), 0, 2, true);
+    expect(requests).toEqual([]);
+    expect(requests.some((url) => url.includes("/Sessions/Playing"))).toBe(false);
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("disconnects at the boundary when the user preference is stop", async () => {
+    const startAudio = vi.fn(async () => undefined);
+    const leave = vi.fn();
+    const { result } = renderHook(() => useEpisodeFollowing({
+      joined: true,
+      behavior: "stop",
+      status: status("episode-2"),
+      offsetMs: 0,
+      companionStreamIndexRef: { current: 2 },
+      joinedItemIdRef: { current: "episode-1" },
+      joiningRef: { current: false },
+      fetchStatus: vi.fn(async () => status("episode-2")),
+      startAudio,
+      suspendPlayback: vi.fn(),
+      synchronizePhonePlayback: vi.fn(async () => undefined),
+      leave,
+      setError: vi.fn(),
+    }));
+
+    await waitFor(() => expect(leave).toHaveBeenCalledOnce());
+    expect(startAudio).not.toHaveBeenCalled();
+    expect(result.current.pendingStatus).toBeNull();
+  });
+
+  it("stops from the ask dialog without starting the next companion track", async () => {
+    const joinedItemIdRef: { current: string | null } = { current: "episode-1" };
+    const startAudio = vi.fn(async () => undefined);
+    const leave = vi.fn();
+    const props = {
+      joined: true,
+      behavior: "ask" as const,
+      status: status("episode-2"),
+      offsetMs: 0,
+      companionStreamIndexRef: { current: 2 },
+      joinedItemIdRef,
+      joiningRef: { current: false },
+      fetchStatus: vi.fn(async () => status("episode-2")),
+      startAudio,
+      suspendPlayback: vi.fn(),
+      synchronizePhonePlayback: vi.fn(async () => undefined),
+      leave,
+      setError: vi.fn(),
+    };
+    const { result } = renderHook(() => useEpisodeFollowing(props));
+    await waitFor(() => expect(result.current.pendingStatus?.nowPlaying?.id).toBe("episode-2"));
+
+    act(() => result.current.stopFollowing());
+
+    expect(leave).toHaveBeenCalledOnce();
+    expect(startAudio).not.toHaveBeenCalled();
+    expect(result.current.pendingStatus).toBeNull();
+  });
+});

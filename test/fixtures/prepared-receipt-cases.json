@@ -1,0 +1,11 @@
+{
+  "primaryBytes": "synthetic primary",
+  "audioBytes": "synthetic companion",
+  "corruptAudioBytes": "corrupted companion",
+  "cases": [
+    { "name": "current", "revision": "current", "statFields": true, "damaged": false, "ready": true },
+    { "name": "legacy", "revision": "legacy", "statFields": false, "damaged": false, "ready": true },
+    { "name": "unsupported", "revision": "unsupported", "statFields": true, "damaged": false, "ready": false },
+    { "name": "damaged", "revision": "current", "statFields": true, "damaged": true, "ready": false }
+  ]
+}

@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Publish the tested images from the matching release tag on main
+        type: boolean
+        default: false
+      refresh_images:
+        description: Rebuild from fresh base images and refresh OS dependencies
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify:
+    if: >-
+      github.ref != 'refs/heads/main' || github.event_name != 'workflow_dispatch' || !inputs.publish_images ||
+      (github.event.repository.private != true && vars.HEARALONG_PUBLISH_IMAGES != 'true')
+    uses: ./.github/workflows/verify-images.yml
+    with:
+      refresh_images: ${{ inputs.refresh_images || false }}
+
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_images &&
+      (github.event.repository.private == true || vars.HEARALONG_PUBLISH_IMAGES == 'true')
+    needs: secrets
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/verify-images.yml
+    with:
+      publish: true
+      refresh_images: ${{ inputs.refresh_images || false }}
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Scan Git history for secrets
+        run: >-
+          docker run --rm
+          -v "$GITHUB_WORKSPACE:/repo"
+          -w /repo
+          ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --no-banner --exit-code 1
+      - name: Verify safe audit exports
+        shell: pwsh
+        run: ./scripts/release/test-export-audit.ps1

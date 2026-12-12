@@ -1,0 +1,71 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import { applyPersistentRuntime } from "../config.js";
+import { embyConnection } from "../emby-connection.js";
+import { openPrivateDatabase } from "../private-database.js";
+import { AccountStore } from "./accounts.js";
+import { MediaServerRemovals } from "./media-server-removal.js";
+import { checkPrimaryMediaServer } from "./media-servers.js";
+import { SetupStore, readSetupPair } from "./store.js";
+
+const logger = { info() {}, warn() {} };
+
+it.each(["sqlite", "interrupted"] as const)("finishes a durable removal after %s grant cleanup stops", async failure => {
+  const dir = await mkdtemp(path.join(tmpdir(), "hearalong-removal-"));
+  const filename = path.join(dir, "accounts.sqlite");
+  let accounts: AccountStore | undefined;
+  try {
+    let store = new SetupStore(dir);
+    await store.initialize(logger);
+    const url = "https://removed.fixture";
+    const serverId = "removed-server-identity";
+    const source = embyConnection("emby", url, "", serverId).grantSource;
+    const other = embyConnection("emby", "https://other.fixture", "", "another-server").grantSource;
+    const additionalId = randomUUID();
+    await store.update(({ configuration, secrets }) => {
+      configuration.mediaServers = [{ id: additionalId, url, serverName: "Removed", serverId, provider: "emby",
+        access: configuration.access, mediaPaths: [] }];
+      secrets.mediaServerKeys = { [additionalId]: "isolated-key" };
+    });
+    accounts = new AccountStore(filename);
+    const listener = accounts.create("Listener", "listener", { grantSource: source, embyUserId: "profile", embyDeviceId: null },
+      { salt: "fixture-salt", hash: "fixture-hash" });
+    accounts.linkListener(listener.id, { grantSource: other, embyUserId: "other-profile", embyDeviceId: null });
+    const database = (sql: string) => {
+      const db = openPrivateDatabase(filename);
+      try { db.exec(sql); } finally { db.close(); }
+    };
+    if (failure === "sqlite") database("CREATE TRIGGER closed_writer BEFORE DELETE ON account_media_grants BEGIN SELECT RAISE(ABORT, 'Fixture write failure'); END");
+    else vi.spyOn(accounts, "revokeMediaServerGrants").mockImplementationOnce(() => { throw new Error("Stopped between writes."); });
+    const retire = vi.fn(async () => {});
+    await expect(new MediaServerRemovals(store, accounts, retire).disconnect(additionalId, url, () => {}))
+      .rejects.toThrow("Media server cleanup is incomplete");
+    expect(retire).not.toHaveBeenCalled();
+    const disk = await readSetupPair(dir);
+    expect(disk.configuration.mediaServers).toEqual([]);
+    expect(disk.configuration.pendingMediaServerRemovals).toEqual([{ id: additionalId, grantSource: source }]);
+    expect(disk.secrets.mediaServerKeys?.[additionalId]).toBeUndefined();
+    expect(() => checkPrimaryMediaServer(disk.configuration, "emby", url, serverId)).toThrow("before reconnecting");
+    expect(accounts.forMediaServer(listener, source).grantSource).toBe(source);
+
+    accounts.close();
+    accounts = undefined;
+    store = new SetupStore(dir);
+    await store.initialize(logger);
+    accounts = new AccountStore(filename);
+    if (failure === "sqlite") database("DROP TRIGGER closed_writer");
+    await new MediaServerRemovals(store, accounts, retire).finishPending();
+    expect(retire).toHaveBeenCalledExactlyOnceWith(additionalId);
+    expect((await readSetupPair(dir)).configuration.pendingMediaServerRemovals).toBeUndefined();
+    expect(() => checkPrimaryMediaServer(store.configuration, "emby", url, serverId)).not.toThrow();
+    expect(accounts.forMediaServer(listener, source).grantSource).toBeNull();
+    expect(accounts.forMediaServer(listener, other).embyUserId).toBe("other-profile");
+  } finally {
+    accounts?.close();
+    applyPersistentRuntime({ setupComplete: false, embyUrl: "", embyApiKey: "", embyUserId: "", mediaServerId: "" });
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HearAlong plugin policy",
+  "type": "object",
+  "required": ["version", "installationId", "enabled"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "installationId": { "type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[a-f0-9]{32}$" },
+    "enabled": {
+      "type": "object",
+      "required": ["preparation", "arr"],
+      "properties": {
+        "preparation": { "type": "boolean" },
+        "arr": { "type": "boolean" }
+      }
+    }
+  }
+}

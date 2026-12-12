@@ -1,0 +1,18 @@
+[
+  { "name": "disabled by default", "valid": true, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": false, "arr": false } } },
+  { "name": "mixed decisions", "valid": true, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": true, "arr": false } } },
+  { "name": "valid with metadata", "valid": true, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": false, "arr": true, "note": "ignored" }, "note": "ignored" } },
+  { "name": "unbound configuration", "valid": false, "policy": { "version": 1, "enabled": { "preparation": true, "arr": true } } },
+  { "name": "invalid binding", "valid": false, "policy": { "version": 1, "installationId": null, "enabled": { "preparation": true, "arr": true } } },
+  { "name": "binding with newline", "valid": false, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef\n", "enabled": { "preparation": true, "arr": true } } },
+  { "name": "bool is not version", "valid": false, "policy": { "version": true, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": true, "arr": true } } },
+  { "name": "unrecognized version", "valid": false, "policy": { "version": 2, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": true, "arr": true } } },
+  { "name": "numeric decision", "valid": false, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": 1, "arr": true } } },
+  { "name": "string decision", "valid": false, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": true, "arr": "false" } } },
+  { "name": "missing capability", "valid": false, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": true } } },
+  { "name": "wrong capability casing", "valid": false, "policy": { "version": 1, "installationId": "0123456789abcdef0123456789abcdef", "enabled": { "preparation": false, "Arr": true } } },
+  { "name": "non-object", "valid": false, "policy": [] },
+  { "name": "UTF-8 BOM is rejected", "valid": false, "raw": "\uFEFF{\"version\":1,\"installationId\":\"0123456789abcdef0123456789abcdef\",\"enabled\":{\"preparation\":true,\"arr\":true},\"note\":\"ZZ\"}" },
+  { "name": "nonstandard number is rejected even in optional metadata", "valid": false, "raw": "{\"version\":1,\"installationId\":\"0123456789abcdef0123456789abcdef\",\"enabled\":{\"preparation\":true,\"arr\":true},\"note\":NaN}" },
+  { "name": "invalid UTF-8 is rejected even in optional metadata", "valid": false, "base64": "eyJ2ZXJzaW9uIjoxLCJpbnN0YWxsYXRpb25JZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZW5hYmxlZCI6eyJwcmVwYXJhdGlvbiI6dHJ1ZSwiYXJyIjp0cnVlfSwibm90ZSI6IsMoIn0=" }
+]

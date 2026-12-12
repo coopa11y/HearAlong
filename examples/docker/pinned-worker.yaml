@@ -1,0 +1,9 @@
+services:
+  preparation-tools:
+    image: ${HEARALONG_WORKER_IMAGE:?Set HEARALONG_WORKER_IMAGE to a reviewed digest}
+    build: !reset null
+    pull_policy: never
+  preparation-worker:
+    image: ${HEARALONG_WORKER_IMAGE:?Set HEARALONG_WORKER_IMAGE to a reviewed digest}
+    build: !reset null
+    pull_policy: never

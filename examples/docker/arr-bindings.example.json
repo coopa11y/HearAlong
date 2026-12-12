@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "roles": {
+    "primary_radarr": {
+      "endpoint": "http://radarr:7878",
+      "credentialSha256": "REPLACE_WITH_PRIMARY_RADARR_KEY_DIGEST",
+      "arrRoot": "/movies",
+      "localRoot": "/library-movies",
+      "marker": "REPLACE_WITH_PRIMARY_MOVIES_MARKER"
+    },
+    "ad_radarr": {
+      "endpoint": "http://radarr-ad:7878",
+      "credentialSha256": "REPLACE_WITH_COMPANION_RADARR_KEY_DIGEST",
+      "arrRoot": "/movies",
+      "localRoot": "/companion-movies",
+      "marker": "REPLACE_WITH_COMPANION_MOVIES_MARKER"
+    },
+    "primary_sonarr": {
+      "endpoint": "http://sonarr:8989",
+      "credentialSha256": "REPLACE_WITH_PRIMARY_SONARR_KEY_DIGEST",
+      "arrRoot": "/tv",
+      "localRoot": "/library-tv",
+      "marker": "REPLACE_WITH_PRIMARY_TV_MARKER"
+    },
+    "ad_sonarr": {
+      "endpoint": "http://sonarr-ad:8989",
+      "credentialSha256": "REPLACE_WITH_COMPANION_SONARR_KEY_DIGEST",
+      "arrRoot": "/tv",
+      "localRoot": "/companion-tv",
+      "marker": "REPLACE_WITH_COMPANION_TV_MARKER"
+    }
+  }
+}

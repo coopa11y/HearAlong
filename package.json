@@ -1,0 +1,35 @@
+{
+  "name": "hearalong",
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "description": "Same screen. Your sound.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "pnpm --filter @hearalong/shared build && pnpm --filter @hearalong/web build && pnpm --filter @hearalong/server build",
+    "dev": "concurrently -n shared,server,web -c yellow,blue,cyan \"pnpm --filter @hearalong/shared dev\" \"pnpm --filter @hearalong/server dev\" \"pnpm --filter @hearalong/web dev\"",
+    "lint": "oxlint --type-aware apps packages scripts test",
+    "docs:build": "node scripts/docs/build.mjs --standalone",
+    "docs:check": "node scripts/check-doc-links.mjs",
+    "docs:check-compose": "node scripts/check-compose-examples.mjs",
+    "test": "pnpm --filter @hearalong/shared build && pnpm -r --if-present test",
+    "test:tooling": "node --test \"test/**/*.test.mjs\" \"scripts/release/*.test.mjs\" \"scripts/docs/*.test.mjs\"",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "markdown-it": "15.0.3",
+    "minisearch": "7.2.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

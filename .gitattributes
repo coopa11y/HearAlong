@@ -1,0 +1,2 @@
+# Linux builds consume text pins, lockfiles, and scripts from Git archives.
+* text=auto eol=lf

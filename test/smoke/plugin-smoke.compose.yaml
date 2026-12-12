@@ -1,0 +1,23 @@
+# Disposable CI overrides. Never use this file for deployment.
+services:
+  hearalong:
+    image: ${HEARALONG_SMOKE_APP:-hearalong:test}
+  hearalong-decoder:
+    image: ${HEARALONG_SMOKE_APP:-hearalong:test}
+    cpus: 1.0
+    healthcheck:
+      interval: 1s
+  preparation-worker:
+    image: ${HEARALONG_SMOKE_WORKER:-hearalong-worker:test}
+    cpus: 1.0
+    environment:
+      HEARALONG_PREPARATION_THREADS: "1"
+  hearalong-arr-controller:
+    image: ${HEARALONG_SMOKE_CONTROLLER:-hearalong-controller:test}
+    volumes:
+      - ${HEARALONG_SMOKE_CONTROLLER_POLICY_VOLUME:-worker-policy}:/worker-policy:ro
+volumes:
+  wrong-worker-policy:
+networks:
+  media:
+    internal: true

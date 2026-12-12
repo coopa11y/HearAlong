@@ -1,0 +1,73 @@
+import { lazy, Suspense, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { mediaProviderName, type MediaServerSummary, type SetupStatus } from "@hearalong/shared";
+import { setupApi } from "../api/setupApi.js";
+import { EmbyStep } from "./EmbyStep.js";
+import { SettingsDialog } from "./SettingsDialog.js";
+import { SettingsDisclosure } from "./SettingsDisclosure.js";
+
+const ServerSetupSections = lazy(() => import("./ServerSetupSections.js"));
+
+export type ServerSetupSection = "access" | "media";
+type ScopedStatus = { status?: SetupStatus; error?: string };
+
+export function MediaServerManageDialog({ row, current, serverId, initialSection, opener, onClose, onSaved, onConnectionSaved, accountAction, removeAction }: {
+  row: MediaServerSummary;
+  current?: SetupStatus | undefined;
+  serverId?: string | undefined;
+  initialSection?: ServerSetupSection | undefined;
+  opener: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  onSaved: (status: SetupStatus) => void;
+  onConnectionSaved: () => void;
+  accountAction?: ReactNode;
+  removeAction?: ReactNode;
+}) {
+  const [snapshot, setSnapshot] = useState<ScopedStatus>({});
+  const [attempt, setAttempt] = useState(0);
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  useEffect(() => {
+    if (!serverId) return;
+    let cancelled = false;
+    void setupApi.status(serverId).then(status => {
+      if (!cancelled) setSnapshot({ status });
+    }).catch(error => {
+      if (!cancelled) setSnapshot({ error: error instanceof Error ? error.message : "Could not load this server's settings." });
+    });
+    return () => { cancelled = true; };
+  }, [serverId, attempt]);
+
+  const status = current ?? snapshot.status;
+  const provider = status?.draft.emby.provider ?? row.provider;
+  const name = status?.draft.emby.serverName || row.name;
+  const url = status?.draft.emby.url || row.url || "";
+  function saved(next: SetupStatus) {
+    if (serverId) setSnapshot({ status: next });
+    onSaved(next);
+  }
+
+  return <SettingsDialog title={`Manage ${name} (${mediaProviderName(provider)})`} onClose={onClose}
+    closePlacement="footer" closeLabel="Done" closeHint="Save changes in each section before selecting Done."
+    returnFocusRef={opener} focusFallback="#section-emby .settings-disclosure-trigger">
+    <p>{url}</p>
+    {snapshot.error ? <><p role="alert">{snapshot.error}</p>
+      <button type="button" className="setup-secondary" onClick={() => { setSnapshot({}); setAttempt(n => n + 1); }}>Retry server settings</button></> : null}
+    {!status && !snapshot.error ? <p role="status">Loading this media server's settings…</p> : null}
+    {status ? <>
+      <SettingsDisclosure title="Connection" description="Edit the server type, URL, or API key.">
+        <EmbyStep initialProvider={provider} initialUrl={url} initialServerName={name}
+          {...(serverId ? { serverId } : {})}
+          onComplete={next => {
+            saved(next);
+            setConnectionRevision(n => n + 1);
+            onConnectionSaved();
+          }} />
+      </SettingsDisclosure>
+      <Suspense fallback={<p role="status">Loading profiles and folders from this media server…</p>}>
+        <ServerSetupSections key={connectionRevision} status={status} serverId={serverId}
+          initialSection={initialSection} onSaved={saved} />
+      </Suspense>
+      {accountAction}
+    </> : null}
+    {removeAction}
+  </SettingsDialog>;
+}

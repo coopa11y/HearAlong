@@ -1,0 +1,73 @@
+name: Bug report
+description: Report reproducible behavior that is not working as intended.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, cookies, private addresses, media paths, or personal library information. Report vulnerabilities through SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: HearAlong version
+      placeholder: Release tag or image version
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup or settings
+        - Session discovery
+        - Companion playback or synchronization
+        - Browse or library refresh
+        - Media preparation
+        - Sonarr or Radarr automation
+        - Accessibility
+        - Documentation or deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a short, repeatable sequence.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, operating system, Emby client, container platform, and relevant assistive technology.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or additional context
+      description: Remove tokens, paths, addresses, titles, and user information.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Confirmation
+      options:
+        - label: I searched existing issues.
+          required: true
+        - label: I removed credentials and private deployment information.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true

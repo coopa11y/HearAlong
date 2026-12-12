@@ -1,0 +1,5 @@
+services:
+  hearalong-arr-controller:
+    image: ${HEARALONG_CONTROLLER_IMAGE:?Set HEARALONG_CONTROLLER_IMAGE to a reviewed digest}
+    build: !reset null
+    pull_policy: never
