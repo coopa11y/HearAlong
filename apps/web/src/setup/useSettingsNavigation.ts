@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { lastSettingsTab, readRoute, rememberSettingsTab, writeRoute } from "./settingsNavigation.js";
-import type { ExtraView } from "./settingsNavigation.js";
+import { lastSettingsTab, readRoute, rememberSettingsTab, sameRoute, writeRoute } from "./settingsNavigation.js";
+import type { ExtraView, Route } from "./settingsNavigation.js";
 import type { SettingsTab } from "./settingsTabs.js";
 
-type Route = ReturnType<typeof readRoute>;
 type Origin = Extract<Route, { view: "settings" }>["from"];
 
-export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = false) {
+export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = false, accountId?: string) {
   const [route, setRoute] = useState(() => readRoute(new URL(window.location.href)));
   const previous = useRef(route);
   const previousSetup = useRef(setupRequired);
@@ -14,8 +13,10 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
 
   useEffect(() => {
     const sync = () => {
+      const next = readRoute(new URL(window.location.href));
+      if (sameRoute(next, previous.current)) return;
       fromHistory.current = true;
-      setRoute(readRoute(new URL(window.location.href)));
+      setRoute(next);
     };
     window.addEventListener("popstate", sync);
     window.addEventListener("hashchange", sync);
@@ -26,8 +27,8 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
   }, []);
 
   useEffect(() => {
-    if (route.view === "settings") rememberSettingsTab(route.tab);
-  }, [route]);
+    if (canRestoreFocus && !setupRequired && route.view === "settings") rememberSettingsTab(route.tab, accountId);
+  }, [accountId, canRestoreFocus, route, setupRequired]);
 
   useLayoutEffect(() => {
     if (!canRestoreFocus) return;
@@ -40,25 +41,25 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
     if (completedSetup && route.view === "playback") {
       document.getElementById("now-playing-content")?.focus();
     } else if ((fromHistory.current && (leavingSettings || fromAccountMenu)) ||
-        (leavingSettings && (route.view === "playback" || route.view === "browse"))) {
+        (leavingSettings && !window.history.state?.hearAlongNavigation && (route.view === "playback" || route.view === "browse"))) {
       (document.getElementById("product-open-account") ?? document.getElementById("product-open-settings"))?.focus();
     } else if (route.view === "activity" && "section" in route && route.section) {
-      document.getElementById(`activity-${route.section}`)?.focus();
+      (document.getElementById(`activity-${route.section}`) ?? document.getElementById("activity-unavailable"))?.focus();
     } else if (old.view !== route.view && route.view !== "settings") {
       document.querySelector<HTMLElement>("[data-product-view-title]")?.focus();
     }
     fromHistory.current = false;
   }, [canRestoreFocus, route, setupRequired]);
 
-  function navigate(next: Route, method: "pushState" | "replaceState" = "replaceState", owned = false) {
+  function navigate(next: Route, method: "pushState" | "replaceState" = "pushState", owned = false) {
     fromHistory.current = false;
-    window.history[method]({ hearAlongSettingsEntry: owned }, "", writeRoute(new URL(window.location.href), next));
+    if (method === "pushState" && sameRoute(next, route)) return;
+    window.history[method]({ hearAlongSettingsEntry: owned, hearAlongNavigation: true }, "", writeRoute(new URL(window.location.href), next));
     setRoute(next);
   }
 
-
   function open(from: Origin | ExtraView, requested?: SettingsTab) {
-    const tab = requested ?? lastSettingsTab();
+    const tab = requested ?? lastSettingsTab(accountId);
     navigate({ view: "settings", from: from === "browse" ? from : "playback", tab }, "pushState", true);
   }
 

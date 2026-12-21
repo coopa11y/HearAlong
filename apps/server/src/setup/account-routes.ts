@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ManagedAccount, SetupStatus, SignedInAccount } from "@hearalong/shared";
 import { config } from "../config.js";
-import { hasProviderGrant } from "../emby.js";
+import { hasPlaybackGrant, hasProviderGrant } from "../emby.js";
 import { embyConnection } from "../emby-connection.js";
 import { currentStatus } from "../status.js";
 import type { SetupAuth } from "./auth.js";
@@ -11,7 +11,7 @@ import { playbackPreferences } from "./playback-preferences.js";
 import type { SetupStore } from "./store.js";
 import { identifyManagedAccountChanges, securityAction, securityTarget } from "./security-audit.js";
 import { MediaBusyError, playbackAdmission } from "../work-limit.js";
-import { mediaServerKey } from "../media-server-scope.js";
+import { mediaServerIdentity } from "./provider-identity.js";
 import { commitPlexGrant, listenerGrant, publicAccount, registerListenerGrantRoutes } from "./listener-grants.js";
 import type { ListenerGrant } from "./accounts.js";
 import { PlexLinks } from "./plex-link.js";
@@ -72,7 +72,7 @@ async function confirmOwner(request: FastifyRequest, reply: FastifyReply, auth: 
 
 function signedIn(account: ManagedAccount): SignedInAccount {
   const { id, username, role, owner, embyUserId, embyDeviceId } = account;
-  const granted = hasProviderGrant(account);
+  const granted = hasPlaybackGrant(account);
   return { id, username, role, owner, canBrowse: role === "admin" || Boolean(embyUserId && granted),
     ...(role === "listener" && (!granted || (!embyUserId && !embyDeviceId)) ? { playbackAccess: "none" } : {}) };
 }
@@ -234,22 +234,25 @@ export function registerAccountRoutes(app: FastifyInstance, store: SetupStore, a
     const sessionId = text(request.body?.sessionId);
     const itemId = text(request.body?.itemId);
     if (!sessionId || !itemId) return reply.code(400).send({ error: "A playback session and item are required." });
+    const revision = config.runtimeRevision;
+    const identity = mediaServerIdentity(embyConnection());
     const resolved = await playbackAdmission.run(account.id, () => currentStatus(sessionId, account)).catch((error) => {
       if (error instanceof MediaBusyError) return null;
       throw error;
     });
     if (!resolved) return reply.code(503).header("Retry-After", "2").send({ error: "HearAlong is busy; try again shortly." });
     const { status } = resolved;
-    if (status.sessionId !== sessionId || status.nowPlaying?.id !== itemId || !status.companionAudio.available) {
+    if (revision !== config.runtimeRevision || identity !== mediaServerIdentity(embyConnection()) || status.sessionId !== sessionId ||
+        status.nowPlaying?.id !== itemId || !status.companionAudio.available) {
       return reply.code(409).send({ error: "The playback item is no longer available." });
     }
     const current = auth.account(request);
-    if (current?.id !== account.id || current.grantSource !== account.grantSource ||
+    if (current?.id !== account.id || current.role !== account.role || current.grantSource !== account.grantSource ||
         current.embyDeviceId !== account.embyDeviceId || current.embyUserId !== account.embyUserId) {
       return reply.code(401).send({ error: "Sign in to continue." });
     }
-    const server = mediaServerKey();
-    auth.accounts.record(account.id, { itemId: server ? `${server}:${itemId}` : itemId, title: status.nowPlaying.title, subtitle: status.nowPlaying.subtitle });
+    // Old unqualified keys remain untouched: the original server is unknown.
+    auth.accounts.record(account.id, { itemId: `media:${identity}:${itemId}`, title: status.nowPlaying.title, subtitle: status.nowPlaying.subtitle });
     return reply.code(204).send();
   });
 }

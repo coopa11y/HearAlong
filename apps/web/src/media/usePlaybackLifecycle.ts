@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionStatus } from "@hearalong/shared";
 import type { ITimingObject } from "timing-object";
 import { audioSession, setAudioSessionType } from "./playbackSupport.js";
@@ -47,7 +47,8 @@ interface InterruptionRecoveryOptions {
   recoverPlayback: (reason: string) => Promise<void>;
 }
 
-export function useAudioInterruptionRecovery(options: InterruptionRecoveryOptions): void {
+export function useAudioInterruptionRecovery(options: InterruptionRecoveryOptions): boolean {
+  const [interrupted, setInterrupted] = useState(false);
   const {
     joined,
     audioRef,
@@ -58,21 +59,23 @@ export function useAudioInterruptionRecovery(options: InterruptionRecoveryOption
   } = options;
 
   useEffect(() => {
+    if (!joined) { setInterrupted(false); return; }
     const session = audioSession();
     if (!session?.addEventListener) return;
     const handleStateChange = () => {
-      if (!joined) return;
       if (recoveryTimerRef.current !== null) {
         window.clearTimeout(recoveryTimerRef.current);
         recoveryTimerRef.current = null;
       }
       if (session.state === "interrupted" || session.state === "inactive") {
+        setInterrupted(true);
         interruptedRef.current = true;
         detachSynchronization();
         if (audioRef.current) audioRef.current.playbackRate = 1;
         return;
       }
       if (session.state === "active" && interruptedRef.current) {
+        setInterrupted(false);
         recoveryTimerRef.current = window.setTimeout(() => {
           recoveryTimerRef.current = null;
           if (session.state !== "interrupted") void recoverPlayback("audio interruption");
@@ -88,6 +91,7 @@ export function useAudioInterruptionRecovery(options: InterruptionRecoveryOption
       }
     };
   }, [audioRef, detachSynchronization, interruptedRef, joined, recoverPlayback, recoveryTimerRef]);
+  return interrupted;
 }
 
 interface VisibilityRecoveryOptions {

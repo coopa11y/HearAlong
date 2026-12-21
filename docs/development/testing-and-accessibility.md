@@ -44,7 +44,19 @@ Automated DOM and browser tests supplement screen-reader testing; they do not re
 
 ## Required validation
 
-On Windows, validate UI changes with the project's dedicated NVDA Automation VM workflow and review its result, focus trace, NVDA log, and screenshot. Physical-device coverage is required for operating-system-owned behavior such as background audio, lock-screen controls, audio ducking, interruptions, and installed PWAs.
+### Portable contributor checks
+
+After the build, run `pnpm --filter @hearalong/web exec playwright install chromium` and `pnpm --filter @hearalong/web test:browser`. This starts a loopback-only copy of the production bundle with generated playback. No provider, account, or maintainer machine is needed. See [local development](local-development.md#provider-free-ui-fixture) for interactive checks.
+
+Tab and Shift+Tab through the changed task. Check focus, selection and return after an error or cancellation. Repeat in light and dark modes, forced colors, and at phone widths with enlarged text. Describe what was checked. Mark maintainer review pending if you cannot perform it.
+
+### Maintainer signoff
+
+Before approving UI changes, use the dedicated NVDA Automation VM workflow and review the result, focus and event traces, NVDA speech log, and screenshots. Check for a single useful announcement and correct keyboard position. A passing browser test is not screen-reader approval. Report emulator, physical devices, and installed app results separately.
+
+Use disposable provider fixtures for Emby, Jellyfin and Plex. Verify a restricted listener can access an allowed item but not a denied title, then remove the grant and check again after restarting. A provider smoke test does not prove a claimed Plex account and real receiver work together.
+
+ Physical-device coverage is required for operating-system-owned behavior such as background audio, lock-screen controls, audio ducking, interruptions, and installed PWAs.
 
 Use the full [mobile screen-reader and background-audio matrix](../ACCESSIBILITY_TEST_MATRIX.md) before a public release.
 

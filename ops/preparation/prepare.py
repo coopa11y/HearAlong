@@ -26,7 +26,7 @@ from preparation_track import Track, requested_track, select_track
 from preparation_retry import retryable_failure
 from ready_index import read_bounded_receipt
 from aligned_artifacts import (atomic_copy, atomic_json, attempt_path, hash_file, output_capacity,
-                               publish_generation, ready_audio_path, receipt_asset, review_receipt, utc_now)
+                               publish_generation, ready_audio_path, receipt_asset, review_artifacts, review_receipt, utc_now)
 from alignment_validation import (
     equal_runtime_terminal_candidate, review_assessment, substantial_unmatched_spans,
     validate_alignment_report, validate_linear_fingerprint,
@@ -196,19 +196,27 @@ def promote_verified_review(existing, outputs, inputs, selection, minimum_confid
     audio_path, report_path, receipt_path, source_path = outputs
     video, companion = inputs
     if not (existing and existing.get("state") == "review-required" and existing.get("sourcePath") == source_path
-            and existing.get("audioFile") == audio_path.name
-            and existing.get("preparationTrack", {"language": "eng", "kind": "description"}) == vars(selection)
-            and audio_path.exists() and report_path.exists()):
+            and existing.get("preparationTrack", {"language": "eng", "kind": "description"}) == vars(selection)):
         return False
     try:
+        pair = review_artifacts(audio_path, report_path, existing)
+        if not pair:
+            return False
+        audio_path, report_path = pair
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        validate_alignment_report(report, minimum_confidence, *durations)
+        rule = ending_rule(ENDING_POLICY_PATH, source_path)
+        if receipt_rule(existing) != rule:
+            return False
+        confidence = validate_alignment_report(report, minimum_confidence, *durations, rule)
         if (existing.get("sourceSha256") != hash_file(video)
                 or existing.get("adSourceSha256") != hash_file(companion)
                 or existing.get("audioSha256") != hash_file(audio_path)):
             return False
+        primary, secondary = video.stat(), companion.stat()
         verify_inputs()
-        published = {**existing, "state": "ready", "generatedAt": utc_now()}
+        published = {**existing, "state": "ready", "generatedAt": utc_now(), "confidence": confidence,
+                     "sourceSize": str(primary.st_size), "sourceMtimeNs": str(primary.st_mtime_ns),
+                     "pairGeneration": pair_generation(primary, secondary)}
         published.pop("reason", None)
         published.pop("reviewedAt", None)
         atomic_json(receipt_path, published)
@@ -259,7 +267,8 @@ def prepare_locked_pair(video_arg: Path, companion_arg: Path, minimum_confidence
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise PreparationDeferred("The primary media timeline could not be read.") from error
         try:
-            companion_duration = media_duration(companion_source)
+            companion_details = probe(companion_source)
+            companion_duration = float(companion_details.get("format", {}).get("duration", 0))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise PreparationDeferred("The companion media timeline could not be read.") from error
         if force and promote_verified_review(existing, (audio_path, report_path, receipt_path, source_path),
@@ -274,7 +283,8 @@ def prepare_locked_pair(video_arg: Path, companion_arg: Path, minimum_confidence
         source_hash = hash_file(video)
         companion_hash = hash_file(companion_source)
         verify_inputs()
-        companion_stream = require_english_ad(probe(companion_source)) if selection == Track() else select_track(probe(companion_source), selection)
+        companion_stream = (require_english_ad(companion_details) if selection == Track()
+                            else select_track(companion_details, selection))
         analysis_command = [
             ENGINE_COMMAND, "analyze", str(video), str(companion_source),
             "--report", str(staged_report),

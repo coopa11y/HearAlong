@@ -1,5 +1,5 @@
 FROM docker.io/library/python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 LABEL org.opencontainers.image.version="${VERSION}"
 
 COPY ops/preparation/policy-wheels-linux-amd64-cp315.lock /tmp/policy-requirements.lock

@@ -50,8 +50,8 @@ describe("HearAlong app", () => {
 
   it("exposes the product and idle state with semantic headings", async () => {
     const { container } = render(<App />);
-    expect(screen.getByRole("heading", { name: "HearAlong", level: 1 })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "Nothing is playing", level: 2 })).toBeInTheDocument();
+    expect(screen.getByText("HearAlong")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nothing is playing", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Start a movie or episode on an Emby playback device.")).toBeInTheDocument();
     expect((await axe.run(container, axeOptions)).violations).toEqual([]);
   });
@@ -128,6 +128,24 @@ describe("HearAlong app", () => {
     expect(picker).toHaveValue("living-room");
     expect(screen.getByRole("option", { name: "Bedroom Roku — Lioness (paused)" })).toBeInTheDocument();
     expect((await axe.run(document.body, axeOptions)).violations).toEqual([]);
+    let resolve!: (response: Response) => void;
+    const pending = new Promise<Response>(accept => { resolve = accept; });
+    vi.mocked(fetch).mockImplementation(async () => pending);
+    picker.focus();
+    fireEvent.change(picker, { target: { value: "bedroom" } });
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveAttribute("aria-busy", "true");
+    await act(async () => resolve(jsonResponse({ ...multipleSessions, sessionId: "bedroom", deviceName: "Bedroom Roku" })));
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveValue("bedroom");
+    expect(picker).not.toHaveAttribute("aria-busy");
+    vi.mocked(fetch).mockImplementation(async () => jsonResponse({ ...multipleSessions, sessionId: "bedroom" }));
+    fireEvent.change(picker, { target: { value: "living-room" } });
+    expect(await within(screen.getByRole("dialog")).findByText(/That playback device is unavailable/)).toBeVisible();
+    expect(picker).toHaveFocus();
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Nothing is playing" })).toHaveFocus());
   });
 
   it("explains that companion audio can use the phone speaker", async () => {
@@ -289,8 +307,8 @@ describe("HearAlong app", () => {
     fireEvent.click(screen.getByRole("button", { name: "Audio options…" }));
     const dialog = screen.getByRole("dialog", { name: "Audio options" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Repair companion audio" }));
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Companion audio repair requested. Checking playback.");
-    expect(within(dialog).getByRole("status")).not.toHaveTextContent("recovered");
+    expect(within(dialog).getByText("Companion audio repair requested. Checking playback.")).toHaveAttribute("aria-live", "polite");
+    expect(within(dialog).queryByText(/recovered/)).not.toBeInTheDocument();
   });
 
   it("keeps companion audio paused when the TV is paused at join", async () => {
@@ -459,8 +477,10 @@ describe("HearAlong app", () => {
     expect(audioState.current?.playbackRate).toBe(1);
 
     if (audioState.current) audioState.current.playbackRate = 1.02;
-    testAudioSession.changeState("interrupted");
+    act(() => testAudioSession.changeState("interrupted"));
     expect(audioState.current?.playbackRate).toBe(1);
+    expect(screen.getByText("Headphone audio interrupted by this device")).toBeVisible();
+    expect(screen.queryByText("In sync")).not.toBeInTheDocument();
   });
 
   it("follows the selected Emby session into the next episode without creating a second watch session", async () => {

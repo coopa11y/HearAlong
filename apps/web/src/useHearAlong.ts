@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NextEpisodeBehavior, SessionStatus } from "@hearalong/shared";
-import { controlSession, prepareTelevisionAudio } from "./api/hearAlongApi.js";
+import { useTelevisionControls } from "./session/useTelevisionControls.js";
+import { useTrackChanges } from "./session/useTrackChanges.js";
+import type { ListeningState } from "./components/listeningState.js";
 import { useStatusContinuity } from "./session/useStatusContinuity.js";
 import { usePlaybackClock } from "./session/usePlaybackClock.js";
 import { useCompanionAudio } from "./media/useCompanionAudio.js";
-import { useMediaSessionControls } from "./media/usePlaybackLifecycle.js";
 import { useSessionPolling, useSessionStatus } from "./session/useSessionStatus.js";
 import type { CompanionPreference } from "./session/preferredCompanion.js";
 import { useEpisodeFollowing } from "./session/useEpisodeFollowing.js";
 import { usePlaybackAnnouncements } from "./session/usePlaybackAnnouncements.js";
 import { setupApi } from "./api/setupApi.js";
-import { samePlaybackTarget, waitForPlaybackState } from "./session/playbackCommand.js";
+import { samePlaybackTarget } from "./session/playbackCommand.js";
 import { readDeviceValue, saveDeviceValue } from "./api/deviceStorage.js";
 import { usePlaybackActionErrors } from "./session/usePlaybackActionErrors.js";
 
@@ -23,7 +24,6 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     selectedCompanionStreamIndex,
     companionStreamIndexRef,
     chooseSession,
-    chooseCompanionStream,
     companionForJoin,
   } = session;
   const { error, dialogError, setError, setTrackError, clearTrackError } = usePlaybackActionErrors(status, statusRef, connectionError);
@@ -57,8 +57,7 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     joined,
     setJoined,
     driftMs,
-    setDriftMs,
-    audioRef,
+    sourceIndexRef,
     joinedItemIdRef: joinedItemId,
     joiningRef,
     startAudio,
@@ -68,6 +67,7 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     recoverPlayback,
     synchronizePhonePlayback,
     resumeRequired,
+    interrupted,
     recovering,
     announcement: recoveryAnnouncement,
     repairPlayback,
@@ -76,6 +76,7 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
   const playbackAnnouncement = usePlaybackAnnouncements(joined, status.nowPlaying, recoveryAnnouncement);
 
   const commandGeneration = useRef(0);
+  const joinTarget = useRef<SessionStatus | null>(null);
   const beginCommand = useCallback((target: SessionStatus) => {
     const generation = ++commandGeneration.current;
     return () => commandGeneration.current === generation && samePlaybackTarget(statusRef.current, target);
@@ -88,13 +89,14 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     setError(null);
     const generation = commandGeneration.current;
     joiningRef.current = true;
+    joinTarget.current = next;
     setConnecting(true);
     const phonePlayback = startAudio(next, offsetMs, companionForJoin(), true);
     try {
       await phonePlayback;
       if (!active()) throw new Error("Primary playback changed while headphone audio was starting.");
       const confirmed = await fetchStatus();
-      if (!active() || !confirmed || !samePlaybackTarget(confirmed, next)) {
+      if (!active() || !confirmed?.companionAudio.available || !samePlaybackTarget(confirmed, next)) {
         throw new Error("The media server did not confirm the television playback state.");
       }
       await synchronizePhonePlayback(confirmed, true);
@@ -109,6 +111,7 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
       setError(reason instanceof Error ? reason.message : "The phone could not start companion audio.");
     } finally {
       if (commandGeneration.current === generation) {
+        joinTarget.current = null;
         joiningRef.current = false;
         setConnecting(false);
       }
@@ -119,45 +122,36 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
 
   const leave = useCallback(() => {
     commandGeneration.current += 1;
+    joinTarget.current = null;
     joiningRef.current = false;
     setConnecting(false);
     releasePlayback();
     setJoined(false);
-    setDriftMs(0);
-  }, [joiningRef, releasePlayback, setDriftMs, setJoined]);
+  }, [joiningRef, releasePlayback, setJoined]);
+
+  const { changingTrack, cancel, changeTelevisionStream, changeCompanionStream } = useTrackChanges({
+    session, audio: companionAudio, canControl, offsetMs, setTrackError, setError, leave,
+  });
+  useEffect(() => {
+    if (!joined && !connecting) {
+      if (changingTrack === "headphone") cancel();
+      return;
+    }
+    const source = sourceIndexRef.current;
+    const lostStream = status.nowPlaying?.id === joinedItemId.current && source !== null
+      && !status.companionAudio.streams.some(track => track.index === source);
+    if (session.accessLost || (joinTarget.current && !samePlaybackTarget(status, joinTarget.current))
+      || (status.nowPlaying && (!status.companionAudio.available || lostStream))) {
+      leave();
+      if (lostStream && status.companionAudio.available) setError("The selected headphone track is no longer available. Choose another track and join again.");
+    }
+  }, [joined, connecting, status, session.accessLost, joinedItemId, sourceIndexRef, leave, cancel, setError, changingTrack]);
 
   const unconfirmed = useStatusContinuity({ joined, status, reconnecting, joining: joiningRef,
     hold: holdPlayback, repair: recoverPlayback, leave });
 
-  const controlPlayback = useCallback(async (command: "pause" | "unpause") => {
-    const current = statusRef.current;
-    if (!canControl || joiningRef.current || !current.sessionId || !current.nowPlaying) return;
-    const active = beginCommand(current);
-    setError(null);
-    const audio = audioRef.current;
-    if (command === "pause") {
-      audio?.pause();
-    }
-
-    try {
-      await controlSession(current.sessionId, command);
-    } catch {
-      if (!active()) return;
-      setError("HearAlong could not control primary playback.");
-      await fetchStatus();
-      return;
-    }
-    const confirmed = await waitForPlaybackState(current, command === "pause", fetchStatus, active);
-    if (!active()) return;
-    if (!confirmed) {
-      setError("The media server did not confirm the television playback state.");
-      return;
-    }
-    await synchronizePhonePlayback(confirmed, command === "unpause");
-    if (active()) setError(null);
-  }, [audioRef, beginCommand, canControl, fetchStatus, joiningRef, setError, statusRef, synchronizePhonePlayback]);
-
-  useMediaSessionControls(joined && canControl && !unconfirmed, controlPlayback, leave);
+  const toggleTvPlayback = useTelevisionControls({ session, audio: companionAudio, enabled: joined && canControl && !unconfirmed,
+    beginCommand, setError, leave });
 
   const episodeFollowing = useEpisodeFollowing({
     joined,
@@ -176,7 +170,7 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     setError,
   });
 
-  usePlaybackClock(status, offsetMs, companionAudio, !unconfirmed && !resumeRequired);
+  usePlaybackClock(status, offsetMs, companionAudio, !unconfirmed && !resumeRequired && !interrupted);
 
   const adjustOffset = useCallback((change: number) => {
     const next = Math.max(-5_000, Math.min(5_000, offsetMs + change));
@@ -184,61 +178,34 @@ export function useHearAlong(allowControl = true, accountId?: string, nextEpisod
     saveDeviceValue(offsetKey, String(next));
   }, [offsetKey, offsetMs]);
 
-  const toggleTvPlayback = useCallback(async () => {
-    if (!status.nowPlaying) return;
-    await controlPlayback(status.nowPlaying.paused ? "unpause" : "pause");
-  }, [controlPlayback, status.nowPlaying]);
-
-  const changeTelevisionStream = useCallback(async (streamIndex: number) => {
-    const current = statusRef.current;
-    if (!canControl || joiningRef.current || !current.sessionId || !current.nowPlaying) return;
-    const active = beginCommand(current);
-    setTrackError(null);
-    try {
-      await prepareTelevisionAudio(current.sessionId, streamIndex);
-    } catch (reason) {
-      if (active()) setTrackError(reason instanceof Error ? reason.message : "HearAlong could not change the primary playback audio track.");
-      return;
-    }
-    if (active()) {
-      await fetchStatus();
-    }
-  }, [beginCommand, canControl, fetchStatus, joiningRef, setTrackError, statusRef]);
-
-  const changeCompanionStream = useCallback((streamIndex: number) => {
-    const previous = companionStreamIndexRef.current;
-    const target = statusRef.current;
-    setTrackError(null);
-    chooseCompanionStream(streamIndex);
-    if (!joined || !target.companionAudio.available) return;
-    const active = beginCommand(target);
-    void startAudio(target, offsetMs, streamIndex).catch(async () => {
-      if (!active()) return;
-      chooseCompanionStream(previous);
-      try {
-        await startAudio(target, offsetMs, previous);
-        if (active()) setTrackError("That audio track did not start. HearAlong restored the previous track.");
-      } catch {
-        if (!active()) return;
-        leave();
-        setError("Companion audio stopped. Join again to use the previous track.");
-      }
-    });
-  }, [beginCommand, chooseCompanionStream, companionStreamIndexRef, joined, leave, offsetMs, setError, setTrackError, startAudio, statusRef]);
-
   const selectSession = useCallback((sessionId: string) => {
+    cancel();
     leave();
     chooseSession(sessionId);
-  }, [chooseSession, leave]);
+  }, [chooseSession, leave, cancel]);
+
+  function reportState(): ListeningState {
+    if (connecting) return "connecting";
+    if (!joined) return "idle";
+    if (unconfirmed) return "reconnecting";
+    if (episodeFollowing.pendingStatus) return "confirm";
+    if (!status.nowPlaying) return "waiting";
+    if (recovering || episodeFollowing.transitioning || changingTrack === "headphone") return "resuming";
+    if (resumeRequired) return "interrupted";
+    if (interrupted) return "suspended";
+    return status.nowPlaying.paused ? "paused" : "listening";
+  }
 
   return {
     status, loading, error, dialogError, clearTrackError, joined, offsetMs, driftMs, nextEpisodeBehavior, canControl, connecting, unconfirmed,
     pendingNextEpisode: episodeFollowing.pendingStatus?.nowPlaying ?? null,
+    listeningState: reportState(), changingTrack, transitioning: episodeFollowing.transitioning,
+    selectedSessionId: session.selectedSessionId, choosingDevice: session.choosingDevice,
     resumeRequired,
     recovering,
     announcement: playbackAnnouncement,
     selectedTelevisionStreamIndex, selectedCompanionStreamIndex,
-    join, leave, adjustOffset, toggleTvPlayback,
+    join, leave: () => { cancel(); leave(); }, adjustOffset, toggleTvPlayback,
     repairPlayback,
     continueToNextEpisode: episodeFollowing.continueFollowing,
     stopAtEpisodeBoundary: episodeFollowing.stopFollowing,

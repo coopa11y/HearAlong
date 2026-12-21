@@ -17,7 +17,62 @@ const status = (id: string): SessionStatus => ({
 describe("next-episode following", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  function gapFixture(behavior: "ask" | "always" | "stop", receiver = "living-room") {
+    const active = status("episode-1");
+    const idle = { ...active, sessionId: null, nowPlaying: null, availableSessions: [] };
+    const next = { ...active, sessionId: receiver };
+    const options = {
+      joined: true, behavior, offsetMs: 0, companionStreamIndexRef: { current: 2 },
+      joinedItemIdRef: { current: "episode-1" }, joiningRef: { current: false },
+      fetchStatus: vi.fn(async () => next), startAudio: vi.fn(async () => undefined),
+      suspendPlayback: vi.fn(), synchronizePhonePlayback: vi.fn(async () => undefined), leave: vi.fn(), setError: vi.fn(),
+    };
+    const view = renderHook((sample: SessionStatus) => useEpisodeFollowing({ ...options, status: sample }), { initialProps: active });
+    view.rerender(idle);
+    return { ...view, ...options, next, idle };
+  }
+
+  it.each(["ask", "always"] as const)("rebuilds a suspended source on the same receiver without re-prompting (%s)", async behavior => {
+    const fixture = gapFixture(behavior);
+    fixture.rerender({ ...fixture.idle });
+    expect(fixture.suspendPlayback).toHaveBeenCalledOnce();
+    fixture.rerender(fixture.next);
+    await waitFor(() => expect(fixture.synchronizePhonePlayback).toHaveBeenCalledExactlyOnceWith(fixture.next, true));
+    expect(fixture.startAudio).toHaveBeenCalledExactlyOnceWith(fixture.next, 0, 2, true);
+    expect(fixture.result.current.pendingStatus).toBeNull();
+    expect(fixture.leave).not.toHaveBeenCalled();
+  });
+
+  it("does not resume the same title on a different receiver", () => {
+    const fixture = gapFixture("always", "bedroom");
+    fixture.rerender(fixture.next);
+    expect(fixture.leave).toHaveBeenCalledOnce();
+    expect(fixture.startAudio).not.toHaveBeenCalled();
+  });
+
+  it("stops at the gap when requested, otherwise expires the grace period after 30 seconds", () => {
+    vi.useFakeTimers();
+    const stop = gapFixture("stop");
+    expect(stop.leave).toHaveBeenCalledOnce();
+    const wait = gapFixture("ask");
+    act(() => vi.advanceTimersByTime(29_999));
+    expect(wait.leave).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(wait.leave).toHaveBeenCalledOnce();
+    expect(wait.startAudio).not.toHaveBeenCalled();
+  });
+
+  it("asks before following a different title after a gap", () => {
+    const fixture = gapFixture("ask");
+    fixture.rerender(status("episode-2"));
+    expect(fixture.result.current.pendingStatus?.nowPlaying?.id).toBe("episode-2");
+    expect(fixture.startAudio).not.toHaveBeenCalled();
+    act(() => fixture.result.current.stopFollowing());
+    expect(fixture.leave).toHaveBeenCalledOnce();
   });
 
   it("asks at the boundary and only continues after the user confirms", async () => {

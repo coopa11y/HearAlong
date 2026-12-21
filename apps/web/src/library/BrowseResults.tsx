@@ -1,3 +1,4 @@
+import { counted, loadedTitles } from "../messages.js";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode, Ref } from "react";
 import type { LibraryItem, LibraryResponse } from "@hearalong/shared";
@@ -8,7 +9,7 @@ import type { CatalogPage } from "./useBrowseCatalog.js";
 function pageMessage(page: CatalogPage | undefined) {
   if (!page) return "";
   if (!page.added) return "No more titles.";
-  return `Loaded ${page.added} more ${page.added === 1 ? "title" : "titles"}.${page.hasMore ? "" : " All results are shown."}`;
+  return loadedTitles(page.added, page.hasMore);
 }
 
 function useFinalPageFocus(page: CatalogPage | undefined) {
@@ -21,19 +22,18 @@ function useFinalPageFocus(page: CatalogPage | undefined) {
     const cards = heading.current?.parentElement?.querySelectorAll<HTMLElement>("[data-library-item-id]");
     const card = cards && Array.from(cards).find(element => element.dataset.libraryItemId === page.first);
     const target = card?.closest("details:not([open])")?.querySelector<HTMLElement>("summary")
-      ?? card?.querySelector<HTMLElement>("h3, h4") ?? heading.current;
+      ?? card?.querySelector<HTMLElement>("[data-library-title]") ?? heading.current;
     target?.focus();
   }, [page]);
   return { heading, handoffOnPage: (value: boolean) => { handoff.current = value; } };
 }
 
-export function BrowseResults({ library, loading, loadingMore, page, error, showCompanion, showArtwork, companionFilter, trackType, filtered, languageFiltered, emptyActions, resultsRef, loadMore }: {
+export function BrowseResults({ library, loading, loadingMore, page, error, showArtwork, companionFilter, trackType, filtered, languageFiltered, emptyActions, resultsRef, loadMore }: {
   library: LibraryResponse;
   loading: boolean;
   loadingMore: boolean;
   page: CatalogPage | undefined;
   error: string | null;
-  showCompanion: boolean;
   showArtwork: boolean;
   companionFilter: string;
   trackType: string;
@@ -44,6 +44,7 @@ export function BrowseResults({ library, loading, loadingMore, page, error, show
   loadMore: () => Promise<void>;
 }) {
   const { heading, handoffOnPage } = useFinalPageFocus(page);
+  const cardOptions = { showArtwork, companionFilter, trackType };
   const movies = useMemo(() => library.items.filter((item) => item.mediaType === "movie"), [library.items]);
   const series = useMemo(() => {
     const grouped = new Map<string, { id: string; name: string; seasons: Map<number, LibraryItem[]> }>();
@@ -63,9 +64,9 @@ export function BrowseResults({ library, loading, loadingMore, page, error, show
   }, [library.items]);
   const ungrouped = useMemo(() => library.items.filter(item => item.mediaType === "episode" && !item.seriesId), [library.items]);
 
-  return <><section id="library-results" className="library-results" aria-label="Library results" aria-busy={loading || loadingMore} tabIndex={-1} ref={resultsRef}>
-    <h2 id="library-results-heading" className="library-results-heading" ref={heading} tabIndex={-1}>Library results</h2>
-    {loading ? <p className="library-loading" role="status">
+  return <><section id="library-results" className="library-results" aria-busy={loading || loadingMore} tabIndex={-1} ref={resultsRef}>
+    <h2 id="library-results-heading" className="library-results-heading" ref={heading} tabIndex={-1} aria-describedby="library-results-count">Library results</h2>
+    {loading ? <p className="library-loading">
       <WorkingLabel>{library.items.length ? "Updating results…" : "Loading your library…"}</WorkingLabel>
     </p> : null}
     {!loading && !error && library.items.length === 0 ? <div className="empty-state">
@@ -75,16 +76,19 @@ export function BrowseResults({ library, loading, loadingMore, page, error, show
         : filtered ? "Try a different search or content type." : "No titles are available for this profile."}</p>
       {!library.scanning ? emptyActions : null}
     </div> : null}
-    {movies.length ? <section className="library-section"><h2>Movies</h2><LibraryCards items={movies} showCompanion={showCompanion} showArtwork={showArtwork} companionFilter={companionFilter} trackType={trackType} /></section> : null}
-    {series.length ? <section className="library-section"><h2>Television</h2>{series.map(({ id, name, seasons }) => {
+    {movies.length ? <section className="library-section"><h3>Movies</h3><LibraryCards items={movies} {...cardOptions} /></section> : null}
+    {series.length ? <section className="library-section"><h3>Television</h3>{series.map(({ id, name, seasons }) => {
       const episodeCount = [...seasons.values()].reduce((total, items) => total + items.length, 0);
       const seasonCount = seasons.size;
-      return <details className="series-group" key={id}><summary><span>{name}</span><small>{episodeCount} {episodeCount === 1 ? "episode" : "episodes"} · {seasonCount} {seasonCount === 1 ? "season" : "seasons"}{library.hasMore || filtered ? " (loaded matches)" : ""}</small></summary>
-      {[...seasons].toSorted(([left], [right]) => left - right).map(([season, items]) => <section className="season-group" key={season}><h3>{season ? `Season ${season}` : "Specials"}</h3><LibraryCards items={items} showCompanion={showCompanion} showArtwork={showArtwork} companionFilter={companionFilter} trackType={trackType} /></section>)}
+      return <details className="series-group" data-series-id={id} key={id}><summary><span>{name}</span><small>{counted(episodeCount, "episode")} · {counted(seasonCount, "season")}{library.hasMore || filtered ? " (loaded matches)" : ""}</small></summary>
+      {[...seasons].toSorted(([left], [right]) => left - right).map(([season, items]) => <section className="season-group" key={season}>
+        <h4><span className="sr-only">{name} ·</span>{" "}{season ? `Season ${season}` : "Specials"}</h4>
+        <LibraryCards items={items} {...cardOptions} />
+      </section>)}
     </details>;
     })}</section> : null}
-    {ungrouped.length ? <section className="library-section"><h2>Individual episodes</h2>
-      <LibraryCards items={ungrouped} ungrouped showCompanion={showCompanion} showArtwork={showArtwork} companionFilter={companionFilter} trackType={trackType} />
+    {ungrouped.length ? <section className="library-section"><h3>Individual episodes</h3>
+      <LibraryCards items={ungrouped} ungrouped {...cardOptions} />
     </section> : null}
     {library.hasMore ? <PendingButton className="load-more" pending={loadingMore} blocked={loading} pendingLabel="Loading more titles…"
       onBlur={() => handoffOnPage(false)}

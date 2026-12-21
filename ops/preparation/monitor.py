@@ -124,6 +124,13 @@ def new_counts() -> dict[str, int]:
     }
 
 
+def disposable_review(record: object) -> bool:
+    # Forgetting a reservation would re-open its automatic retry budget.
+    return (isinstance(record, dict) and record.get("state") == "review-required"
+            and "autoRetry" not in record and not record.get("actionPending")
+            and not record.get("preservedReady") and not record.get("retainWithoutPair"))
+
+
 def checkpoint_state(state: dict[str, object], *, heartbeat: bool = True) -> None:
     if heartbeat:
         state["lastCycle"] = int(time.time())
@@ -135,8 +142,7 @@ def checkpoint_state(state: dict[str, object], *, heartbeat: bool = True) -> Non
             section = state.get(key)
             if not isinstance(section, dict):
                 continue
-            terminal = [name for name, value in section.items() if key == "readySignatures" or (
-                isinstance(value, dict) and value.get("state") == "review-required" and value.get("retainWithoutPair") is not True)]
+            terminal = [name for name, value in section.items() if key == "readySignatures" or disposable_review(value)]
             for name in terminal[:-keep]:
                 section.pop(name, None)
         if len(json.dumps(state, indent=2).encode("utf-8")) + 1 > STATE_MAX_BYTES:
@@ -214,6 +220,30 @@ def scheduled_pairs(pairs: list[tuple[Path, Path]], cursor: object, limit: int):
         yield pairs[(start + index) % len(pairs)]
 
 
+def stale_review_generation(review: dict | None, proof: list[list[str]]) -> bool:
+    # Replacing a file can leave its path, size and mtime unchanged. The review
+    # belongs to the recorded pair, independently of permission to repair it.
+    if not review:
+        return False
+    recorded = review.get("pairGeneration")
+    return recorded != proof and (isinstance(recorded, list) or review.get("repairAllowed") is True)
+
+
+def pair_action(*, controller: bool, ready: bool, review: bool, stale_review: bool,
+                preserved: bool, changed: bool, requested: bool, auto_due: bool,
+                can_prepare: bool) -> str:
+    """Decide only. The coordinator owns reservations, checkpoints and writes."""
+    if controller:
+        return "queued" if stale_review or not (ready or review) else "observe"
+    needed = ((changed and not preserved) or requested or auto_due
+              or not (ready or review or preserved))
+    if not needed:
+        return "observe"
+    if not can_prepare:
+        return "queued"
+    return "force" if changed or requested or auto_due else "prepare"
+
+
 def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[str, int]:
     state = load_state()
     state.pop("healthError", None)
@@ -273,8 +303,7 @@ def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[s
                 policy_changed = configured_rule is not None and configured_rule != receipt_rule(current)
             except (OSError, ValueError):
                 pass  # A bad optional setting must not trigger a forced retry.
-        review_proof = proof if known_review and (controller or prepare_only) else None
-        stale_review = bool(review_proof and current.get("repairAllowed") is True and current.get("pairGeneration") != review_proof)
+        stale_review = bool(known_review and stale_review_generation(current, proof))
         changed = (known_ready and source_path in ready_signatures and ready_signatures[source_path] != pair_signature
                    or known_review and isinstance(previous, dict) and previous.get("signature") != pair_signature
                    or policy_changed or stale_review)
@@ -288,23 +317,24 @@ def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[s
         previous_attempt = (last_good and isinstance(previous, dict) and previous.get("signature") == pair_signature
                             and previous.get("preservedReady") is True)
         failure_receipt = receipt_state(attempt_path(receipt_path)) if previous_attempt else current if known_review else None
-        if previous_attempt and auto_retry_enabled:
-            review_proof = proof
         if failure_receipt and failure_receipt.get("sourcePath") != source_path:
             failure_receipt = None
+        if previous_attempt and stale_review_generation(failure_receipt, proof):
+            previous_attempt = False
+            changed = True
         now = int(time.time())
-        automatic = retry_state(previous, failure_receipt, review_proof, now) if auto_retry_enabled else None
+        automatic = retry_state(previous, failure_receipt, proof, now) if auto_retry_enabled else None
         auto_due = (not request_files and not changed and retry_pending(automatic)
                     and automatic["notBefore"] <= now)
         failed = bool(previous_attempt)
-        if controller:
-            if stale_review or not (known_ready or known_review):
-                counts["preparationQueued"] += 1
-                continue
-        elif (changed and not previous_attempt) or request_files or (auto_due and auto_retry_remaining) or not (known_ready or known_review or previous_attempt):
-            if preparations_left <= 0 or dry_run:
-                counts["preparationQueued"] += 1
-                continue
+        action = pair_action(controller=controller, ready=bool(known_ready), review=bool(known_review),
+                             stale_review=stale_review, preserved=previous_attempt, changed=bool(changed),
+                             requested=bool(request_files), auto_due=bool(auto_due and auto_retry_remaining),
+                             can_prepare=preparations_left > 0 and not dry_run)
+        if action == "queued":
+            counts["preparationQueued"] += 1
+            continue
+        if action in {"prepare", "force"}:
             preparations_left -= 1
             state["preparationCursor"] = str(video).casefold()
             if auto_due and auto_retry_remaining:
@@ -316,7 +346,7 @@ def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[s
                 counts["automaticRetries"] += 1
             try:
                 attempted_preparation = True
-                result = prepare_pair(video, companion_source, minimum_confidence, force=bool(changed or request_files or auto_due))
+                result = prepare_pair(video, companion_source, minimum_confidence, force=action == "force")
                 if result in {"prepared", "promoted-ready"}:
                     counts["prepared"] += 1
             except (PreparationError, OSError):
@@ -343,7 +373,7 @@ def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[s
             records.pop(source_path, None)
             ready_signatures[source_path] = pair_signature
             continue
-        if not current or current.get("state") != "review-required":
+        if not current or current.get("sourcePath") != source_path or current.get("state") != "review-required":
             if attempted_retry:
                 finish_retries(request_files, "needs-review")
             records.pop(source_path, None)

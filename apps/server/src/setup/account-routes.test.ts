@@ -496,6 +496,32 @@ describe("HearAlong account boundaries", () => {
     expect((await app.inject({ method: "POST", url: "/api/setup/security", headers: { cookie: delegated }, payload: {} })).statusCode).toBe(403);
   });
 
+  it("rejects a stable but blocked device in both grant paths without changing the original grant", async () => {
+    vi.spyOn(config, "allowedPlaybackDevices", "get").mockReturnValue(new Set(["another"]));
+    const headers = { cookie: owner };
+    const options = (await app.inject({ url: "/api/setup/media-server/options", headers })).json();
+    expect(options.devices).toMatchObject([{ id: "shared", shareable: true, listenerEligible: false }, { id: "unstable", listenerEligible: false }]);
+    const grantUrl = "/api/admin/accounts/" + listener.id + "/grant";
+    expect((await app.inject({ method: "PUT", url: grantUrl, headers, payload: { embyDeviceId: "shared" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/api/admin/accounts", headers, payload: {
+      username: "Blocked", password: ownerPassword, role: "listener", embyDeviceId: "shared",
+    } })).statusCode).toBe(400);
+    expect(db.forMediaServer(listener, embyConnection().grantSource).embyUserId).toBe("emby-one");
+    expect(db.credentials("Blocked")).toBeNull();
+  });
+
+  it("does not record an item if playback permissions changed while resolving the same server", async () => {
+    const revision = vi.spyOn(config, "runtimeRevision", "get").mockReturnValue(1);
+    vi.mocked(currentStatus).mockImplementationOnce(async () => {
+      revision.mockReturnValue(2);
+      return { status: { sessionId: "same", nowPlaying: { id: "same", title: "Old item" }, companionAudio: { available: true } } } as never;
+    });
+    const response = await app.inject({ method: "POST", url: "/api/account/history", headers: { cookie: listenerCookie },
+      payload: { sessionId: "same", itemId: "same" } });
+    expect(response.statusCode).toBe(409);
+    expect(db.history(listener.id)).toEqual([]);
+  });
+
   it("uses account-scoped playback when validating history writes", async () => {
     vi.mocked(currentStatus).mockResolvedValueOnce({ status: { sessionId: null } } as never);
     const response = await app.inject({ method: "POST", url: "/api/account/history", headers: { cookie: listenerCookie },

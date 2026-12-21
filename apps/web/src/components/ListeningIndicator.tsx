@@ -1,11 +1,12 @@
-export function ListeningIndicator({ joined, reconnecting, onNowPlaying }: {
-  joined: boolean | undefined;
-  reconnecting: boolean | undefined;
-  onNowPlaying: (() => void) | undefined;
-}) {
-  if (!joined) return null;
+import { useContext } from "react";
+import { ListeningContext, listeningLabels } from "./listeningState.js";
+import { RouteLink } from "./RouteLink.js";
+
+export function ListeningIndicator() {
+  const { state, onNowPlaying } = useContext(ListeningContext);
+  if (state === "idle") return null;
   return <div className="listening-indicator">
-    <p role="status">{reconnecting ? "Reconnecting to TV" : "Listening on this device"}</p>
-    <button className="setup-secondary" type="button" onClick={onNowPlaying}>Return to Now Playing</button>
+    <p role="status">{listeningLabels[state]}</p>
+    <RouteLink route={{ view: "playback" }} onNavigate={onNowPlaying}>Return to Now Playing</RouteLink>
   </div>;
 }

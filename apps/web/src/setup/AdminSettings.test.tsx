@@ -1,57 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArrConnectionSettings, PluginSettings, SetupStatus } from "@hearalong/shared";
-import { AdminSettings } from "./AdminSettings.js";
-import type { SettingsTab } from "./settingsTabs.js";
-
-const status: SetupStatus = {
-  account: { id: "owner", username: "Owner", role: "admin", owner: true },
-  mode: "ready",
-  locked: false,
-  ownerPasswordConfigured: true,
-  currentStep: "review",
-  completedSteps: ["security", "emby", "access", "media", "companion-audio", "review"],
-  draft: {
-    ownerName: "Owner",
-    emby: { url: "http://emby.test", serverName: "Test Emby", apiKeyConfigured: true },
-    access: { userId: "owner", userName: "Owner", allowAllDevices: true, allowedDevices: [] },
-    mediaPaths: [{ embyPath: "/media", containerPath: "/media", readable: true }],
-    companionAudio: { source: "embedded", pathMappings: [], processingDevice: "auto", minimumConfidence: 0.9 },
-    arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
-    playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
-    library: { refreshIntervalMinutes: 360 },
-  },
-};
-
-const connection = {
-  serverName: "Test Emby", users: [{ id: "owner", name: "Owner" }],
-  devices: [{ id: "tv", name: "Test TV", shareable: true }], libraries: [{ name: "Movies", paths: ["/media"] }],
-};
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
-  status, headers: { "Content-Type": "application/json" },
-});
-
-const unmanaged: PluginSettings = { managed: false, policyAvailable: true, plugins: [
-  { capability: "preparation", name: "Companion Preparation", enabled: true, connection: "ready", pluginId: "hearalong.preparation", support: "official" },
-  { capability: "arr", name: "Arr Automation", enabled: true, connection: "ready", pluginId: "hearalong.arr", support: "official" },
-] };
-
-function renderSettings(initialTab: SettingsTab = "security", onTabChange = vi.fn(), initial = status, mockPlugins = true) {
-  if (mockPlugins) {
-    const fetcher = fetch;
-    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => String(args[0]) === "/api/setup/plugins"
-      ? Promise.resolve(json(unmanaged)) : fetcher(...args)));
-  }
-  function Harness() {
-    const [tab, setTab] = useState(initialTab);
-    const [current, setStatus] = useState(initial);
-    return <AdminSettings status={current} selectedTab={tab} onTabChange={(next) => { onTabChange(next); setTab(next); }}
-      onStatus={setStatus} onClose={vi.fn()} onSignedOut={vi.fn(async () => undefined)} />;
-  }
-  return render(<Harness />);
-}
+import { status, connection, json, unmanaged, renderSettings } from "./settingsTestSupport.js";
 
 function openSection(title: string) {
   const trigger = screen.getByRole("button", { name: title });
@@ -210,21 +161,31 @@ describe("tabbed owner settings", () => {
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/health"]);
   });
 
-  it("supports standard arrow-key tab navigation", () => {
+  it("supports standard arrow-key tab navigation", async () => {
     renderSettings();
     const media = screen.getByRole("tab", { name: "Media servers" });
     const companion = screen.getByRole("tab", { name: "Companion audio" });
     expect(media).toHaveFocus();
     fireEvent.keyDown(media, { key: "ArrowDown" });
-    expect(companion).toHaveFocus();
+    await waitFor(() => expect(companion).toHaveFocus());
     expect(companion).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(companion, { key: "ArrowUp" });
-    expect(media).toHaveFocus();
+    await waitFor(() => expect(media).toHaveFocus());
     fireEvent.keyDown(media, { key: "End" });
     const diagnostics = screen.getByRole("tab", { name: "Diagnostics" });
-    expect(diagnostics).toHaveFocus();
+    await waitFor(() => expect(diagnostics).toHaveFocus());
     fireEvent.keyDown(diagnostics, { key: "Home" });
-    expect(media).toHaveFocus();
+    await waitFor(() => expect(media).toHaveFocus());
+  });
+
+  it("does not steal focus from an editor when tab selection finishes painting", async () => {
+    renderSettings();
+    const media = screen.getByRole("tab", { name: "Media servers" });
+    fireEvent.keyDown(media, { key: "End" });
+    const run = screen.getByRole("button", { name: "Run check: HearAlong and audio decoder" });
+    run.focus();
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    expect(run).toHaveFocus();
   });
 
   it("explains an unconfigured plugin, enables only the connected one, and keeps focus", async () => {
@@ -558,6 +519,7 @@ describe("tabbed owner settings", () => {
     fireEvent.change(screen.getByLabelText("Emby server URL"), { target: { value: "http://new-emby.test" } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "fake-key" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(trigger).toHaveFocus();
     openEditor();
     expect(screen.getByLabelText("Emby server URL")).toHaveValue("http://emby.test");
@@ -616,7 +578,7 @@ describe("tabbed owner settings", () => {
     const add = await screen.findByRole("button", { name: "Add path mapping" });
     fireEvent.click(add);
     const added = screen.getByRole("group", { name: "Path mapping 2" });
-    const remove = within(added).getByRole("button", { name: "Remove mapping" });
+    const remove = within(added).getByRole("button", { name: /^Remove mapping \d+$/ });
     remove.focus();
     fireEvent.click(remove);
     expect(added).not.toBeInTheDocument();

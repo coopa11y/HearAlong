@@ -1,13 +1,12 @@
 """Defensive preparation and Arr transport checks; no live endpoints or media."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 from subprocess import CalledProcessError
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import HTTPError
-from urllib.request import Request
 
 import arr_client
 import prepare
@@ -37,10 +36,42 @@ class PreparationSecurityTests(unittest.TestCase):
                 self.assertEqual(json.loads(receipt.read_text()), old)
                 file.write_bytes(b"fixture")
             verify.assert_not_called()
-            self.assertTrue(prepare.promote_verified_review(*args))
+            with patch.object(prepare, "ending_rule", return_value="strict"):
+                self.assertFalse(prepare.promote_verified_review(*args))
+            with patch.object(prepare, "ending_rule", return_value=None):
+                self.assertTrue(prepare.promote_verified_review(*args))
             verify.assert_called_once_with()
-            self.assertEqual(json.loads(receipt.read_text())["state"], "ready")
+            promoted = json.loads(receipt.read_text())
+            self.assertEqual(promoted["state"], "ready")
+            proof = prepare.pair_generation(video.stat(), companion.stat())
+            self.assertEqual(prepare.matching_ready_audio(receipt, promoted, source, proof), audio)
+            self.assertEqual(promoted["sourceMtimeNs"], str(video.stat().st_mtime_ns))
+            self.assertEqual(promoted["confidence"], 0.99)
             self.assertEqual(old["state"], "review-required")
+
+    def test_promotes_only_the_matching_published_generation(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(prepare, "ending_rule", return_value=None):
+            root = Path(temp)
+            video, companion, audio, report, receipt = (root / name for name in (
+                "film.mkv", "other.mkv", "film.companion.mka", "film.alignment-report.json", "film.hearalong.json"))
+            for file in (video, companion, audio):
+                file.write_bytes(b"fixture")
+            report.write_text(json.dumps({"confidence": 0.99, "identity_check": {"status": "pass"}}))
+            source = "/films/film.mkv"
+            payload = {"state": "review-required", "sourcePath": source, "sourceSha256": prepare.hash_file(video),
+                       "adSourceSha256": prepare.hash_file(companion), "audioSha256": prepare.hash_file(audio)}
+            with patch("aligned_artifacts.output_capacity"):
+                prepare.publish_generation((audio, report, receipt), (audio, report), payload, None, lambda: None,
+                                           output_root=root)
+            current = json.loads(receipt.read_bytes())
+            args = ((audio, report, receipt, source), (video, companion), prepare.Track(), 0.9, (90, 90), lambda: None)
+            for wrong in ({"reportFile": report.name}, {"audioFile": "../" + current["audioFile"]}):
+                self.assertFalse(prepare.promote_verified_review({**current, **wrong}, *args))
+            self.assertTrue(prepare.promote_verified_review(current, *args))
+            published = json.loads(receipt.read_bytes())
+            self.assertEqual(published["state"], "ready")
+            self.assertEqual(published["audioFile"], current["audioFile"])
+            self.assertEqual(published["reportFile"], current["reportFile"])
 
     def test_publish_keeps_the_retry_receipt_until_generation_commits(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -101,7 +132,8 @@ class PreparationSecurityTests(unittest.TestCase):
             with (patch.object(prepare, "resolve_input", side_effect=lambda name, roots: name),
                   patch.object(prepare, "output_paths", return_value=(root / "main.mka", receipt, report, source)),
                   patch.object(prepare, "WORK_ROOT", root),
-                  patch.object(prepare, "media_duration", side_effect=[90, CalledProcessError(1, ["ffprobe"])])):
+                  patch.object(prepare, "media_duration", return_value=90),
+                  patch.object(prepare, "probe", side_effect=CalledProcessError(1, ["ffprobe"]))):
                 with self.assertRaisesRegex(prepare.PreparationError, "companion media timeline"):
                     prepare.prepare_locked_pair(video, companion, 0.9, True, Mock())
             review = json.loads(prepare.attempt_path(receipt).read_text())
@@ -129,18 +161,28 @@ class PreparationSecurityTests(unittest.TestCase):
                   patch.object(prepare, "output_paths", return_value=(root / "audio.mka", receipt, report, source)),
                   patch.object(prepare, "WORK_ROOT", root), patch.object(prepare, "media_duration", return_value=90),
                   patch.object(prepare, "ending_rule", return_value=None),
-                  patch.object(prepare, "probe"), patch.object(prepare, "require_english_ad", return_value={"index": 0}),
+                  patch.object(prepare, "probe", return_value={"format": {"duration": "90"}}) as companion_probe,
+                  patch.object(prepare, "require_english_ad", return_value={"index": 0}),
                   patch.object(prepare, "analyze_alignment", side_effect=analyze),
                   patch.object(prepare, "validate_alignment_report", return_value=0.99),
                   patch.object(prepare, "render_audio", side_effect=render)):
                 with self.assertRaisesRegex(prepare.PreparationError, "source changed"):
                     prepare.prepare_locked_pair(video, companion, 0.9, True, Mock(), manual_warp=True)
+            companion_probe.assert_called_once_with(companion)
             self.assertEqual(json.loads(receipt.read_text()), old)
             self.assertFalse(json.loads(prepare.attempt_path(receipt).read_text())["repairAllowed"])
             self.assertEqual(previous.read_bytes(), b"fixture")
 
     def test_all_credentialed_redirects_are_rejected(self):
-        request = Request("http://arr.test/api/v3/movie", headers={"X-Api-Key": "synthetic"})
         for destination in ("https://arr.test/elsewhere", "http://other.test/elsewhere"):
-            with self.assertRaises(HTTPError):
-                arr_client.NoArrRedirects().redirect_request(request, None, 302, "Found", {}, destination)
+            with self.subTest(destination=destination), BytesIO(b"redirect") as response:
+                def redirect(request, *, timeout):
+                    return arr_client.NoArrRedirects().redirect_request(request, response, 302, "Found", {}, destination)
+
+                with (patch.dict(arr_client.ARRS, {"primary_radarr": ("https://arr.test", "unused")}),
+                      patch.object(arr_client.ARR_OPENER, "open", side_effect=redirect) as network,
+                      self.assertRaises(arr_client.ArrApiError) as caught):
+                    arr_client.api("primary_radarr", "movie", credential="synthetic")
+                self.assertEqual(caught.exception.status, 302)
+                network.assert_called_once()
+                self.assertTrue(response.closed)

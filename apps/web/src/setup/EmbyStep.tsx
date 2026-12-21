@@ -1,18 +1,22 @@
 import { useContext, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { isMediaProvider, mediaProviderName, mediaProviders, type EmbyConnectionResult, type MediaProvider, type SetupStatus } from "@hearalong/shared";
+import { isMediaProvider, mediaProviderName, mediaProviders, type MediaConnectionResult, type MediaProvider, type SetupStatus } from "@hearalong/shared";
 import { setupApi } from "../api/setupApi.js";
+import { useDraftGuard } from "./useDraftGuard.js";
+import { DraftPrompt } from "./SettingsDialog.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 import { SettingsFormContext } from "./SettingsFormContext.js";
 import { PendingButton } from "../components/PendingButton.js";
 
-export function EmbyStep({ initialUrl, initialServerName, initialProvider, onComplete, add = false, serverId }: {
+export function EmbyStep({ initialUrl, initialServerName, initialProvider, initialIdentity, onComplete, add = false, serverId }: {
+  initialIdentity?: string | undefined;
   initialProvider?: MediaProvider | undefined;
   initialUrl: string;
   initialServerName: string;
   add?: boolean;
   serverId?: string;
-  onComplete: (status: SetupStatus, connection: EmbyConnectionResult) => void;
+  onComplete: (status: SetupStatus, connection: MediaConnectionResult) => void;
 }) {
+  const edits = useDraftGuard();
   const [url, setUrl] = useState(initialUrl);
   const urlHelpId = useId();
   const keyHelpId = useId();
@@ -20,7 +24,7 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, onCom
   const providerName = mediaProviderName(provider);
   const connectionChanged = provider !== (initialProvider ?? "emby") || url.replace(/\/$/, "") !== initialUrl;
   const [apiKey, setApiKey] = useState("");
-  const [connection, setConnection] = useState<EmbyConnectionResult | null>(initialServerName ? {
+  const [connection, setConnection] = useState<MediaConnectionResult | null>(initialServerName ? {
     serverName: initialServerName, users: [], devices: [], libraries: [],
   } : null);
   const [error, setError] = useState<string | null>(null);
@@ -76,13 +80,29 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, onCom
     }
   }
 
-  async function save(event: FormEvent) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    const related = event.currentTarget.closest("dialog")?.querySelector<HTMLElement>("[data-server-drafts]") ?? null;
+    if (connectionChanged || related?.querySelector('[data-settings-draft="saving"]')) {
+      edits.guard(related, () => void commit(), "Changing servers replaces unsaved profile and folder edits.");
+    } else void commit(related);
+  }
+
+  async function commit(related?: HTMLElement | null) {
     setOperation("save");
     setError(null);
     setSaved(false);
     try {
+      // A different credential can reach an entirely different server behind the same URL.
+      if (apiKey && related?.querySelector('[data-settings-draft="dirty"]')) {
+        const checked = await setupApi.testEmby(url, apiKey, provider, add, serverId);
+        if (!related.isConnected) return;
+        if (!initialIdentity || checked.serverIdentity !== initialIdentity) {
+          edits.guard(related, () => void commit(), "The server identity changed or could not be confirmed. Unsaved profiles and folders may be lost.");
+          return;
+        }
+      }
       const result = await setupApi.emby(url, apiKey, provider, add, serverId);
       setConnection(result.connection);
       setApiKey("");
@@ -97,7 +117,9 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, onCom
   }
 
   return (
-    <form onSubmit={save} onChange={draftChanged}>
+    <form onSubmit={save} onChange={draftChanged}
+      data-settings-draft={operation === "save" ? "saving" : connectionChanged || apiKey ? "dirty" : undefined}>
+      <DraftPrompt {...edits} />
       {!settings ? <h2>Connect {providerName}</h2> : null}
       <p className="setup-intro">HearAlong uses a dedicated API key to find and control playback.{settings ? " The key field is cleared when you leave this tab." : ""}</p>
       <label className="setup-field"><span>Media server type</span>

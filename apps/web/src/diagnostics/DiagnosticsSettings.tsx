@@ -77,6 +77,7 @@ export function DiagnosticsSettings({ status, onTabChange }: {
               onRun={() => void check(item)} onTabChange={onTabChange} /> };
         })} />
     </div>
+    <p><a href="/pwa-diagnostics.html" target="_blank" rel="noopener noreferrer">Test sound on this device (opens in a new tab)</a></p>
     <p><a href="/docs/troubleshooting.html" target="_blank" rel="noopener noreferrer">Open Troubleshooting in the Wiki (opens in a new tab)</a></p>
   </>;
 }

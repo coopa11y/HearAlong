@@ -22,11 +22,11 @@ export function RemovePlaybackAccess({ listener, providerName, onChanged }: {
     } finally { setBusy(false); }
   }
   return <SettingsDisclosure title={label} headingLevel={4}>
-      {granted ? <>
+      {granted ? <div data-settings-draft={busy ? "saving" : undefined}>
       <p>This removes access to {providerName} only. The account and its other server grants stay in place.</p>
       <PendingButton className="setup-primary" pending={busy} pendingLabel="Removing access…"
         onClick={() => void remove()}>Remove access to this server</PendingButton>
       {error ? <p role="alert">{error}</p> : null}
-      </> : <p>No playback access to remove.</p>}
+      </div> : <p>No playback access to remove.</p>}
   </SettingsDisclosure>;
 }

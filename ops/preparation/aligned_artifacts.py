@@ -140,12 +140,32 @@ def review_receipt(
     })
 
 
+def generation_paths(audio: Path, report: Path, generation: str) -> tuple[Path, Path]:
+    return (audio.with_name(f"{audio.stem}.{generation}.mka"),
+            report.with_name(f"{report.stem}.{generation}.json"))
+
+
+def review_artifacts(audio: Path, report: Path, receipt: dict) -> tuple[Path, Path] | None:
+    """Resolve only this title's original pair or one complete published generation."""
+    filename = receipt.get("audioFile")
+    if not isinstance(filename, str):
+        return None
+    if filename != audio.name:
+        match = re.fullmatch(re.escape(audio.stem) + r"\.([a-f0-9]{16})\.mka", filename)
+        if not match or not receipt.get("reportFile"):
+            return None
+        audio, report = generation_paths(audio, report, match[1])
+    if receipt.get("reportFile", report.name) != report.name:
+        return None
+    if any(path.is_symlink() or not path.is_file() for path in (audio, report)):
+        return None
+    return audio, report
+
+
 def publish_generation(destinations, prepared, payload, previous, verify_inputs, *, output_root: Path):
     audio, report, receipt = destinations
     staged_audio, staged_report = prepared
-    generation = uuid.uuid4().hex[:16]
-    published_audio = audio.with_name(f"{audio.stem}.{generation}.mka")
-    published_report = report.with_name(f"{report.stem}.{generation}.json")
+    published_audio, published_report = generation_paths(audio, report, uuid.uuid4().hex[:16])
     output_capacity(audio, report, previous, staged_audio.stat().st_size + staged_report.stat().st_size, output_root=output_root)
     try:
         atomic_copy(staged_audio, published_audio)

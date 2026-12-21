@@ -160,8 +160,7 @@ async function listenerCookies(embyUrl) {
   await post("/api/setup/media-server", { provider: "emby", url: embyUrl, apiKey: "synthetic-only" });
   await post("/api/setup/access", { userId: "benchmark", allowAllDevices: true });
   await post("/api/setup/media", { mappings: [{ embyPath: "/bench/media", containerPath: "/bench/media", alignedAudioGroup: "Fixture" }] });
-  await post("/api/setup/companion-audio", { source: "embedded", sources: { embedded: true, prepared: false, separate: false },
-    processingDevice: "cpu", minimumConfidence: 0.9 });
+  await post("/api/setup/companion-audio", { source: "embedded", sources: { embedded: true, prepared: false, separate: false } });
   await post("/api/setup/finish", {});
   assert.equal((await (await call("/api/setup/status")).json()).mode, "ready");
   for (let i = 0; i < clients; ++i) {
@@ -190,9 +189,10 @@ async function main() {
     HEARALONG_CONFIG_DIR: "/bench/config", HEARALONG_SETUP_CODE: code, BROWSER_AUDIO_ROOT: "/bench/browser-audio",
     ALIGNED_AUDIO_ROOT: "/bench/output", HEARALONG_DECODER_SOCKET: "/bench/decoder.sock",
     HEARALONG_DECODER_INPUT_ROOTS: "/bench/media:/bench/ad:/bench/output",
-    HEARALONG_DECODER_STAGING: "/bench/decoder-work",
-    HEARALONG_COMPANION_PATH_MAPPINGS: '[{"normalPath":"/bench/media","companionPath":"/bench/ad"}]',
-    HEARALONG_MEDIA_PATH_MAPPINGS: '[{"embyPath":"/bench/media","containerPath":"/bench/media","alignedAudioGroup":"Fixture"}]' };
+    HEARALONG_DECODER_STAGING: "/bench/decoder-work" };
+  // This fixture exercises the editable path API, not operator-managed overrides.
+  delete env.HEARALONG_MEDIA_PATH_MAPPINGS;
+  delete env.HEARALONG_COMPANION_PATH_MAPPINGS;
   const children = [];
   function start(script, args, logName) {
     const output = createWriteStream(`/bench/${logName}`);

@@ -23,7 +23,7 @@ export interface StoredConfiguration {
   owner: { name: string };
   emby: { url: string; serverName: string; provider?: MediaProvider; serverId?: string };
   mediaServers?: StoredMediaServer[];
-  pendingMediaServerRemovals?: Array<{ id: string; grantSource?: string }>;
+  pendingMediaServerRemovals?: Array<{ id: string; grantSource?: string; replacement?: true }>;
   access: {
     userId: string;
     userName: string;
@@ -75,7 +75,7 @@ export const emptyConfiguration = (): StoredConfiguration => ({
   companionAudio: {
     source: "embedded",
     pathMappings: [],
-    processingDevice: "auto",
+    processingDevice: "cpu",
     minimumConfidence: 0.9,
   },
   arrIntegration: {

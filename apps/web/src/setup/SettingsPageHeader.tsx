@@ -40,13 +40,11 @@ export function SettingsPageHeader({ status, hasNavigation, selectedTab, onTabCh
 
   return <>
     <header className="settings-header">
-      <div>{hasNavigation ? <h2>Settings</h2> : <h1>Settings</h1>}</div>
+      <div><h1 tabIndex={-1} data-product-view-title>Settings</h1></div>
       <div className="settings-header-actions">
         {!status.locked && !hasNavigation ? <PendingButton className="setup-text-button" pending={signingOut}
           pendingLabel="Signing out…" onClick={() => void signOut()}>Sign out</PendingButton> : null}
-        {initialConfiguration ? <a className="setup-secondary" href="/docs/getting-started.html" target="_blank" rel="noopener noreferrer">
-          Setup guide (opens in a new tab)</a>
-          : <button className="setup-secondary" type="button" onClick={onClose}>Close settings</button>}
+        {!initialConfiguration ? <button className="setup-secondary" type="button" onClick={onClose}>Close settings</button> : null}
         {setupUnlocked && !incomplete
           ? <SaveInitialConfiguration status={status} onSaved={onStatus} /> : null}
       </div>

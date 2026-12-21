@@ -58,7 +58,11 @@ describe("companion preparation status", () => {
     vi.stubEnv("HEARALONG_PREPARATION_CONTROL_PATH", root);
     const id = "a".repeat(64);
 
+    const reject = () => { throw new Error("Authorization changed"); };
+    await expect(queueAudioPreparationRetry(id, reject)).rejects.toThrow("Authorization changed");
+    expect(await readdir(root)).toEqual([]);
     const revision = await queueAudioPreparationRetry(id);
+    await expect(queueAudioPreparationRetry(id, reject)).rejects.toThrow("Authorization changed");
     await expect(queueAudioPreparationRetry(id)).resolves.toBe(revision);
 
     const files = await readdir(root);

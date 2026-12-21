@@ -15,7 +15,7 @@ const lockedStatus: SetupStatus = {
     emby: { url: "", serverName: "", apiKeyConfigured: false },
     access: { userId: "", userName: "", allowAllDevices: false, allowedDevices: [] },
     mediaPaths: [],
-    companionAudio: { source: "embedded", pathMappings: [], processingDevice: "auto", minimumConfidence: 0.9 },
+    companionAudio: { source: "embedded", pathMappings: [], processingDevice: "cpu", minimumConfidence: 0.9 },
     arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
     playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
     library: { refreshIntervalMinutes: 360 },

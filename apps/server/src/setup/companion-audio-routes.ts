@@ -6,6 +6,7 @@ import { readEndingSettings, saveEndingRule } from "./ending-rules.js";
 import { statusForAccount } from "./account-routes.js";
 import type { SetupAuth } from "./auth.js";
 import { authorizePluginAction } from "./plugin-routes.js";
+import { missingManagedWorkerTarget } from "./plugin-policy.js";
 import { savePreparationPreferences } from "./preparation-preferences.js";
 
 type Body = Record<string, unknown>;
@@ -13,15 +14,37 @@ const base = "/api/setup/companion-audio";
 const message = (error: unknown) => error instanceof Error ? error.message : "HearAlong could not save companion audio settings.";
 
 export function registerCompanionAudioRoutes(app: FastifyInstance, store: SetupStore, service: SetupService, auth: SetupAuth, {
-  authorized, commitGuard,
+  authorized, commitGuard, onSourcesChanged,
 }: {
   authorized: (request: FastifyRequest, reply: FastifyReply) => boolean;
   commitGuard: (request: FastifyRequest) => () => void;
+  onSourcesChanged: (() => void) | undefined;
 }): void {
+  // Only the owner changes worker policy, including a title-specific exception.
+  // Administrators may request another attempt under the existing policy.
+  async function authorizePreparation(request: FastifyRequest, reply: FastifyReply, action: "policy" | "ending" | "retry") {
+    const actor = auth.account(request);
+    if (actor?.role !== "admin" || (action !== "retry" && !actor.owner)) {
+      reply.code(403).send({ error: "Only the owner can change preparation settings." });
+      return false;
+    }
+    if (!await authorizePluginAction("preparation", reply)) return false;
+    if (action !== "ending" && missingManagedWorkerTarget()) {
+      reply.code(409).send({ error: "Set HEARALONG_WORKER_POLICY_FILE to the shared worker policy path and restart HearAlong." });
+      return false;
+    }
+    if (action === "retry" && store.workerPolicyPending) {
+      reply.code(409).send({ error: "Wait for the saved worker policy to sync before retrying preparation." });
+      return false;
+    }
+    return true;
+  }
+
   app.post<{ Body: Body }>(base, async (request, reply) => {
     if (!authorized(request, reply)) return;
     try {
       await service.saveCompanionAudio(request.body ?? {}, commitGuard(request));
+      onSourcesChanged?.();
       return statusForAccount(service, auth, request);
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
@@ -34,10 +57,11 @@ export function registerCompanionAudioRoutes(app: FastifyInstance, store: SetupS
   });
 
   app.put<{ Body: Body }>("/api/setup/plugins/preparation/settings", { bodyLimit: 1024 }, async (request, reply) => {
-    if (!auth.account(request)?.owner) return reply.code(403).send({ error: "The owner manages plugin settings." });
-    if (!await authorizePluginAction("preparation", reply)) return;
+    const guard = commitGuard(request);
+    if (!await authorizePreparation(request, reply, "policy")) return;
     try {
-      await savePreparationPreferences(store, request.body ?? {}, commitGuard(request));
+      await savePreparationPreferences(store, request.body ?? {}, guard);
+      onSourcesChanged?.();
       return statusForAccount(service, auth, request);
     } catch (error) { return reply.code(400).send({ error: message(error) }); }
   });
@@ -54,10 +78,10 @@ export function registerCompanionAudioRoutes(app: FastifyInstance, store: SetupS
   });
 
   app.put<{ Params: { id: string }; Body: { rule?: unknown } }>(`${base}/endings/:id`, async (request, reply) => {
-    if (!authorized(request, reply)) return;
-    if (!await authorizePluginAction("preparation", reply)) return;
+    const guard = commitGuard(request);
+    if (!await authorizePreparation(request, reply, "ending")) return;
     try {
-      await saveEndingRule(request.params.id, request.body?.rule, commitGuard(request));
+      await saveEndingRule(request.params.id, request.body?.rule, guard);
       return reply.code(204).send();
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
@@ -65,13 +89,12 @@ export function registerCompanionAudioRoutes(app: FastifyInstance, store: SetupS
   });
 
   app.post<{ Params: { id: string } }>(`${base}/issues/:id/retry`, async (request, reply) => {
-    if (!authorized(request, reply)) return;
-    if (!await authorizePluginAction("preparation", reply)) return;
+    const guard = commitGuard(request);
+    if (!await authorizePreparation(request, reply, "retry")) return;
     try {
-      const guard = commitGuard(request);
       if (!await hasPreparationIssue(request.params.id)) throw new Error("This audio-preparation item is no longer waiting for review.");
       guard();
-      const revision = await queueAudioPreparationRetry(request.params.id);
+      const revision = await queueAudioPreparationRetry(request.params.id, guard);
       return reply.code(202).send({ queued: true, revision });
     } catch (error) {
       return reply.code(400).send({ error: message(error) });

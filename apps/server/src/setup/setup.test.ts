@@ -134,7 +134,10 @@ describe("persistent owner setup", () => {
     expect(store.configuration.setup).toMatchObject({ completed: false, currentStep: "access", completedSteps: ["security", "emby", "companion-audio"] });
     expect(store.configuration.access.userId).toBe("");
     expect(config.mediaProvider).toBe("jellyfin");
-    expect(service.status(false).draft.emby).toEqual({ provider: "jellyfin", url: "http://jellyfin.test/jellyfin", serverName: "Fixture Jellyfin", apiKeyConfigured: true });
+    const tested = await service.testEmby("http://jellyfin.test/jellyfin", "", "jellyfin");
+    expect(tested.serverIdentity).toMatch(/^[a-f0-9]{64}$/);
+    expect(service.status(false).draft.emby).toEqual({ provider: "jellyfin", url: "http://jellyfin.test/jellyfin",
+      serverName: "Fixture Jellyfin", apiKeyConfigured: true, serverIdentity: tested.serverIdentity });
     await expect(service.finish()).rejects.toThrow("Save all required settings before enabling playback.");
     expect(JSON.stringify(JSON.parse(await readFile(store.statePath, "utf8")).configuration)).not.toContain("new-api-key");
   });

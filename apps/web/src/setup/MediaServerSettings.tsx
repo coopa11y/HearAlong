@@ -95,7 +95,7 @@ export function MediaServerSettings({ status, initialSection, onComplete, onAcco
         : <button type="button" className="setup-secondary" onClick={() => { closeManage(); onAccounts(); }}>HearAlong account access</button>}
     /> : null}
     {adding ? <SettingsDialog title="Add media server" onClose={() => setAdding(false)} closeLabel="Cancel"
-      closePlacement="footer" focusFallback="#add-media-server, #section-emby:not(:has(#add-media-server)) .settings-disclosure-trigger">
+      closePlacement="footer" focusFallback="#add-media-server:not([hidden]), #section-emby .settings-disclosure-trigger">
       <EmbyStep initialUrl="" initialServerName="" add={rows.length > 0} onComplete={done} />
     </SettingsDialog> : null}
   </>;

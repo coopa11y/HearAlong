@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { AudioPreparationIssue, AudioPreparationRetryOutcome, AudioPreparationStatus } from "@hearalong/shared";
 import type { SetupStore } from "./store.js";
-import { config } from "../config.js";
+import { companionPathsOverride } from "../path-overrides.js";
 import { preparationStateFile } from "../preparation-config.js";
 import { pendingIssueIds, readRegularJson, retryRevisionPattern } from "./preparation-control.js";
 export { queueAudioPreparationRetry } from "./preparation-control.js";
@@ -101,7 +101,7 @@ export function audioPreparationStatus(store: SetupStore): Promise<AudioPreparat
 }
 
 async function loadStatus(store: SetupStore): Promise<AudioPreparationStatus> {
-  const configuredPairs = config.companionPathMappings.length || store.configuration.companionAudio.pathMappings.length;
+  const configuredPairs = (companionPathsOverride()?.mappings ?? store.configuration.companionAudio.pathMappings).length;
   let value: MonitorState;
   try {
     value = await readState();
