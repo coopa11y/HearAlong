@@ -131,12 +131,14 @@ describe("headphone source transitions", () => {
   it.each(["track", "permission"])("releases the player when the server withdraws the %s", async reason => {
     const state = await join();
     expect(await screen.findByRole("button", { name: "Stop headphone audio" })).toHaveFocus();
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("listening"));
     expect(audio.paused).toBe(false);
     samples.current = () => reason === "permission" ? Response.json({}, { status: 403 }) :
       Response.json({ ...ready, companionAudio: { ...ready.companionAudio, available: false, reason: "Track removed." } });
-    await waitFor(() => expect(audio.src).toBe(""), { timeout: 2_500 });
+    // The audio element is cleared before React publishes the idle state.
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("idle"), { timeout: 2_500 });
+    expect(audio.src).toBe("");
     expect(audio.paused).toBe(true);
-    expect(state).toHaveBeenLastCalledWith("idle");
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(vi.mocked(fetch).mock.calls.every(([url]) => !String(url).includes("/control"))).toBe(true);
   });
