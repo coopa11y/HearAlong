@@ -183,9 +183,16 @@ describe("headphone source transitions", () => {
   it("publishes an interruption without moving focus, then clears it on Stop", async () => {
     const state = await join();
     const stop = await screen.findByRole("button", { name: "Stop headphone audio" });
+    // The stop control can render before the joined listeners have attached.
+    // Simulate a paused player that the browser will not let us restart.
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("listening"));
+    expect(stop).toHaveFocus();
+    audio.pause();
     audio.blocked = true;
-    fireEvent(window, new Event("online"));
+    const resume = vi.spyOn(audio, "play");
+    await act(async () => { fireEvent(window, new Event("online")); });
     await screen.findByRole("button", { name: "Resume headphone audio" });
+    expect(resume).toHaveBeenCalled();
     expect(state).toHaveBeenLastCalledWith("interrupted");
     expect(stop).toHaveFocus();
     fireEvent.click(stop);
