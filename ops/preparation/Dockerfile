@@ -1,15 +1,15 @@
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS wolfi-base
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS wolfi-base
 
 FROM wolfi-base AS python-runtime
 RUN apk upgrade --no-cache \
-    && apk add --no-cache python-3.15=3.15.2_git20261204-r0 libgomp libstdc++ libflac libogg libvorbis opus \
+    && apk add --no-cache 'glibc-2.44>=2.44-r34' python-3.15=3.15.2_git20261204-r0 libgomp libstdc++ libflac libogg libvorbis opus \
     && install -d /usr/local/bin \
     && ln -sf /usr/bin/python3.15 /usr/local/bin/python \
     && python -c 'import ssl; v = tuple(map(int, ssl.OPENSSL_VERSION.split()[1].split("."))); assert v >= (4, 0, 4) and v != (4, 1, 0), ssl.OPENSSL_VERSION'
 
 FROM wolfi-base AS ffmpeg-build
 RUN apk upgrade --no-cache \
-    && apk add --no-cache build-base nasm pkgconf curl ca-certificates gpg gpg-agent xz gawk
+    && apk add --no-cache 'glibc-2.44>=2.44-r34' build-base nasm pkgconf curl ca-certificates gpg gpg-agent xz gawk
 COPY ops/preparation/build-ffmpeg.sh /build-ffmpeg.sh
 RUN sh /build-ffmpeg.sh
 

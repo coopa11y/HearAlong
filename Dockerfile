@@ -1,8 +1,8 @@
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS node-runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS node-runtime
 
 # Use Wolfi's Node build so the app and decoder link the patched system OpenSSL.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache nodejs-26=26.15.1-r0 \
+    && apk add --no-cache 'glibc-2.44>=2.44-r34' nodejs-26=26.15.1-r0 \
     && node -e 'const [major, minor, patch] = process.versions.openssl.split(".").map(Number); if (major !== 4 || (minor === 0 && patch < 4) || (minor === 1 && patch < 1)) process.exit(1)'
 
 FROM node-runtime AS build
