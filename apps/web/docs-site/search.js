@@ -1,8 +1,11 @@
-import { readSearchState, writeSearchState } from "./search-state.js";
+import { counted, errors } from "./messages.js";
+import { rememberSearch, previousSearch, readSearchState, writeSearchState } from "./search-state.js";
 import { connectSuggestions } from "./search-suggestions.js";
 
 const input = document.getElementById("doc-search");
 const form = input.form;
+form.hidden = false;
+const back = document.getElementById("back-to-results");
 const scope = document.getElementById("doc-category");
 const categories = new Map(Array.from(scope.options, option => [option.value, option.text]));
 const section = document.getElementById("search-results");
@@ -29,6 +32,7 @@ function focusArticleAnchor() {
 }
 
 const suggestions = connectSuggestions(input, document.getElementById("doc-suggestions"), href => {
+  rememberSearch({ query: input.value, category: scope.value });
   const target = new URL(href, location.href);
   if (target.href === location.href) focusArticleAnchor();
   else location.assign(target);
@@ -82,7 +86,7 @@ function showResults({ results, approximate }, category) {
   const label = categories.get(category);
   const count = results.length;
   const place = category ? ` in ${label}` : "";
-  const feedback = count ? `${count} ${count === 1 ? "guide" : "guides"} found${place}.`
+  const feedback = count ? `${counted(count, "guide")} found${place}.`
     : category ? `No guides found${place}. Try searching all docs.` : "No guides found. Try a different search.";
   status.textContent = `${approximate ? "Showing close matches. " : ""}${feedback}`;
 }
@@ -103,6 +107,7 @@ async function refresh({ push = false, focusResults = false } = {}) {
   const query = input.value.trim().slice(0, 120);
   const category = scope.value;
   if (section) {
+    rememberSearch({ query, category });
     const url = writeSearchState(location.href, { query, category });
     if (url.href !== location.href) history[push ? "pushState" : "replaceState"](history.state, "", url);
   }
@@ -114,25 +119,32 @@ async function refresh({ push = false, focusResults = false } = {}) {
     const find = await loadSearch();
     if (request !== epoch) return;
     showResults(find(query, category, { prefix: true }), category);
-    if (focusResults && form.contains(document.activeElement)) resultsHeading.focus();
+    if (focusResults && (form.contains(document.activeElement) || document.activeElement === document.body || document.activeElement === resultsHeading)) {
+      suggestions.dismiss();
+      resultsHeading.focus();
+      resultsHeading.scrollIntoView({ block: "start" });
+    }
   } catch {
     if (request !== epoch) return;
-    showBrowse(category, "Search is unavailable. You can still browse the guides below.");
+    showBrowse(category, errors.wiki);
   }
 }
 
 function restoreFromUrl() {
-  const { query, category } = readSearchState(new URL(location.href), categories);
+  const { query, category } = readSearchState(new URL(location.href), categories, previousSearch());
   input.value = query;
   scope.value = category;
   clearTimeout(timer);
-  void refresh();
+  void refresh({ focusResults: location.hash === "#results-heading" });
 }
 
 if (section) {
   restoreFromUrl();
   window.addEventListener("popstate", restoreFromUrl);
 } else {
+  const saved = readSearchState(new URL(location.href), categories, previousSearch());
+  scope.value = saved.category;
+  back.hidden = !saved.query;
   focusArticleAnchor();
   window.addEventListener("hashchange", focusArticleAnchor);
 }
@@ -142,9 +154,19 @@ input.addEventListener("input", event => {
   if (!event.isComposing) timer = setTimeout(refresh, 180);
 });
 form.addEventListener("submit", event => {
-  if (!section) return; // An article uses the ordinary GET form to open the full results.
   event.preventDefault();
   clearTimeout(timer);
+  if (!section) {
+    if (!rememberSearch({ query: input.value, category: scope.value })) {
+      status.classList.remove("sr-only");
+      status.textContent = "This tab cannot save a search. Open Documentation and search there.";
+      return;
+    }
+    const destination = writeSearchState(form.action, { category: scope.value });
+    destination.hash = "#results-heading";
+    location.assign(destination);
+    return;
+  }
   void refresh({ push: true, focusResults: true });
 });
 scope.addEventListener("change", () => {

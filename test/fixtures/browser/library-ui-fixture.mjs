@@ -36,7 +36,7 @@ function movie(id, title, companionTracks, companionStatus) {
 }
 
 function episode({ id, title, seriesName, seasonNumber, episodeNumber, companionTracks }) {
-  return { id: `emby:${id}`, provider: "emby", mediaType: "episode", title, seriesName, seasonNumber, episodeNumber,
+  return { id: `emby:${id}`, provider: "emby", mediaType: "episode", title, seriesId: seriesName, seriesName, seasonNumber, episodeNumber,
     primaryTracks: tracks.english, companionTracks, companionStatus: companionTracks.length ? "ready" : "missing" };
 }
 

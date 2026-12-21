@@ -13,7 +13,8 @@ import { libraryScope, type LibraryScope } from "./library-scope.js";
 import { openPrivateDatabase } from "./private-database.js";
 import { CatalogQueryRunner } from "./library-query-runner.js";
 import { rowToItem, type CatalogRow } from "./library-row.js";
-import { reconcileInterruptedScan } from "./library-metadata.js";
+import { availabilityRevision, initializeCatalog } from "./library-metadata.js";
+import { config } from "./config.js";
 import { stageLibraryItems, tracks } from "./library-import.js";
 
 import { ALL_BROWSE_LANGUAGES, languageKey } from "@hearalong/shared";
@@ -41,42 +42,7 @@ export class LibraryCatalog {
   constructor(databasePath = path.join(process.env.HEARALONG_CONFIG_DIR ?? "/config", "library.sqlite"), private readonly dependencies = defaultDependencies) {
     this.database = openPrivateDatabase(databasePath);
     this.reader = process.env.NODE_ENV === "production" && databasePath !== ":memory:" ? new CatalogQueryRunner(databasePath) : undefined;
-    this.database.exec(`
-      PRAGMA journal_mode=WAL;
-      PRAGMA foreign_keys=ON;
-      PRAGMA temp_store=MEMORY;
-      CREATE TABLE IF NOT EXISTS library_items (
-        id TEXT PRIMARY KEY,
-        media_type TEXT NOT NULL CHECK(media_type IN ('movie','episode')),
-        title TEXT NOT NULL,
-        series_name TEXT,
-        series_id TEXT,
-        season_number INTEGER,
-        episode_number INTEGER,
-        media_path TEXT,
-        primary_tracks TEXT NOT NULL,
-        companion_tracks TEXT NOT NULL DEFAULT '[]',
-        companion_status TEXT NOT NULL DEFAULT 'scanning',
-        updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TEMP TABLE library_stage (
-        id TEXT PRIMARY KEY, media_type TEXT, title TEXT, series_name TEXT, series_id TEXT,
-        season_number INTEGER, episode_number INTEGER, media_path TEXT, primary_tracks TEXT
-      );
-    `);
-    if (!this.database.prepare("PRAGMA table_info(library_items)").all().some(row => row.name === "series_id")) {
-      this.database.exec("ALTER TABLE library_items ADD COLUMN series_id TEXT; DELETE FROM library_meta WHERE key = 'lastScanAt';");
-    }
-    if (this.meta("companion-classification") !== "1") {
-      this.database.exec(`BEGIN IMMEDIATE;
-        UPDATE library_items SET companion_status='scanning' WHERE companion_status NOT IN ('ready','scanning');
-        DELETE FROM library_meta WHERE key='lastScanAt' AND EXISTS (SELECT 1 FROM library_items WHERE companion_status='scanning');
-        INSERT OR REPLACE INTO library_meta(key,value) VALUES ('companion-classification','1');
-        COMMIT;`);
-    }
-    // The previous process's staging table and in-memory job no longer exist.
-    reconcileInterruptedScan(this.database);
+    initializeCatalog(this.database);
     this.queries = new LibraryQueries(this.database);
   }
 
@@ -89,9 +55,19 @@ export class LibraryCatalog {
 
   private async refreshCurrentSource(): Promise<void> {
     for (let attempt = 0; attempt < 3 && !this.retiring; ++attempt) {
-      const previous = embyConnection().source;
-      await this.performRefresh();
-      if (previous === embyConnection().source) return;
+      const connection = embyConnection();
+      const revision = availabilityRevision();
+      let runtime = config.runtimeRevision;
+      const changed = () => {
+        if (runtime === config.runtimeRevision) return false;
+        if (connection.source !== embyConnection().source || revision !== availabilityRevision()) return true;
+        runtime = config.runtimeRevision;
+        return false;
+      };
+      const full = this.forceRequested || !this.isFromSource(connection.source) || this.meta("availabilityRevision") !== revision;
+      this.forceRequested = false;
+      await this.performRefresh(connection, revision, full, changed);
+      if (!changed() && (full || !this.forceRequested)) return;
     }
   }
 
@@ -107,8 +83,7 @@ export class LibraryCatalog {
       ...(authorized ? { scopeRevision: authorized.revision } : {}),
       items: rows.map(rowToItem),
       primaryLanguage: browseLanguageKey(filters.primaryLanguage),
-      scanning: this.isScanning(),
-      lastScanAt: this.meta("lastScanAt"),
+      ...this.freshness(),
     };
   }
 
@@ -121,13 +96,25 @@ export class LibraryCatalog {
     const { rows, ...page } = result;
     return { ...page, ...(scope ? { scopeRevision: scope.revision } : {}),
       items: (rows as CatalogRow[]).map(rowToItem), primaryLanguage: browseLanguageKey(filters.primaryLanguage),
-      scanning: this.isScanning(), lastScanAt: this.meta("lastScanAt") };
+      ...this.freshness() };
   }
 
   isScanning(): boolean { return this.refreshPromise !== null; }
 
+  private freshness(current = true) {
+    const lastScanAt = current ? this.meta("lastScanAt") : null;
+    return { scanning: this.isScanning(), lastScanAt, lastVerifiedAt: current ? this.meta("lastVerifiedAt") : null,
+      availabilityStale: Boolean(lastScanAt && this.meta("availabilityRevision") !== availabilityRevision()) };
+  }
+
   scanStatus() {
-    return { scanning: this.isScanning(), lastScanAt: this.meta("lastScanAt"), lastFailureAt: this.meta("lastFailureAt") };
+    // A replacement can fail before publishing its first import. Its failure
+    // belongs to the attempted connection, not to the last successful catalog.
+    const source = embyConnection().source;
+    const current = this.isFromSource(source);
+    const failedSource = this.meta("lastFailureSource");
+    const relevant = failedSource ? failedSource === source : current;
+    return { ...this.freshness(current), lastFailureAt: relevant ? this.meta("lastFailureAt") : null };
   }
 
   shutdown(): Promise<void> {
@@ -149,7 +136,8 @@ export class LibraryCatalog {
     if (!this.refreshPromise && !this.isFromSource(embyConnection().source)) return true;
     if (intervalMinutes <= 0 || this.refreshPromise) return false;
     const lastScanAt = this.meta("lastScanAt");
-    return !lastScanAt || Date.now() - Date.parse(lastScanAt) >= intervalMinutes * 60_000;
+    return !lastScanAt || this.meta("availabilityRevision") !== availabilityRevision() ||
+      Date.now() - Date.parse(lastScanAt) >= intervalMinutes * 60_000;
   }
 
   private meta(key: string): string | null {
@@ -161,21 +149,27 @@ export class LibraryCatalog {
     this.database.prepare("INSERT INTO library_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
   }
 
-  private async performRefresh(): Promise<void> {
-    this.setMeta("scanning", "true");
-    const connection = embyConnection();
+  private async performRefresh(connection: EmbyConnection, revision: string, full: boolean, changed: () => boolean): Promise<void> {
+    this.database.prepare("INSERT OR REPLACE INTO library_meta VALUES ('scanning', 'true'), ('scanningSource', ?)")
+      .run(connection.source);
     try {
       const imported = await this.dependencies.loadItems(connection);
-      if (this.retiring) return;
-      await stageLibraryItems(this.database, imported, connection.provider, () => this.retiring);
-      if (this.retiring || connection.source !== embyConnection().source) return;
+      const stop = () => this.retiring || changed();
+      if (stop()) return;
+      await stageLibraryItems(this.database, imported, connection.provider, stop);
+      if (stop()) return;
       this.publishImport(connection.source);
-      const enrichmentIds = this.forceRequested ? null : new Set((this.database.prepare("SELECT id FROM library_items WHERE companion_status IN ('scanning','error')").all() as unknown as Array<{ id: string }>).map((row) => row.id));
-      await this.enrich(enrichmentIds ? imported.filter((item) => enrichmentIds.has(`${connection.provider}:${item.Id}`)) : imported, connection.provider);
       this.setMeta("lastScanAt", new Date().toISOString());
-      this.database.exec("DELETE FROM library_meta WHERE key = 'lastFailureAt'");
+      const enrichmentIds = full ? null : new Set((this.database.prepare("SELECT id FROM library_items WHERE companion_status IN ('scanning','error')").all() as unknown as Array<{ id: string }>).map((row) => row.id));
+      const items = enrichmentIds ? imported.filter(item => enrichmentIds.has(`${connection.provider}:${item.Id}`)) : imported;
+      await this.enrich(items, connection.provider, stop);
+      if (stop()) return;
+      if (full) this.setMeta("lastVerifiedAt", new Date().toISOString());
+      this.setMeta("availabilityRevision", revision);
+      this.database.exec("DELETE FROM library_meta WHERE key IN ('lastFailureAt', 'lastFailureSource')");
     } catch (error) {
-      this.setMeta("lastFailureAt", new Date().toISOString());
+      this.database.prepare("INSERT OR REPLACE INTO library_meta VALUES ('lastFailureAt', ?), ('lastFailureSource', ?)")
+        .run(new Date().toISOString(), connection.source);
       throw error;
     } finally {
       this.database.exec("DELETE FROM library_stage");
@@ -187,7 +181,8 @@ export class LibraryCatalog {
     this.database.exec("BEGIN IMMEDIATE");
     try {
       const sourceChanged = !this.isFromSource(source);
-      if (sourceChanged) this.database.exec("DELETE FROM library_items");
+      if (sourceChanged) this.database.exec("DELETE FROM library_items; DELETE FROM library_meta WHERE key IN ('lastScanAt', 'lastVerifiedAt')");
+      this.database.exec("DELETE FROM library_meta WHERE key='availabilityRevision'");
       const changed = this.database.prepare(`
         INSERT INTO library_items(id,media_type,title,series_name,series_id,season_number,episode_number,media_path,primary_tracks,updated_at)
         SELECT id,media_type,title,series_name,series_id,season_number,episode_number,media_path,primary_tracks,?
@@ -213,7 +208,7 @@ export class LibraryCatalog {
     }
   }
 
-  private async enrich(items: EmbyItem[], provider: MediaProvider): Promise<void> {
+  private async enrich(items: EmbyItem[], provider: MediaProvider, stop: () => boolean): Promise<void> {
     const update = this.database.prepare(`
       UPDATE library_items SET companion_tracks=?, companion_status=? WHERE id=?
         AND (companion_tracks IS NOT ? OR companion_status IS NOT ?)
@@ -239,7 +234,7 @@ export class LibraryCatalog {
     };
     let cursor = 0;
     const worker = async () => {
-      while (cursor < items.length && !this.retiring) {
+      while (cursor < items.length && !stop()) {
         const item = items[cursor++];
         if (!item) return;
         let details = "[]";
@@ -253,12 +248,13 @@ export class LibraryCatalog {
             status = "error";
           }
         }
+        if (stop()) return;
         pending.push([details, status, `${provider}:${item.Id}`]);
         if (pending.length >= 128 || Date.now() - lastFlush >= 250) flush();
       }
     };
     await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker));
-    flush();
+    if (!stop()) flush();
   }
 }
 

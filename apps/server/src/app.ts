@@ -66,6 +66,7 @@ async function createLeasedApp(setupStore: SetupStore, release: () => void) {
   registerAccessPolicy(app, setupAuth);
   registerSetupRoutes(app, setupStore, setupAuth, {
     onFinished: () => libraryCatalogs.refreshCurrent(),
+    onSourcesChanged: () => { void libraryCatalogs.refreshDue(true); },
     retireCatalog: id => libraryCatalogs.retire(id),
   }, setupService);
   app.addHook("onReady", async () => {
@@ -94,8 +95,11 @@ async function createLeasedApp(setupStore: SetupStore, release: () => void) {
     return reply.sendFile("index.html", config.webRoot);
   });
 
-  libraryCatalogs.refreshDue(false);
-  const librarySchedule = setInterval(() => libraryCatalogs.refreshDue(), 60_000);
+  void libraryCatalogs.refreshDue();
+  const librarySchedule = setInterval(() => {
+    void libraryCatalogs.refreshDue();
+    if (setupStore.workerPolicyPending) void setupStore.reconcileWorkerPolicy();
+  }, 60_000);
   const cacheSchedule = setInterval(() => void clearAbandonedBrowserAudio()
     .catch(() => app.log.warn("Could not reconcile abandoned browser audio")), 15 * 60_000);
   librarySchedule.unref();
@@ -105,6 +109,7 @@ async function createLeasedApp(setupStore: SetupStore, release: () => void) {
     try {
       accounts.close();
       await libraryCatalogs.shutdown();
+      await setupStore.waitForPolicyWrites();
     } finally { release(); }
   });
   return app;

@@ -1,6 +1,8 @@
 export type ActivitySection = "library" | "provider" | "preparation" | "inventory";
 
 export interface LibraryScanStatus {
+  availabilityStale?: boolean;
+  lastVerifiedAt?: string | null;
   scanning: boolean;
   lastScanAt: string | null;
   lastFailureAt: string | null;

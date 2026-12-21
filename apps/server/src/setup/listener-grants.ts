@@ -27,7 +27,7 @@ export async function listenerGrant(service: SetupService, body: Body) {
   const options = await service.embyOptions();
   if (!connection.serverId || connection.serverId !== options.serverId) throw new Error("Verify and save the current media server in Settings before granting access.");
   if (user && !options.users.some(option => option.id === user)) throw new Error("Select an available media server profile.");
-  if (device && !options.devices.some(option => option.id === device && option.shareable)) throw new Error("Select an available shared device.");
+  if (device && !options.devices.some(option => option.id === device && option.listenerEligible)) throw new Error("Select an available shared device.");
   if (source !== embyConnection().grantSource) throw new Error("The media server changed. Reload the account form.");
   return { embyUserId: user || null, embyDeviceId: device || null, grantSource: source };
 }

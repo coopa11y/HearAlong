@@ -10,6 +10,8 @@ import { mediaServerSummaries } from "./media-servers.js";
 import type { AlertAudience } from "./notification-store.js";
 import type { SetupStore } from "./store.js";
 import { pluginApproved } from "./plugin-policy.js";
+import { mediaServerIdentity } from "./provider-identity.js";
+import { embyConnection } from "../emby-connection.js";
 
 type Alert = ActivityNotification & { audience: AlertAudience };
 type Condition = Omit<ActivityNotification, "id" | "scope">;
@@ -29,15 +31,16 @@ class ActivityAlerts {
     return { ...condition, id, scope: "installation", audience: { scope: "installation" } };
   }
 
-  private async serverAlerts(id: string, name: string): Promise<Alert[]> {
-    const key = `provider:${id}`;
+  private async serverAlerts(id: string, name: string, key: string): Promise<Alert[]> {
+    const revision = this.store.revision;
     const accessible = await this.health.available();
+    if (revision !== this.store.revision) return [];
     const since = this.auth.accounts.notifications.since(key, !accessible);
     const { lastFailureAt, scanning } = this.catalogs.current().scanStatus();
     const alerts = [];
     if (since) alerts.push(this.alert(key, { title: "Media server unavailable",
       message: "HearAlong could not verify the connection.", occurredAt: since, scopeLabel: name, serverId: id, section: "provider" }));
-    if (lastFailureAt && !scanning) alerts.push(this.alert(`refresh:${id}`, { title: "Library refresh did not finish",
+    if (lastFailureAt && !scanning) alerts.push(this.alert(`refresh:${key}`, { title: "Library refresh did not finish",
       message: "Check the connection and retry from Server activity.", occurredAt: lastFailureAt, scopeLabel: name, serverId: id, section: "library" }));
     return alerts;
   }
@@ -71,11 +74,20 @@ class ActivityAlerts {
   }
 
   private async collect(): Promise<Alert[]> {
+    const revision = this.store.revision;
     const configured = mediaServerSummaries(this.store).filter(server => server.ready);
+    const keys: string[] = [];
+    const check = (id: string, name: string) => {
+      const key = `provider:${id}:${mediaServerIdentity(embyConnection())}`;
+      keys.push(key);
+      return this.serverAlerts(id, name, key);
+    };
     const scoped = configured.map(server => server.id === "default"
-      ? withoutMediaServer(() => this.serverAlerts(server.id, server.name))
-      : withMediaServer(this.store, server.id, () => this.serverAlerts(server.id, server.name)));
+      ? withoutMediaServer(() => check(server.id, server.name))
+      : withMediaServer(this.store, server.id, () => check(server.id, server.name)));
+    this.auth.accounts.notifications.retainProviderConditions(keys);
     const [worker, ...servers] = await Promise.all([withoutMediaServer(() => this.workerAlerts()), ...scoped]);
+    if (revision !== this.store.revision) return worker;
     return [...worker, ...servers.flat()].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   }
 }

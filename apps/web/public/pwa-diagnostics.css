@@ -1,7 +1,7 @@
-body { margin: 0; padding: 2rem; background: #061628; color: #f8fbff; font: 1.1rem/1.5 system-ui, sans-serif; }
+body { padding: var(--gutter); }
 main { max-width: 42rem; margin: 0 auto; }
-h1 { line-height: 1.1; }
 li { margin-block: .7rem; }
-.pass { color: #42ee7d; }
-.fail { color: #ffb2b2; }
-a { color: #13d8ef; }
+.pass { color: var(--success); }
+.fail { color: var(--danger); }
+button { background: var(--primary); color: white; }
+button:hover { background: var(--primary-hover); }

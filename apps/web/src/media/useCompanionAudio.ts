@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { SessionStatus } from "@hearalong/shared";
 import { TimingObject } from "timing-object";
-import { setTimingsrcWithCustomUpdateFunction } from "timingsrc";
 import { loadCompanionSource } from "./companionSource.js";
 import {
-  clearMediaSession,
   ensurePageAudio,
-  gentleSyncUpdate,
   ignoreExpectedPlayAbort,
   headphonePositionSeconds,
   headphonePrerollMs,
@@ -16,6 +13,8 @@ import {
 } from "./playbackSupport.js";
 import { useAudioInterruptionRecovery, usePlaybackWatchdog, useVisibilityPlaybackRecovery } from "./usePlaybackLifecycle.js";
 import { useCompanionAudioResources } from "./useCompanionAudioResources.js";
+import { audioStreamLabel } from "../components/audioStreamLabels.js";
+import { samePlaybackTarget } from "../session/playbackCommand.js";
 
 interface CurrentRef<T> {
   current: T;
@@ -30,65 +29,37 @@ interface CompanionAudioOptions {
   reconnecting: boolean;
 }
 
+function publishAudioTrack(next: SessionStatus, targetStreamIndex: number | null, paused: boolean) {
+  if (!next.nowPlaying) return;
+  if ("mediaSession" in navigator) {
+    if (typeof MediaMetadata !== "undefined") {
+      const selected = next.companionAudio.streams.find(stream => stream.index === targetStreamIndex);
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: next.nowPlaying.subtitle ?? next.nowPlaying.title,
+        artist: next.nowPlaying.seriesName ?? "HearAlong",
+        album: selected ? audioStreamLabel(selected) : next.companionAudio.streamTitle ?? "Companion audio",
+        artwork: [
+          { src: "/hearalong-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/hearalong-512.png", sizes: "512x512", type: "image/png" },
+        ],
+      });
+    }
+    navigator.mediaSession.playbackState = paused ? "paused" : "playing";
+  }
+}
+
 export function useCompanionAudio(options: CompanionAudioOptions) {
   const { offsetMs, companionStreamIndexRef, statusRef, fetchStatus, setError, reconnecting } = options;
   const [joined, setJoined] = useState(false);
-  const [driftMs, setDriftMs] = useState(0);
-  const [resumeRequired, setResumeRequired] = useState(false);
-  const [announcement, setAnnouncement] = useState("");
-  const [recovering, setRecovering] = useState(false);
-  const resources = useCompanionAudioResources(offsetMs);
   const {
-    audioRef, timingObjectRef, deleteTimingsrcRef, audioGenerationRef, preparationRef,
+    audioRef, timingObjectRef, audioGenerationRef, preparationRef,
     disposeSourceRef, failedSegmentRef, recoverSourceRef,
     joinedItemIdRef, lastPausedRef, lastOffsetRef, interruptedRef,
     recoveryTimerRef, joiningRef,
-  } = resources;
-
-  const detachSynchronization = useCallback(() => {
-    deleteTimingsrcRef.current?.();
-    deleteTimingsrcRef.current = null;
-  }, [deleteTimingsrcRef]);
-
-  const attachSynchronization = useCallback(() => {
-    const audio = audioRef.current;
-    const timingObject = timingObjectRef.current;
-    if (!audio || !timingObject || deleteTimingsrcRef.current) return;
-    deleteTimingsrcRef.current = setTimingsrcWithCustomUpdateFunction(audio, timingObject, gentleSyncUpdate);
-  }, [audioRef, deleteTimingsrcRef, timingObjectRef]);
-
-  const resetPlayback = useCallback((clearSource: boolean) => {
-    audioGenerationRef.current += 1;
-    preparationRef.current?.abort();
-    preparationRef.current = null;
-    disposeSourceRef.current?.();
-    disposeSourceRef.current = null;
-    failedSegmentRef.current = false;
-    detachSynchronization();
-    if (recoveryTimerRef.current !== null) {
-      window.clearTimeout(recoveryTimerRef.current);
-      recoveryTimerRef.current = null;
-    }
-    interruptedRef.current = false;
-    timingObjectRef.current = null;
-    const audio = audioRef.current;
-    audio?.pause();
-    if (audio && clearSource) {
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    if (clearSource) clearMediaSession();
-  }, [audioGenerationRef, audioRef, detachSynchronization, disposeSourceRef, failedSegmentRef, interruptedRef, preparationRef, recoveryTimerRef, timingObjectRef]);
-
-  const prepareForSourceChange = useCallback(() => resetPlayback(false), [resetPlayback]);
-  const releasePlayback = useCallback(() => resetPlayback(true), [resetPlayback]);
-  const holdPlayback = useCallback(() => {
-    audioGenerationRef.current += 1;
-    preparationRef.current?.abort();
-    detachSynchronization();
-    audioRef.current?.pause();
-    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-  }, [audioGenerationRef, audioRef, detachSynchronization, preparationRef]);
+    driftMs, setDriftMs, progressSampleRef, sourceIndexRef, recoveryInFlightRef,
+    resumeRequired, setResumeRequired, announcement, setAnnouncement, recovering, setRecovering,
+    detachSynchronization, attachSynchronization, resetPlayback, cancelRecovery, prepareForSourceChange, releasePlayback, holdPlayback,
+  } = useCompanionAudioResources(offsetMs);
 
   const startAudio = useCallback(async (
     next: SessionStatus,
@@ -98,7 +69,9 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
     forceFile = false,
   ) => {
     if (!next.sessionId || !next.nowPlaying || !next.companionAudio.available) return;
-    prepareForSourceChange();
+    if (!forceFile) cancelRecovery();
+    resetPlayback(false);
+    sourceIndexRef.current = targetStreamIndex;
     const attempt = new AbortController();
     preparationRef.current = attempt;
     const generation = audioGenerationRef.current;
@@ -109,20 +82,6 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
     joinedItemIdRef.current = next.nowPlaying.id;
 
     setAudioSessionType("playback");
-    if ("mediaSession" in navigator) {
-      if (typeof MediaMetadata !== "undefined") {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: next.nowPlaying.subtitle ?? next.nowPlaying.title,
-          artist: next.nowPlaying.seriesName ?? "HearAlong",
-          album: next.companionAudio.streamTitle ?? "Companion audio",
-          artwork: [
-            { src: "/hearalong-192.png", sizes: "192x192", type: "image/png" },
-            { src: "/hearalong-512.png", sizes: "512x512", type: "image/png" },
-          ],
-        });
-      }
-      navigator.mediaSession.playbackState = paused ? "paused" : "playing";
-    }
     const timingObject = new TimingObject();
     timingObjectRef.current = timingObject;
     lastPausedRef.current = paused;
@@ -149,15 +108,16 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
     if (paused) audio.pause();
     else await audio.play();
     if (generation !== audioGenerationRef.current) return;
+    publishAudioTrack(next, targetStreamIndex, paused);
     attachSynchronization();
     setError(null);
     setResumeRequired(false);
-  }, [attachSynchronization, audioGenerationRef, audioRef, companionStreamIndexRef, disposeSourceRef, failedSegmentRef, joinedItemIdRef, joiningRef, lastOffsetRef, lastPausedRef, offsetMs, preparationRef, prepareForSourceChange, recoverSourceRef, setError, timingObjectRef]);
+  }, [attachSynchronization, audioGenerationRef, audioRef, cancelRecovery, companionStreamIndexRef, disposeSourceRef, failedSegmentRef, joinedItemIdRef, joiningRef, lastOffsetRef, lastPausedRef, offsetMs, preparationRef, resetPlayback, recoverSourceRef, setError, setResumeRequired, sourceIndexRef, timingObjectRef]);
 
   const synchronizePhonePlayback = useCallback(async (next: SessionStatus, correctPosition = false) => {
     const audio = audioRef.current;
     const timingObject = timingObjectRef.current;
-    if (!next.nowPlaying || !audio || !timingObject) return;
+    if (!next.nowPlaying || !audio || !timingObject || !samePlaybackTarget(statusRef.current, next)) return;
     const generation = audioGenerationRef.current;
     const targetSeconds = headphonePositionSeconds(next, offsetMs);
     const paused = next.nowPlaying.paused || headphonePrerollMs(next, offsetMs) > 0;
@@ -167,51 +127,66 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
       if (Math.abs(audio.currentTime - targetSeconds) > (paused ? 0.004 : 0.35)) audio.currentTime = targetSeconds;
     }
     await timingObject.update({ position: targetSeconds, velocity: paused ? 0 : 1 });
-    if (generation !== audioGenerationRef.current) return;
+    if (generation !== audioGenerationRef.current || !samePlaybackTarget(statusRef.current, next)
+      || !statusRef.current.companionAudio.available) return;
     lastPausedRef.current = paused;
     if (paused) audio.pause();
     else {
       attachSynchronization();
-      await ignoreExpectedPlayAbort(audio.play());
+      try {
+        await ignoreExpectedPlayAbort(audio.play());
+      } catch (reason) {
+        // A delayed play() rejection belongs only to the source that requested it.
+        if (generation === audioGenerationRef.current) throw reason;
+        return;
+      }
     }
     if (generation === audioGenerationRef.current && "mediaSession" in navigator) {
       navigator.mediaSession.playbackState = paused ? "paused" : "playing";
     }
-  }, [attachSynchronization, audioGenerationRef, audioRef, detachSynchronization, lastPausedRef, offsetMs, timingObjectRef]);
+  }, [attachSynchronization, audioGenerationRef, audioRef, detachSynchronization, lastPausedRef, offsetMs, statusRef, timingObjectRef]);
 
-  const recoveryInFlightRef = useRef(false);
   const recoverPlayback = useCallback(async () => {
-    if (recoveryInFlightRef.current || !audioRef.current || !timingObjectRef.current) return;
-    recoveryInFlightRef.current = true;
+    if (joiningRef.current || recoveryInFlightRef.current || !audioRef.current || !timingObjectRef.current) return;
+    const operation = new AbortController();
+    recoveryInFlightRef.current = operation;
     const target = statusRef.current;
     setRecovering(true);
     try {
-      await repairAudioSession();
+      await repairAudioSession(operation.signal);
+      if (operation.signal.aborted) return;
       const next = await fetchStatus();
-      if (!next?.nowPlaying || next.sessionId !== target.sessionId || next.nowPlaying.id !== joinedItemIdRef.current) return;
+      if (operation.signal.aborted || !next?.nowPlaying || !next.companionAudio.available || next.sessionId !== target.sessionId || next.nowPlaying.id !== joinedItemIdRef.current) return;
       if (failedSegmentRef.current) await startAudio(next, offsetMs, companionStreamIndexRef.current, true, true);
+      if (operation.signal.aborted) return;
       await synchronizePhonePlayback(next, true);
+      if (operation.signal.aborted) return;
       interruptedRef.current = false;
       setResumeRequired(false);
       setError(null);
     } catch (reasonCaught) {
+      if (operation.signal.aborted) return;
       if (requiresPlaybackGesture(reasonCaught)) {
         holdPlayback();
         setResumeRequired(true);
         setAnnouncement("Companion audio needs your permission to resume.");
       } else setError(reasonCaught instanceof Error ? reasonCaught.message : "Companion audio could not recover.");
     } finally {
-      recoveryInFlightRef.current = false;
-      setRecovering(false);
+      if (recoveryInFlightRef.current === operation) {
+        recoveryInFlightRef.current = null;
+        setRecovering(false);
+      }
     }
-  }, [audioRef, companionStreamIndexRef, failedSegmentRef, fetchStatus, holdPlayback, interruptedRef, joinedItemIdRef, offsetMs, setError, startAudio, statusRef, synchronizePhonePlayback, timingObjectRef]);
+  }, [audioRef, companionStreamIndexRef, failedSegmentRef, fetchStatus, holdPlayback, interruptedRef, joinedItemIdRef, joiningRef, offsetMs, setError, startAudio, statusRef, synchronizePhonePlayback, timingObjectRef, recoveryInFlightRef, setRecovering, setResumeRequired, setAnnouncement]);
   const requireUserResume = useCallback(() => {
+    if (!timingObjectRef.current || joiningRef.current) return;
     holdPlayback();
     setResumeRequired(true);
     setAnnouncement("Companion audio stopped responding and needs your permission to resume.");
-  }, [holdPlayback]);
-  const onProgress = useCallback((reason: string) => setAnnouncement(`Companion audio recovered after ${reason}.`), []);
-  const expectedToPlay = useCallback(() => !resumeRequired && headphonePrerollMs(statusRef.current, offsetMs) <= 0, [offsetMs, resumeRequired, statusRef]);
+  }, [holdPlayback, joiningRef, timingObjectRef, setResumeRequired, setAnnouncement]);
+  const onProgress = useCallback((reason: string) => setAnnouncement(`Companion audio recovered after ${reason}.`), [setAnnouncement]);
+  const expectedToPlay = useCallback(() => !joiningRef.current && Boolean(timingObjectRef.current) && !resumeRequired
+    && headphonePrerollMs(statusRef.current, offsetMs) <= 0, [joiningRef, offsetMs, resumeRequired, statusRef, timingObjectRef]);
   const { requestRecovery, resetBudget } = usePlaybackWatchdog({
     joined: joined && !reconnecting, audioRef, statusRef, recoverPlayback, requireUserResume, onProgress, expectedToPlay,
   });
@@ -221,7 +196,7 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
   }, [requestRecovery, recoverSourceRef]);
   useEffect(() => { if (!joined) resetBudget(); }, [joined, resetBudget]);
 
-  useAudioInterruptionRecovery({
+  const interrupted = useAudioInterruptionRecovery({
     joined: joined && !reconnecting, audioRef, interruptedRef, recoveryTimerRef, detachSynchronization, recoverPlayback: requestRecovery,
   });
   useVisibilityPlaybackRecovery({
@@ -237,6 +212,8 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
     joined,
     setJoined,
     driftMs,
+    sourceIndexRef,
+    progressSampleRef,
     setDriftMs,
     audioRef,
     timingObjectRef,
@@ -249,7 +226,9 @@ export function useCompanionAudio(options: CompanionAudioOptions) {
     releasePlayback,
     holdPlayback,
     synchronizePhonePlayback,
+    requireUserResume,
     resumeRequired,
+    interrupted,
     recovering,
     announcement,
     repairPlayback: () => {

@@ -15,7 +15,15 @@ docker compose -f compose.example.yaml logs --tail 200 hearalong
 
 Check `http://localhost:8097/api/health` from the Docker host (adjust the port if you changed it). This Docker health check returns `setup-required` before setup, `ok` when the app and decoder are available, or HTTP 503 if the decoder is unavailable. An offline media server does not make HearAlong itself unhealthy. An authenticated administrator can test the connection from its Settings row or query `/api/media-server/health` for the original server and append `?server=<connection-id>` for an additional server. Do not publish diagnostics that contain private library names or paths.
 
-For media preparation, inspect the status shown in Settings before using worker logs. The interface intentionally summarizes work without exposing filesystem paths.
+For media preparation, open **Server activity → This installation → Companion preparation** before using worker logs. The interface intentionally summarizes work without exposing filesystem paths.
+
+## Server activity and notifications
+
+**View activity** opens the affected section. An unavailable media server requires an explicit choice of another server. Check the named server before using **Refresh now**. After changing audio sources or folder mappings, refresh to verify companion availability if your schedule is off. A successful metadata scan is not by itself a new audio check.
+
+**Acknowledge for all admins** clears a shared issue for every administrator. **Dismiss for me** clears only your personal alert. Neither action repairs the underlying problem. A new occurrence can notify you again.
+
+Use **Admin settings → Diagnostics → Test sound on this device** for a short local tone. It does not control a TV or check synchronization.
 
 ## Back up
 

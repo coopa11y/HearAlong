@@ -9,5 +9,5 @@ export async function savePreparationPreferences(store: SetupStore, body: Record
     configuration.companionAudio = { ...configuration.companionAudio, minimumConfidence, preparationTrack };
   }, guard);
   store.applyRuntime();
-  await store.publishWorkerPolicy();
+  await store.reconcileWorkerPolicy();
 }

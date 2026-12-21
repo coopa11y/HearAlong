@@ -21,7 +21,9 @@ function message(error: unknown): string {
 }
 
 export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, auth: SetupAuth,
-  { onFinished, retireCatalog }: { onFinished?: () => void; retireCatalog?: (id: string) => Promise<void> } = {},
+  { onFinished, onSourcesChanged, retireCatalog }: {
+    onFinished?: () => void; onSourcesChanged?: () => void; retireCatalog?: (id: string) => Promise<void>;
+  } = {},
   service = new SetupService(store)): void {
   registerPluginRoutes(app, auth);
   const removals = new MediaServerRemovals(store, auth.accounts, retireCatalog);
@@ -112,7 +114,10 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
   app.post<{ Body: Body }>("/api/setup/media-server/test", async (request, reply) => {
     if (!authorized(request, reply)) return;
     try {
-      return await service.testEmby(request.body?.url, request.body?.apiKey, request.body?.provider, request.body?.add === true);
+      const guard = commitGuard(request);
+      const result = await service.testEmby(request.body?.url, request.body?.apiKey, request.body?.provider, request.body?.add === true);
+      guard();
+      return result;
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
     }
@@ -122,11 +127,14 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
     if (!authorized(request, reply)) return;
     try {
       await removals.finishPending();
+      if (!authorized(request, reply)) return;
       const { url, apiKey, provider, add } = request.body ?? {};
       const guard = commitGuard(request);
       const result = add === true || mediaServerKey()
         ? await saveAdditionalMediaServer(store, { url, apiKey, provider, add: add === true }, guard)
         : await service.emby(url, apiKey, provider, guard);
+      await removals.finishPending();
+      if (!authorized(request, reply)) return;
       return { status: statusForAccount(service, auth, request), connection: result };
     } catch (error) {
       return removalError(error, request, reply);
@@ -136,7 +144,10 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
   app.get("/api/setup/media-server/options", async (request, reply) => {
     if (!authorized(request, reply)) return;
     try {
-      return await service.embyOptions();
+      const guard = commitGuard(request);
+      const result = await service.embyOptions();
+      guard();
+      return result;
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
     }
@@ -168,7 +179,7 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
     if (!authorized(request, reply)) return;
     try {
       const mappings = await service.mediaPaths(request.body?.mappings, commitGuard(request));
-      if (mediaServerKey()) onFinished?.();
+      onSourcesChanged?.();
       return { status: statusForAccount(service, auth, request), mappings };
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
@@ -195,6 +206,7 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
     if (!authorized(request, reply)) return;
     try {
       await service.library(request.body ?? {}, commitGuard(request));
+      onSourcesChanged?.();
       return statusForAccount(service, auth, request);
     } catch (error) {
       return reply.code(400).send({ error: message(error) });
@@ -203,7 +215,7 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
 
   registerArrSettingsRoutes(app, auth, commitGuard);
 
-  registerCompanionAudioRoutes(app, store, service, auth, { authorized, commitGuard });
+  registerCompanionAudioRoutes(app, store, service, auth, { authorized, commitGuard, onSourcesChanged });
 
   app.post("/api/setup/finish", async (request, reply) => {
     if (!authorized(request, reply)) return;

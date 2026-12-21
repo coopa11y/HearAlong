@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { NextEpisodeBehavior, SessionStatus } from "@hearalong/shared";
 import { setupApi } from "../api/setupApi.js";
+import { samePlaybackTarget } from "./playbackCommand.js";
 
 const NEXT_EPISODE_GRACE_MS = 30_000;
 
@@ -28,6 +29,7 @@ interface EpisodeFollowingOptions {
 
 export interface EpisodeFollowingState {
   pendingStatus: SessionStatus | null;
+  transitioning: boolean;
   continueFollowing: () => void;
   stopFollowing: () => void;
 }
@@ -38,7 +40,9 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     joinedItemIdRef, joiningRef, fetchStatus, startAudio, suspendPlayback,
     synchronizePhonePlayback, leave, setError,
   } = options;
-  const transitionItemIdRef = useRef<string | null>(null);
+  const transitionRef = useRef<SessionStatus | null>(null);
+  const [transitioning, setTransitioning] = useState(false);
+  const sessionRef = useRef<string | null>(null);
   const gapTimerRef = useRef<number | null>(null);
   const waitingForNextRef = useRef(false);
   const [pendingStatus, setPendingStatus] = useState<SessionStatus | null>(null);
@@ -50,11 +54,13 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     }
   }, []);
 
-  const follow = useCallback((next: SessionStatus) => {
-    if (!next.nowPlaying || !next.sessionId || transitionItemIdRef.current === next.nowPlaying.id) return;
+  const follow = useCallback((next: SessionStatus, restarting = false) => {
+    if (!next.nowPlaying || !next.sessionId || transitionRef.current) return;
     const itemId = next.nowPlaying.id;
-    transitionItemIdRef.current = itemId;
+    transitionRef.current = next;
+    const active = () => transitionRef.current === next && joiningRef.current;
     joiningRef.current = true;
+    setTransitioning(true);
     const transition = async () => {
       try {
         await startAudio(
@@ -63,20 +69,27 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
           companionStreamIndexRef.current,
           true,
         );
+        if (!active()) return;
         const confirmed = await fetchStatus();
-        if (!confirmed?.nowPlaying || confirmed.nowPlaying.id !== itemId) {
+        if (!active()) return;
+        if (!confirmed?.companionAudio.available || !samePlaybackTarget(confirmed, next)) {
           throw new Error("Primary playback changed items before companion audio was ready.");
         }
         await synchronizePhonePlayback(confirmed, true);
-        if (recordHistory && confirmed.sessionId) void setupApi.recordListening(confirmed.sessionId, itemId).catch(() => undefined);
+        if (!active()) return;
+        if (!restarting && recordHistory && confirmed.sessionId) void setupApi.recordListening(confirmed.sessionId, itemId).catch(() => undefined);
         setError(null);
       } catch (reason) {
+        if (!active()) return;
         suspendPlayback();
         setError(reason instanceof Error ? reason.message : "HearAlong could not follow the next item.");
         leave();
       } finally {
-        joiningRef.current = false;
-        transitionItemIdRef.current = null;
+        if (transitionRef.current === next) {
+          joiningRef.current = false;
+          transitionRef.current = null;
+          setTransitioning(false);
+        }
       }
     };
     void transition();
@@ -85,6 +98,7 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
   const continueFollowing = useCallback(() => {
     const next = pendingStatus;
     setPendingStatus(null);
+    waitingForNextRef.current = false;
     if (next) follow(next);
   }, [follow, pendingStatus]);
 
@@ -94,16 +108,29 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
   }, [leave]);
 
   useEffect(() => {
-    if (!joined) {
+    // A synchronous leave can invalidate this render before the joined state commits.
+    if (!joined || !joinedItemIdRef.current) {
       clearGapTimer();
       waitingForNextRef.current = false;
-      transitionItemIdRef.current = null;
+      transitionRef.current = null;
+      sessionRef.current = null;
+      setTransitioning(false);
       setPendingStatus(null);
       return;
     }
-    if (joiningRef.current) return;
+    if (status.nowPlaying && status.sessionId && sessionRef.current && status.sessionId !== sessionRef.current) {
+      // A new receiver playing the same item is not a continuation.
+      leave();
+      return;
+    }
+    if (status.nowPlaying) sessionRef.current = status.sessionId;
+    if (joiningRef.current) {
+      if (transitionRef.current && (!samePlaybackTarget(status, transitionRef.current) || !status.companionAudio.available)) leave();
+      return;
+    }
 
     if (!status.nowPlaying) {
+      setPendingStatus(null);
       if (behavior === "stop") {
         leave();
         return;
@@ -122,34 +149,43 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     }
 
     clearGapTimer();
+    const suspended = waitingForNextRef.current;
     waitingForNextRef.current = false;
     const itemId = status.nowPlaying.id;
-    if (joinedItemIdRef.current === itemId || transitionItemIdRef.current === itemId) return;
-    if (behavior === "stop") {
+    if (!status.companionAudio.available || !status.sessionId) {
       leave();
       return;
     }
-    if (!status.companionAudio.available || !status.sessionId) {
-      setError(status.companionAudio.reason ?? "The next item does not have companion audio.");
+    if (joinedItemIdRef.current === itemId) {
+      if (suspended) {
+        setPendingStatus(null);
+        follow(status, true);
+      }
+      return;
+    }
+    if (behavior === "stop") {
       leave();
       return;
     }
 
     if (behavior === "ask") {
-      suspendPlayback();
+      if (!suspended) suspendPlayback();
+      waitingForNextRef.current = true;
       setPendingStatus((current) => current?.nowPlaying?.id === itemId ? current : status);
       return;
     }
 
-    // The native Emby session owns watch progress. Following reads that session
-    // again and seeds the new episode from its paused state and resume position.
+    // The primary player owns watch progress. Confirm its position again after loading.
     follow(status);
   }, [
     behavior, clearGapTimer, follow, joined, joinedItemIdRef, joiningRef, leave,
-    setError, status, suspendPlayback,
+    status, suspendPlayback,
   ]);
 
-  useEffect(() => () => clearGapTimer(), [clearGapTimer]);
+  useEffect(() => () => {
+    transitionRef.current = null;
+    clearGapTimer();
+  }, [clearGapTimer]);
 
-  return { pendingStatus, continueFollowing, stopFollowing };
+  return { pendingStatus, transitioning, continueFollowing, stopFollowing };
 }

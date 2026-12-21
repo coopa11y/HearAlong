@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { EmbyConnectionResult, SetupStatus, SetupStep } from "@hearalong/shared";
+import type { MediaConnectionResult, SetupStatus, SetupStep } from "@hearalong/shared";
 import { RootApp } from "../RootApp.js";
 import { AUTH_REQUIRED_EVENT } from "../api/request.js";
 
-const connection: EmbyConnectionResult = {
+const connection: MediaConnectionResult = {
   serverName: "Home Emby",
   users: [{ id: "owner", name: "Owner" }],
   devices: [{ id: "tv", name: "Fixture TV" }],
@@ -24,7 +24,7 @@ function initialStatus(locked = false): SetupStatus {
       emby: { url: "", serverName: "", apiKeyConfigured: false },
       access: { userId: "", userName: "", allowAllDevices: true, allowedDevices: [] },
       mediaPaths: [],
-      companionAudio: { source: "embedded", pathMappings: [], processingDevice: "auto", minimumConfidence: 0.9 },
+      companionAudio: { source: "embedded", pathMappings: [], processingDevice: "cpu", minimumConfidence: 0.9 },
       arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
       playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
       library: { refreshIntervalMinutes: 360 },
@@ -297,7 +297,7 @@ describe("routed setup and authentication", () => {
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
     expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     fireEvent.click(saveConfiguration);
-    expect(await screen.findByRole("button", { name: "Now playing" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Now playing" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Now playing" })).toHaveFocus();
   });
 });

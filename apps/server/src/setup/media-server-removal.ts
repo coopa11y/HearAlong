@@ -2,7 +2,7 @@ import { advanceMediaServerRevision } from "../config.js";
 import { embyConnection } from "../emby-connection.js";
 import { validMediaServerKey } from "../media-server-scope.js";
 import type { AccountStore } from "./accounts.js";
-import { emptyConfiguration } from "./model.js";
+import { emptyConfiguration, type StoredConfiguration } from "./model.js";
 import type { SetupStore } from "./store.js";
 
 export class IncompleteMediaServerRemoval extends Error {
@@ -11,10 +11,23 @@ export class IncompleteMediaServerRemoval extends Error {
   }
 }
 
+// Journal the outgoing grant scope in the same write that removes or replaces
+// its connection. An edited slot still owns a (source-keyed) catalog.
+export function queueMediaServerRemoval(configuration: StoredConfiguration, id: string,
+  server: StoredConfiguration["emby"], replacement = false): void {
+  if (configuration.pendingMediaServerRemovals?.some(row => row.id === id)) {
+    throw new Error("Finish the previous media server cleanup before editing it again.");
+  }
+  const grantSource = server.serverId ? embyConnection(server.provider ?? "emby", server.url, "", server.serverId).grantSource : undefined;
+  (configuration.pendingMediaServerRemovals ??= []).push({
+    id, ...(grantSource ? { grantSource } : {}), ...(replacement ? { replacement: true } : {}),
+  });
+}
+
 export class MediaServerRemovals {
   private completing: Promise<void> | undefined;
 
-  constructor(private readonly store: SetupStore, private readonly accounts: Pick<AccountStore, "revokeMediaServerGrants">,
+  constructor(private readonly store: SetupStore, private readonly accounts: Pick<AccountStore, "revokeMediaServerGrants" | "notifications">,
     private readonly retireCatalog: (id: string) => Promise<void> = async () => {}) {}
 
   async disconnect(id: string, expectedUrl: unknown, guard: () => void) {
@@ -23,11 +36,7 @@ export class MediaServerRemovals {
       const server = primary ? configuration.emby : configuration.mediaServers?.find(row => row.id === id);
       if (!server?.url || server.url !== expectedUrl) throw new Error("The media server changed. Reload Settings and try again.");
       if (primary && configuration.mediaServers?.length) throw new Error("Remove the other media servers before removing the default connection.");
-      const grantSource = server.serverId ? embyConnection(server.provider ?? "emby", server.url, "", server.serverId).grantSource : undefined;
-
-      // Disconnect and record the cleanup in the same atomic settings write.
-      // Saving a matching connection is prohibited until this record is cleared.
-      (configuration.pendingMediaServerRemovals ??= []).push({ id, ...(grantSource ? { grantSource } : {}) });
+      queueMediaServerRemoval(configuration, id, server);
       if (primary) {
         const empty = emptyConfiguration();
         configuration.emby = empty.emby;
@@ -61,8 +70,11 @@ export class MediaServerRemovals {
         throw new Error("Invalid pending media server removal.");
       }
       if (grantSource) this.accounts.revokeMediaServerGrants(grantSource);
-      await this.retireCatalog(id);
-      if (id === "default") await this.store.publishWorkerPolicy(true);
+      this.accounts.notifications.clearProviderConditions(id);
+      if (!removal.replacement) {
+        await this.retireCatalog(id);
+        if (id === "default") await this.store.publishWorkerPolicy(true);
+      }
       await this.store.update(({ configuration }) => {
         const remaining = configuration.pendingMediaServerRemovals?.filter(row => row.id !== id);
         if (remaining?.length) configuration.pendingMediaServerRemovals = remaining;

@@ -6,13 +6,13 @@ import { createRef } from "react";
 describe("companion audio recovery notice", () => {
   afterEach(cleanup);
 
-  it("focuses and activates the resume action when the browser needs a gesture", () => {
+  it("offers resume without stealing focus or repeating the playback announcement", () => {
     const repairPlayback = vi.fn(async () => undefined);
     render(<PlaybackRecoveryNotice hearAlong={{ resumeRequired: true, repairPlayback } as never} returnFocusRef={createRef()} />);
 
     const resume = screen.getByRole("button", { name: "Resume headphone audio" });
-    expect(resume).toHaveFocus();
-    expect(resume.closest("section")).toHaveAttribute("role", "alert");
+    expect(resume).not.toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(resume);
     expect(repairPlayback).toHaveBeenCalledOnce();
   });
@@ -25,6 +25,7 @@ describe("companion audio recovery notice", () => {
       <button>Browse</button><button ref={returnFocusRef}>Audio options</button>
     </>;
     const { rerender } = render(view(true));
+    screen.getByRole("button", { name: "Resume headphone audio" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Resume headphone audio" }));
     rerender(view(true, true));
     const resume = screen.getByRole("button", { name: "Resume headphone audio" });

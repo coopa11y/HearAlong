@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ALL_BROWSE_LANGUAGES, languageKey, type PlaybackPreferences } from "@hearalong/shared";
 import { readDeviceValue, saveDeviceValue } from "../api/deviceStorage.js";
 import { mediaServerStorageKey } from "../api/mediaServerUrl.js";
+import type { BrowseMemory } from "./useBrowseMemory.js";
 
 const mediaTypes = new Set(["all", "movie", "series"]);
 export type FilterControl = "primary" | "companion" | "trackType" | "media" | "search";
@@ -45,7 +46,7 @@ function saveFilters(filters: {
   window.history.replaceState(window.history.state, "", url);
 }
 
-export function useBrowseFilters(preferences: PlaybackPreferences, listenerId?: string) {
+export function useBrowseFilters(preferences: PlaybackPreferences, listenerId?: string, memory?: BrowseMemory) {
   const [initial] = useState(() => initialFilters(listenerId));
   const [primaryOverride, setPrimaryLanguage] = useState(initial.primaryLanguage);
   const [companionOverride, setCompanion] = useState(initial.companion);
@@ -54,14 +55,15 @@ export function useBrowseFilters(preferences: PlaybackPreferences, listenerId?: 
   const companion = companionOverride ?? (preferences.companionLanguage ? languageKey(preferences.companionLanguage) : "any");
   const trackType = typeOverride ?? preferences.companionTrackType ?? "any";
   const [mediaType, setMediaType] = useState(initial.mediaType);
-  const [search, setSearch] = useState(initial.search);
-  const [query, setQuery] = useState(initial.search.trim());
-  const searchDraft = useRef(initial.search.trim());
+  const [search, setSearch] = useState(() => initial.search || memory?.query() || "");
+  const [query, setQuery] = useState(search.trim());
+  const searchDraft = useRef(search.trim());
 
   useEffect(() => {
+    memory?.saveQuery(search);
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, memory]);
 
   useEffect(() => {
     saveFilters({ primaryLanguage: primaryOverride, companion: companionOverride, trackType: typeOverride, mediaType }, listenerId);

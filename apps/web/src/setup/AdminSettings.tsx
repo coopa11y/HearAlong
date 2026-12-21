@@ -26,16 +26,24 @@ function visibleTabs(status: SetupStatus) {
   });
 }
 
-export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, onStatus, onClose, onSignedOut, joined, reconnecting, onNowPlaying, navigation }: {
+// Let the selected state reach the accessibility tree before focusing the tab.
+// Updating both together can make Chrome and NVDA announce each arrow twice.
+function focusSelectedTab(target: HTMLElement, previous: Element) {
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => {
+      if (document.activeElement === previous) target.focus();
+    });
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
+export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, onStatus, onClose, onSignedOut, navigation }: {
   status: SetupStatus;
   selectedTab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   onStatus: (status: SetupStatus) => void;
   onClose: () => void;
   onSignedOut: () => Promise<void>;
-  joined?: boolean;
-  reconnecting?: boolean;
-  onNowPlaying?: () => void;
   navigation?: ReactNode;
 }) {
   const narrow = useNarrowSettings();
@@ -55,6 +63,7 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
   const lastSelection = useRef({ tab: selectedTab, section: selectedSection });
   const settingsPage = useRef<HTMLElement>(null);
   const entered = useRef(false);
+  const navFocused = useRef(false);
 
   useLayoutEffect(() => {
     if (status.locked) return;
@@ -62,15 +71,25 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
     entered.current = true;
     const previous = lastSelection.current;
     lastSelection.current = { tab: selectedTab, section: selectedSection };
+    // A breakpoint replaces only the navigation control. Keep caret and focus in any editor.
+    if (!entering && previous.tab === selectedTab && previous.section === selectedSection) {
+      if (navFocused.current) document.getElementById(narrow ? chooserId : `tab-${selectedTab}`)?.focus();
+      return;
+    }
     const focusSection = selectedSection !== selectedTab || (previous.tab === selectedTab && previous.section !== selectedSection);
     const trigger = focusSection ? document.getElementById(`section-${selectedSection}`)
       ?.querySelector<HTMLButtonElement>(".settings-disclosure-trigger") : null;
     const target = document.getElementById(narrow ? chooserId : `tab-${selectedTab}`);
+    const focused = document.activeElement;
+    if (!entering && !trigger && !narrow && target && target !== focused && focused?.getAttribute("role") === "tab") {
+      return focusSelectedTab(target, focused);
+    }
     if (entering && !trigger && target) {
       settingsPage.current?.scrollIntoView?.({ block: "start", behavior: "instant" });
       target.focus({ preventScroll: true });
     } else {
-      (trigger ?? target)?.focus();
+      const destination = trigger ?? target;
+      if (destination !== document.activeElement) destination?.focus();
     }
   }, [status.locked, selectedSection, selectedTab, narrow, chooserId]);
 
@@ -81,7 +100,9 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
       (id !== "security" || status.account?.owner !== false));
   }
 
-  function moveTab(event: KeyboardEvent<HTMLButtonElement>, current: number) {
+  function moveTab(event: KeyboardEvent<HTMLButtonElement>) {
+    // Key repeat can run ahead of the next paint. Advance from selection, not the old focus.
+    const current = tabs.findIndex(item => item.id === selectedTab);
     const count = tabs.length;
     const next = ["ArrowDown", "ArrowRight"].includes(event.key) ? (current + 1) % count
       : ["ArrowUp", "ArrowLeft"].includes(event.key) ? (current - 1 + count) % count
@@ -91,8 +112,7 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
     if (next === null) return;
     event.preventDefault();
     const item = tabs[next];
-    if (item?.id === requestedTab) document.getElementById(`tab-${item.id}`)?.focus();
-    else if (item) onTabChange(item.id);
+    if (item && item.id !== requestedTab) onTabChange(item.id);
   }
 
   return (
@@ -100,12 +120,16 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
       {navigation}
       <SettingsPageHeader status={status} hasNavigation={Boolean(navigation)} selectedTab={selectedTab} onTabChange={onTabChange}
         onClose={onClose} onStatus={onStatus} onSignedOut={onSignedOut} />
-      <ListeningIndicator joined={joined} reconnecting={reconnecting} onNowPlaying={onNowPlaying} />
+      <ListeningIndicator />
+      {status.workerPolicyPending ? <p className="setup-next-step">
+        Settings saved locally. The worker update is pending. HearAlong retries automatically every minute.
+      </p> : null}
       {status.locked ? <section className="settings-panel setup-surface">
         {status.ownerPasswordConfigured ? <OwnerLogin status={status} onAuthenticated={onStatus} /> :
           <SecurityStep locked initialOwnerName={status.draft.ownerName} onUnlocked={onStatus} onComplete={onStatus} />}
       </section> : <div className="settings-layout">
-        <nav className="settings-tabs" aria-label="Settings sections">
+        <nav className="settings-tabs" aria-label="Settings sections" onFocus={() => { navFocused.current = true; }}
+          onBlur={() => { navFocused.current = false; }}>
           {narrow ? <label htmlFor={chooserId} className="setup-field"><span>Settings section</span>
             <select id={chooserId} value={selectedTab} onChange={(event) => {
               const tab = tabs.find(item => item.id === event.currentTarget.value);
@@ -114,15 +138,15 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
               {tabs.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label> : <div role="tablist" aria-label="Settings" aria-orientation="vertical">
-            {tabs.map((item, index) => <button key={item.id} id={`tab-${item.id}`} role="tab" type="button"
+            {tabs.map(item => <button key={item.id} id={`tab-${item.id}`} role="tab" type="button"
               aria-selected={selectedTab === item.id} aria-controls={`panel-${item.id}`} tabIndex={selectedTab === item.id ? 0 : -1}
-              onClick={() => onTabChange(item.id)} onKeyDown={(event) => moveTab(event, index)}>{item.label}</button>)}
+              onClick={() => onTabChange(item.id)} onKeyDown={moveTab}>{item.label}</button>)}
           </div>}
         </nav>
         {tabs.map((item) => <section key={item.id} className="settings-panel setup-surface" id={`panel-${item.id}`}
           role={narrow ? "region" : "tabpanel"} aria-labelledby={narrow ? `section-title-${item.id}` : `tab-${item.id}`}
           hidden={selectedTab !== item.id}>
-          {visited.has(item.id) && (item.id !== "diagnostics" || selectedTab === item.id) ? <SettingsFormContext.Provider value={{ active: selectedTab === item.id }}>
+          {visited.has(item.id) && (item.id !== "diagnostics" || selectedTab === item.id) ? <SettingsFormContext.Provider value={{ active: selectedTab === item.id, workerPending: Boolean(status.workerPolicyPending) }}>
             <h2 id={`section-title-${item.id}`} className={narrow ? "sr-only" : undefined}>{item.label}</h2>
             {hasSelectedServer && (item.id === "emby" || item.id === "accounts") ? <p className="settings-lead">
               Selected media server: {currentServerLabel}
@@ -131,6 +155,9 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
               const info = settingsSections[section];
               const content = <SettingsTabContent tab={section} status={status} serverSection={serverSection}
                 openArr={selectedSection === "arr-integration"} onStatus={onStatus} onTabChange={onTabChange} />;
+              if (initialConfiguration && !hasSelectedServer && section === "emby") {
+                return <div key={section} id="section-emby">{content}</div>;
+              }
               return ["accounts", "security", "plugins", "diagnostics"].includes(item.id) ? <div key={section}>{content}</div> :
                 <div key={section} id={`section-${section}`}>
                   <SettingsDisclosure title={info.title} description={info.description}
@@ -143,6 +170,8 @@ export function AdminSettings({ status, selectedTab: requestedTab, onTabChange, 
         </section>)}
       </div>}
       {!navigation ? <footer className="settings-about" aria-label="About HearAlong">
+        {initialConfiguration ? <a className="setup-secondary" href="/docs/getting-started.html" target="_blank" rel="noopener noreferrer">
+          Setup guide (opens in a new tab)</a> : null}
         <p>HearAlong · Version {__APP_VERSION__} · <a href="/docs/troubleshooting.html">Troubleshooting guide</a></p>
       </footer> : null}
     </main>

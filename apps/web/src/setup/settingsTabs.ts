@@ -16,7 +16,7 @@ export const defaultAdminSettingsTab: SettingsTab = "emby";
 
 export const settingsSections: Record<SettingsTab, { tab: SettingsTab; title: string; description: string }> = {
   playback: { tab: "playback", title: "Playback preferences", description: "Language, companion audio, and what happens when an episode ends." },
-  library: { tab: "library", title: "Library refresh", description: "Choose how often HearAlong checks for changes." },
+  library: { tab: "library", title: "Library refresh", description: "Check all servers for changes to media details and companion tracks." },
   media: { tab: "emby", title: "Primary media folders", description: "Find the original video inside HearAlong for this media server." },
   "companion-audio": { tab: "companion-audio", title: "Audio sources", description: "Select one or more places to get companion tracks." },
   emby: { tab: "emby", title: "Media server", description: "Connect or test Emby, Jellyfin, or Plex." },

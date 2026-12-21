@@ -48,7 +48,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
 
 FROM python-runtime AS runtime
 ARG ENGINE_VERSION=0.1.0+hearalong.4
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 
 COPY --from=dependencies /opt/venv /opt/venv
 COPY --from=dependencies /opt/companion-engine/ENGINE_ORIGIN_COMMIT /opt/companion-engine/
@@ -112,6 +112,6 @@ COPY vendor/companion-engine/tests /engine-checks/tests
 COPY vendor/companion-engine/tools /engine-checks/tools
 ENV PYTHONPATH=/opt/engine-test-python OPENBLAS_NUM_THREADS=2 PATH=/opt/venv/bin:/usr/bin:$PATH
 ENTRYPOINT ["python", "-m", "pytest"]
-CMD ["-q", "-p", "no:cacheprovider", "/engine-checks/tests"]
+CMD ["-q", "-rs", "-p", "no:cacheprovider", "/engine-checks/tests"]
 
 FROM runtime AS release

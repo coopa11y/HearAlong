@@ -15,16 +15,13 @@ export function useStatusContinuity({ joined, status, reconnecting, joining, hol
 }) {
   const [expired, setExpired] = useState(false);
   const interrupted = useRef<{ session: string; item: string } | null>(null);
-  const session = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!joined) { interrupted.current = null; session.current = null; setExpired(false); return; }
+    if (!joined) { interrupted.current = null; setExpired(false); return; }
     if (!status.sessionId || !status.nowPlaying) return;
     const target = { session: status.sessionId, item: status.nowPlaying.id };
     if (!reconnecting && sampleAge(status) < MAX_SAMPLE_AGE_MS) {
       setExpired(false);
-      if (session.current && session.current !== target.session) { leave(); return; }
-      session.current = target.session;
       const previous = interrupted.current;
       interrupted.current = null;
       if (previous && previous.session !== target.session) { leave(); return; }

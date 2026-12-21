@@ -3,6 +3,7 @@ import { companionAudioSources, type CompanionAudioSources, type MediaPathMappin
 import { trustedProxyRanges } from "./proxy-trust.js";
 import { mediaServerKey, scopedMediaServer } from "./media-server-scope.js";
 import { preparationConfidenceFromEnvironment } from "./preparation-config.js";
+import { companionPathsOverride, primaryPathsOverride } from "./path-overrides.js";
 
 interface PersistentRuntimeConfig {
   mediaProvider: MediaProvider;
@@ -20,35 +21,6 @@ interface PersistentRuntimeConfig {
   preparationMinimumConfidence: number;
 }
 
-function pathMappings(value: string | undefined): MediaPathMapping[] {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value) as Array<{ embyPath?: unknown; containerPath?: unknown; alignedAudioGroup?: unknown }>;
-    return parsed.filter((item) => typeof item.embyPath === "string" && typeof item.containerPath === "string")
-      .map((item) => ({
-        embyPath: String(item.embyPath),
-        containerPath: String(item.containerPath),
-        ...(typeof item.alignedAudioGroup === "string" && item.alignedAudioGroup.trim()
-          ? { alignedAudioGroup: item.alignedAudioGroup.trim() }
-          : {}),
-        readable: true,
-      }));
-  } catch {
-    return [];
-  }
-}
-
-function companionPathMappings(value: string | undefined): Array<{ normalPath: string; companionPath: string }> {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value) as Array<{ normalPath?: unknown; companionPath?: unknown }>;
-    return parsed.filter((item) => typeof item.normalPath === "string" && typeof item.companionPath === "string")
-      .map((item) => ({ normalPath: String(item.normalPath), companionPath: String(item.companionPath) }));
-  } catch {
-    return [];
-  }
-}
-
 const persistent: PersistentRuntimeConfig = {
   mediaProvider: "emby",
   mediaServerId: "",
@@ -57,10 +29,10 @@ const persistent: PersistentRuntimeConfig = {
   embyApiKey: process.env.EMBY_API_KEY?.trim() ?? "",
   embyUserId: process.env.EMBY_USER_ID?.trim() ?? "",
   allowedPlaybackDevices: null,
-  mediaPathMappings: pathMappings(process.env.HEARALONG_MEDIA_PATH_MAPPINGS),
+  mediaPathMappings: [],
   companionAudioSource: "embedded",
   companionAudioSources: undefined,
-  companionAudioPathMappings: companionPathMappings(process.env.HEARALONG_COMPANION_PATH_MAPPINGS),
+  companionAudioPathMappings: [],
   alignedAudioRoot: process.env.ALIGNED_AUDIO_ROOT ?? "/mnt/Aligned_Audio",
   preparationMinimumConfidence: preparationConfidenceFromEnvironment(),
 };
@@ -102,13 +74,10 @@ export const config = {
   },
   get mediaPathMappings() {
     if (mediaServerKey()) return scopedMediaServer()?.mediaPaths ?? [];
-    const environment = pathMappings(process.env.HEARALONG_MEDIA_PATH_MAPPINGS);
-    return environment.length ? environment : persistent.mediaPathMappings;
+    return primaryPathsOverride()?.mappings ?? persistent.mediaPathMappings;
   },
   get companionPathMappings() {
-    const environment = companionPathMappings(process.env.HEARALONG_COMPANION_PATH_MAPPINGS);
-    if (environment.length) return environment;
-    return persistent.companionAudioPathMappings;
+    return companionPathsOverride()?.mappings ?? persistent.companionAudioPathMappings;
   },
   get companionAudioSource() { return persistent.companionAudioSource; },
   get companionAudioSources() { return companionAudioSources(persistent.companionAudioSource, persistent.companionAudioSources); },

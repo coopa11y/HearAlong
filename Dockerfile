@@ -2,7 +2,7 @@ FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a748
 
 # Use Wolfi's Node build so the app and decoder link the patched system OpenSSL.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache nodejs-26=26.15.0-r0 \
+    && apk add --no-cache nodejs-26=26.15.1-r0 \
     && node -e 'const [major, minor, patch] = process.versions.openssl.split(".").map(Number); if (major !== 4 || (minor === 0 && patch < 4) || (minor === 1 && patch < 1)) process.exit(1)'
 
 FROM node-runtime AS build
@@ -28,7 +28,7 @@ RUN pnpm --filter @hearalong/server deploy --prod /out/server
 
 FROM node-runtime AS runtime
 
-ARG VERSION=1.0.0
+ARG VERSION=1.1.0
 
 RUN apk add --no-cache ffmpeg-9.1=9.1-r1 tini \
     && addgroup -g 1000 node \

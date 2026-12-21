@@ -2,27 +2,27 @@ import { useCallback, useRef, useState } from "react";
 import type { LibraryResponse, PlaybackPreferences } from "@hearalong/shared";
 import { useBrowseFilters, type FilterControl } from "./useBrowseFilters.js";
 import { useBrowseCatalog } from "./useBrowseCatalog.js";
+import type { BrowseMemory } from "./useBrowseMemory.js";
 
 function resultAnnouncement(result: LibraryResponse): string {
   const { movies, episodes } = result.mediaTypeCounts;
   return `${result.total} ${result.total === 1 ? "title" : "titles"}: ${movies} ${movies === 1 ? "movie" : "movies"} and ${episodes} TV ${episodes === 1 ? "episode" : "episodes"}.`;
 }
 
-export function useBrowseLibrary(preferences: PlaybackPreferences, listenerId?: string) {
-  const filters = useBrowseFilters(preferences, listenerId);
+export function useBrowseLibrary(preferences: PlaybackPreferences, listenerId?: string, memory?: BrowseMemory) {
+  const filters = useBrowseFilters(preferences, listenerId, memory);
   const [announcement, setAnnouncement] = useState("");
   const [skipAfter, setSkipAfter] = useState<FilterControl | null>(null);
-  const pendingAnnouncement = useRef<"change" | "show" | null>(null);
+  const pendingAnnouncement = useRef(false);
   const announceFreshResults = useCallback((result: LibraryResponse) => {
-    const mode = pendingAnnouncement.current;
-    if (!mode) return;
-    pendingAnnouncement.current = null;
-    setAnnouncement(mode === "show" ? `Showing ${resultAnnouncement(result)}` : resultAnnouncement(result));
+    if (!pendingAnnouncement.current) return;
+    pendingAnnouncement.current = false;
+    setAnnouncement(resultAnnouncement(result));
   }, []);
-  const catalog = useBrowseCatalog(filters, listenerId, announceFreshResults);
+  const catalog = useBrowseCatalog(filters, listenerId, announceFreshResults, memory);
   function beginUserUpdate(control: FilterControl) {
     catalog.cancelPage();
-    pendingAnnouncement.current = "change";
+    pendingAnnouncement.current = true;
     setSkipAfter(control);
     setAnnouncement("");
   }
@@ -31,9 +31,9 @@ export function useBrowseLibrary(preferences: PlaybackPreferences, listenerId?: 
     primaryLanguage: filters.primaryLanguage, companion: filters.companion, trackType: filters.trackType, mediaType: filters.mediaType,
     search: filters.search, hasOverrides: filters.hasOverrides,
     retrySearch() { beginUserUpdate("search"); catalog.reloadResults(); },
-    announceResults() {
-      if (catalog.loading) pendingAnnouncement.current = "show";
-      else if (catalog.hasCurrentResults) setAnnouncement(`Showing ${resultAnnouncement(catalog.library)}`);
+    quietResults() {
+      pendingAnnouncement.current = false;
+      setAnnouncement("");
     },
     choosePrimaryLanguage(value: string) { beginUserUpdate("primary"); filters.choosePrimary(value); },
     chooseCompanion(value: string) { beginUserUpdate("companion"); filters.chooseCompanion(value); },

@@ -7,6 +7,8 @@ import { inspectEmby, normalizeEmbyUrl } from "./emby-setup.js";
 import type { StoredConfiguration } from "./model.js";
 import type { SetupStore } from "./store.js";
 import { verifiedServerIdentity } from "./provider-identity.js";
+import { primaryPathsOverride } from "../path-overrides.js";
+import { queueMediaServerRemoval } from "./media-server-removal.js";
 
 const maxAdditionalServers = 3;
 const emptyAccess = (): StoredConfiguration["access"] => ({ userId: "", userName: "", allowAllDevices: true, allowedDevices: [] });
@@ -18,7 +20,7 @@ export function mediaServerSummaries(store: SetupStore): MediaServerSummary[] {
       id: "default", name: primary.serverName || mediaProviderName(primary.provider),
       provider: primary.provider ?? "emby", url: primary.url, ready: store.configuration.setup.completed,
       ...(!store.configuration.access.userId ? { nextStep: "access" as const }
-        : !store.configuration.mediaPaths.length ? { nextStep: "media" as const } : {}),
+        : !(primaryPathsOverride()?.mappings ?? store.configuration.mediaPaths).length ? { nextStep: "media" as const } : {}),
     } satisfies MediaServerSummary] : []),
     ...(store.configuration.mediaServers ?? []).map(({ id, serverName, provider, url, access, mediaPaths }) => ({
       id, name: serverName, provider, url, ready: Boolean(access.userId && mediaPaths.length && store.secrets.mediaServerKeys?.[id]),
@@ -66,6 +68,7 @@ export async function saveAdditionalMediaServer(
     if (add && rows.length >= maxAdditionalServers) throw new Error("HearAlong supports up to four media servers.");
     if (!add && !rows.some(row => row.id === id)) throw new Error("Media server not found.");
     const sameServer = sameEndpoint && existing.serverId === serverId;
+    if (existing && !sameServer) queueMediaServerRemoval(configuration, id, existing, true);
     configuration.mediaServers = [...rows.filter(row => row.id !== id), {
       id, provider, url: address, serverId, serverName: connection.serverName,
       access: sameServer ? existing.access : emptyAccess(), mediaPaths: sameServer ? existing.mediaPaths : [],

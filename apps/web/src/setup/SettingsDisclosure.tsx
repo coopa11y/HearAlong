@@ -2,7 +2,7 @@ import { useContext, useId, useState, type ReactNode, type Ref } from "react";
 import { SettingsFormContext } from "./SettingsFormContext.js";
 
 export function SettingsDisclosure({ title, description, active = false, headingLevel = 3, triggerRef, children }: {
-  title: string; description?: string; active?: boolean; headingLevel?: 3 | 4 | 5; triggerRef?: Ref<HTMLButtonElement>; children: ReactNode;
+  title: string; description?: string; active?: boolean; headingLevel?: 2 | 3 | 4 | 5; triggerRef?: Ref<HTMLButtonElement>; children: ReactNode;
 }) {
   const id = useId();
   const context = useContext(SettingsFormContext);
@@ -26,7 +26,7 @@ export function SettingsDisclosure({ title, description, active = false, heading
     </Heading>
     {description ? <p className="settings-disclosure-description" id={`${id}-description`}>{description}</p> : null}
     <div className="settings-disclosure-content" id={`${id}-panel`} hidden={!state.open}>
-      {state.visited ? <SettingsFormContext.Provider value={{ active: state.open && context?.active !== false }}>
+      {state.visited ? <SettingsFormContext.Provider value={{ ...context, active: state.open && context?.active !== false }}>
         {children}
       </SettingsFormContext.Provider> : null}
     </div>

@@ -2,13 +2,14 @@ import path from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { config } from "./config.js";
 import { LibraryCatalog } from "./library.js";
-import { mediaServerKey, resolveMediaServer, validMediaServerKey, withMediaServer } from "./media-server-scope.js";
+import { mediaServerKey, resolveMediaServer, validMediaServerKey, withMediaServer, withoutMediaServer } from "./media-server-scope.js";
 import type { SetupStore } from "./setup/store.js";
 
 export class LibraryCatalogs {
   private readonly catalogs = new Map<string, LibraryCatalog>();
   private unconfigured: LibraryCatalog | undefined;
   private sweep: Promise<void> | undefined;
+  private resweep = false;
   constructor(private readonly store: SetupStore, private readonly onError: () => void) {}
 
   current(): LibraryCatalog {
@@ -59,18 +60,29 @@ export class LibraryCatalogs {
     if (config.setupComplete) void this.current().refresh(true).catch(this.onError);
   }
 
-  refreshDue(force = true): Promise<void> {
-    return this.sweep ??= this.refreshAll(force).catch(this.onError).finally(() => { this.sweep = undefined; });
+  refreshDue(sourcesChanged = false): Promise<void> {
+    if (this.sweep) {
+      this.resweep ||= sourcesChanged;
+      return this.sweep;
+    }
+    return this.sweep = this.refreshChanged().catch(this.onError).finally(() => { this.sweep = undefined; });
   }
 
-  private async refreshAll(force: boolean): Promise<void> {
-    const interval = this.store.configuration.library.refreshIntervalMinutes;
+  private async refreshChanged(): Promise<void> {
+    // A save can arrive while we're checking a later server. Revisit the
+    // earlier catalogs once; the normal timer handles any further changes.
+    this.resweep = false;
+    await this.refreshAll();
+    if (this.resweep) await this.refreshAll();
+  }
+
+  private async refreshAll(): Promise<void> {
     const run = async () => {
       if (!config.setupComplete) return;
       const catalog = this.current();
-      if (catalog.refreshDue(interval)) await catalog.refresh(force).catch(this.onError);
+      if (catalog.refreshDue(this.store.configuration.library.refreshIntervalMinutes)) await catalog.refresh(true).catch(this.onError);
     };
-    await run();
+    await withoutMediaServer(run);
     for (const server of this.store.configuration.mediaServers ?? []) {
       if (resolveMediaServer(this.store, server.id)) await withMediaServer(this.store, server.id, run);
     }

@@ -42,9 +42,9 @@ export function OwnerLogin({ onAuthenticated, standalone = false }: {
 
   const form = <form onSubmit={submit} className="owner-login-form">
     {standalone ? <h1 id="owner-login-title">Sign in to HearAlong</h1> : <h2 id="owner-login-title">Sign in to HearAlong</h2>}
-    <label className="setup-field"><span>Username</span><input ref={usernameRef} name="username" autoComplete="username" value={username} maxLength={128} required onChange={(event) => setUsername(event.target.value)} /></label>
-    <label className="setup-field"><span>Password</span><input ref={passwordRef} name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
-    <label><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /> Stay signed in on this device</label>
+    <label className="setup-field"><span>Username</span><input readOnly={busy} ref={usernameRef} name="username" autoComplete="username" value={username} maxLength={128} required onChange={(event) => setUsername(event.target.value)} /></label>
+    <label className="setup-field"><span>Password</span><input readOnly={busy} ref={passwordRef} name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+    <label><input type="checkbox" disabled={busy} checked={remember} onChange={(event) => setRemember(event.target.checked)} /> Stay signed in on this device</label>
     <StepError message={error} />
     <PendingButton className="setup-primary" type="submit" pending={busy} pendingLabel="Signing in…">Sign in</PendingButton>
     <button type="button" className="setup-text-button" aria-haspopup="dialog" onClick={event => { event.currentTarget.focus(); setHelp(true); }}>Forgot your password?</button>

@@ -1,5 +1,5 @@
-const CACHE_NAME = "hearalong-shell-v18";
-const SHELL_ASSETS = new Set(["/manifest.webmanifest", "/hearalong-180.png", "/hearalong-192.png", "/hearalong-512.png"]);
+const CACHE_NAME = "hearalong-shell-v19";
+const SHELL_ASSETS = new Set(["/theme.css", "/appearance.js", "/manifest.webmanifest", "/hearalong-180.png", "/hearalong-192.png", "/hearalong-512.png"]);
 const versioned = /^\/assets\/[\w-]+-[\w-]{8,}\.(?:js|css|woff2|png|svg)$/;
 
 function publicResponse(response) {

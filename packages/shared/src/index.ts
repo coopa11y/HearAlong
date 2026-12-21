@@ -125,6 +125,8 @@ export interface LibraryContentTypeOption {
 
 export interface LibraryResponse {
   items: LibraryItem[];
+  availabilityStale?: boolean;
+  lastVerifiedAt?: string | null;
   scopeRevision?: string;
   total: number;
   mediaTypeCounts: {
@@ -156,18 +158,27 @@ export interface MediaPathMapping {
 
 
 export interface ArrIntegrationSettings {
-  enabled: boolean;
-  sourcePolicy: "keep" | "delete-after-ready";
+  enabled: false;
+  sourcePolicy: "keep";
   retentionDays: number;
-  automaticRepair: boolean;
+  automaticRepair: false;
   companionCandidateLimit: number;
-  replaceUnhealthyPrimary: boolean;
+  replaceUnhealthyPrimary: false;
+}
+
+export type PathOverride = "managed" | "invalid";
+
+export interface AudioSourceEdit {
+  source: CompanionAudioSource;
+  sources?: CompanionAudioSources;
+  pathMappings?: Pick<CompanionAudioPathMapping, "normalPath" | "companionPath">[];
 }
 
 export interface SetupDraft {
   ownerName: string;
   emby: {
     provider?: MediaProvider;
+    serverIdentity?: string;
     url: string;
     serverName: string;
     apiKeyConfigured: boolean;
@@ -179,13 +190,15 @@ export interface SetupDraft {
     allowedDevices: string[];
   };
   mediaPaths: MediaPathMapping[];
+  mediaPathsOverride?: PathOverride;
   companionAudio: {
     source: CompanionAudioSource;
     sources?: CompanionAudioSources;
     pathMappings: CompanionAudioPathMapping[];
+    pathMappingsOverride?: PathOverride;
     preparationTrack?: PreparationTrack;
     preparedAudioPath?: string;
-    processingDevice: "auto" | "cpu" | "cuda";
+    processingDevice: "cpu";
     minimumConfidence: number;
   };
   arrIntegration: ArrIntegrationSettings;
@@ -196,6 +209,7 @@ export interface SetupDraft {
 }
 
 export interface SetupStatus {
+  workerPolicyPending?: boolean;
   passwordResetRequired?: boolean;
   mediaServers?: MediaServerSummary[];
   mode: "setup" | "ready";
@@ -210,23 +224,25 @@ export interface SetupStatus {
 import type { SignedInAccount } from "./accounts.js";
 export type { AccountRole, SignedInAccount, ManagedAccount, ListeningHistoryEntry, PlexLinkStart, PlexLinkStatus } from "./accounts.js";
 
-export interface EmbySetupOption {
+export interface MediaSetupOption {
   id: string;
   name: string;
   shareable?: boolean;
+  listenerEligible?: boolean;
 }
 
-export interface EmbyLibraryOption {
+export interface MediaLibraryOption {
   name: string;
   paths: string[];
 }
 
-export interface EmbyConnectionResult {
+export interface MediaConnectionResult {
   serverId?: string;
+  serverIdentity?: string;
   serverName: string;
-  users: EmbySetupOption[];
-  devices: EmbySetupOption[];
-  libraries: EmbyLibraryOption[];
+  users: MediaSetupOption[];
+  devices: MediaSetupOption[];
+  libraries: MediaLibraryOption[];
 }
 
 export interface AudioPreparationStatus {

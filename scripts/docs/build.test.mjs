@@ -55,17 +55,19 @@ test("the repository index and bundled Wiki agree on the home of every guide", a
   }
 });
 
-test("search URLs round trip the query and category without preserving an unknown category", () => {
+test("Wiki URLs retain only categories; queries are private to a tab", () => {
   const categories = new Set(groups.map(group => group.id));
   const initial = new URL("https://example.test/docs/index.html?other=value");
   const shared = writeSearchState(initial, { query: "no sound", category: "troubleshooting" });
-  assert.deepEqual(readSearchState(shared, categories), { query: "no sound", category: "troubleshooting" });
+  assert.equal(shared.searchParams.has("q"), false);
+  assert.deepEqual(readSearchState(shared, categories), { query: "", category: "troubleshooting" });
+  assert.deepEqual(readSearchState(shared, categories, { query: "no sound" }), { query: "no sound", category: "troubleshooting" });
   assert.equal(shared.searchParams.get("other"), "value");
   const broader = writeSearchState(shared, { query: "no sound", category: "" });
-  assert.deepEqual(readSearchState(broader, categories), { query: "no sound", category: "" });
+  assert.deepEqual(readSearchState(broader, categories), { query: "", category: "" });
   assert.equal(broader.searchParams.has("category"), false);
   assert.deepEqual(readSearchState(new URL("https://example.test/?q=decoder&category=unknown"), categories),
-    { query: "decoder", category: "" });
+    { query: "", category: "" });
 });
 
 test("an out-of-category exact match does not suppress an in-category fuzzy match", () => {
@@ -105,6 +107,8 @@ test("static build has a complete searchable catalog, valid page anchors, and lo
     const welcome = await html("index.html");
     assert.match(welcome, /<h1>Documentation<\/h1>/);
     assert.match(welcome, /HearAlong on GitHub/);
+    assert.doesNotMatch(welcome, /name="q"/);
+    assert.match(welcome, /aria-describedby="search-status"/);
     assert.match(welcome, /<label for="doc-category">Search in<\/label>/);
     assert.match(welcome, /<option value="">All categories<\/option>/);
     assert.match(welcome, /id="skip-search-results"[^>]*hidden>Skip to results/);
@@ -128,7 +132,7 @@ test("static build has a complete searchable catalog, valid page anchors, and lo
       if (page.includes('id="on-this-page"')) assert.ok(search < page.indexOf('id="on-this-page"'), name);
       for (const match of page.matchAll(/href="(?:\.\/([a-z0-9.-]+\.html))?#([^"&]+)"/g)) {
         const id = decodeURIComponent(match[2]);
-        const destination = pages.get(match[1] ?? name);
+        const destination = match[1] === "index.html" ? welcome : pages.get(match[1] ?? name);
         assert.ok(destination?.includes(`id="${id}"`), `${name} -> ${match[0]}`);
       }
     }

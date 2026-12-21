@@ -1,7 +1,9 @@
 import type { ControlRequest } from "@hearalong/shared";
-import { activePlaybackSessions, deviceAllowed } from "./emby.js";
+import { activePlaybackSessions } from "./emby.js";
+import { deviceAllowed } from "./playback-devices.js";
 import { embyConnection, providerRequest } from "./emby-connection.js";
 import { playbackEdition } from "./playback-edition.js";
+import { PlaybackDenied } from "./playback-denied.js";
 import { plexPlaybackCommand } from "./plex.js";
 
 export interface PreparedTelevisionAudio {
@@ -22,14 +24,14 @@ export async function prepareTelevisionAudio(
     throw new Error("The selected media session is no longer playing.");
   }
   if (session.SupportsRemoteControl === false || !session.SupportedCommands?.includes("SetAudioStreamIndex")) {
-    throw new Error("This playback device cannot switch audio tracks remotely.");
+    throw new PlaybackDenied(409, "This playback device cannot switch audio tracks remotely.");
   }
 
   const edition = await playbackEdition(session, connection);
   const audioStreams = (edition?.streams ?? []).filter((stream) => stream.Type === "Audio");
   const stream = audioStreams.find((candidate) => candidate.Index === requestedStreamIndex);
   if (!stream) {
-    throw new Error("The requested television audio track is not available for this item.");
+    throw new PlaybackDenied(409, "The requested primary audio track is not available for this item.");
   }
 
   const changed = session.PlayState?.AudioStreamIndex !== stream.Index;

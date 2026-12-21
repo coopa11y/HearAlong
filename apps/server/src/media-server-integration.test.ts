@@ -1,12 +1,13 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { mkdir, mkdtemp, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyPersistentRuntime } from "./config.js";
 import { embyConnection } from "./emby-connection.js";
-import { registerMediaServerScope } from "./media-server-scope.js";
+import { registerMediaServerScope, withMediaServer } from "./media-server-scope.js";
+import { localMediaPath, overlayPathFor } from "./media.js";
 import { registerPlaybackRoutes } from "./playback-routes.js";
 import { registerLibraryRoutes } from "./library-routes.js";
 import { LibraryCatalogs } from "./library-catalogs.js";
@@ -98,7 +99,8 @@ describe("concurrent media servers", () => {
     registerSecurityAudit(app, auth);
     registerMediaServerScope(app, store);
     registerAccessPolicy(app, auth);
-    registerSetupRoutes(app, store, auth, { onFinished: () => catalogs.refreshCurrent(), retireCatalog: id => catalogs.retire(id) });
+    registerSetupRoutes(app, store, auth, { onFinished: () => catalogs.refreshCurrent(),
+      onSourcesChanged: () => { void catalogs.refreshDue(true); }, retireCatalog: id => catalogs.retire(id) });
     registerAccountRoutes(app, store, auth);
     registerPlaybackRoutes(app, auth);
     registerLibraryRoutes(app, () => catalogs.current(), auth);
@@ -183,6 +185,165 @@ describe("concurrent media servers", () => {
       payload: { mappings: [{ embyPath: "/fixture", containerPath: root }] } });
     expect(media.statusCode, media.body).toBe(200);
   }
+
+  it("uses one effective override for admin status, media lookup and worker receipts without masking additional servers", async () => {
+    const query = await addSecond();
+    const id = store.configuration.mediaServers![0]!.id;
+    const policy = path.join(root, "worker-policy.json");
+    const stored = { embyPath: "/stored", containerPath: "/stored-local", readable: true };
+    const storedAudio = { normalPath: "/stored-local", companionPath: "/stored-audio", readable: true };
+    const managed = { embyPath: "/primary", containerPath: "/local", alignedAudioGroup: "Films" };
+    const audio = { normalPath: "/local", companionPath: "/audio" };
+    const status = async (suffix = "", cookie = owner) =>
+      (await app.inject({ url: "/api/setup/status" + suffix, headers: { cookie } })).json().draft;
+    await store.update(({ configuration }) => {
+      configuration.mediaPaths = [stored];
+      configuration.companionAudio.pathMappings = [storedAudio];
+    });
+    vi.stubEnv("HEARALONG_WORKER_POLICY_FILE", policy);
+    vi.stubEnv("HEARALONG_MEDIA_PATH_MAPPINGS", JSON.stringify([managed]));
+    vi.stubEnv("HEARALONG_COMPANION_PATH_MAPPINGS", JSON.stringify([audio]));
+    await restart();
+    await configureServer(query);
+    expect(await status()).toMatchObject({ mediaPathsOverride: "managed", mediaPaths: [managed],
+      companionAudio: { pathMappingsOverride: "managed", pathMappings: [audio] } });
+    expect(await status(query)).not.toHaveProperty("mediaPathsOverride");
+    expect((await status(query)).companionAudio.pathMappings).toMatchObject([audio]);
+    expect(localMediaPath("/primary/title")).toBe("/local/title");
+    expect(overlayPathFor("/local/title")).toBe("/audio/title");
+    expect(withMediaServer(store, id, () => localMediaPath("/fixture/title"))).toBe(root + "/title");
+    expect(JSON.parse(await readFile(policy, "utf8")).arrIntegration.receiptMappings)
+      .toEqual([{ canonicalRoot: "/primary", outputGroup: "Films" }]);
+    expect((await app.inject({ method: "POST", url: "/api/setup/media", headers: { cookie: owner },
+      payload: { mappings: [stored] } })).statusCode).toBe(400);
+    const save = (payload: object) => app.inject({ method: "POST", url: "/api/setup/companion-audio", headers: { cookie: owner }, payload });
+    expect((await save({ source: "separate-library", pathMappings: [storedAudio] })).statusCode).toBe(400);
+    expect((await save({ source: "separate-library" })).statusCode).toBe(200);
+    const hidden = await status("", await signIn("Listener"));
+    expect(hidden.mediaPaths).toEqual([]);
+    expect(hidden.companionAudio.pathMappings).toEqual([]);
+    expect(hidden).not.toHaveProperty("mediaPathsOverride");
+
+    vi.stubEnv("HEARALONG_MEDIA_PATH_MAPPINGS", JSON.stringify([managed, { embyPath: "/bad" }]));
+    vi.stubEnv("HEARALONG_COMPANION_PATH_MAPPINGS", "not-json");
+    await restart();
+    expect(await status()).toMatchObject({ mediaPathsOverride: "invalid", mediaPaths: [],
+      companionAudio: { pathMappingsOverride: "invalid", pathMappings: [] } });
+    expect(localMediaPath("/stored/title")).toBeNull();
+    expect(overlayPathFor("/stored-local/title")).toBeNull();
+    expect(JSON.parse(await readFile(policy, "utf8")).arrIntegration.receiptMappings).toEqual([]);
+    expect((await save({ source: "separate-library" })).statusCode).toBe(400);
+    expect((await status(query)).mediaPaths).toMatchObject([{ embyPath: "/fixture", containerPath: root }]);
+
+    vi.stubEnv("HEARALONG_MEDIA_PATH_MAPPINGS", "");
+    vi.stubEnv("HEARALONG_COMPANION_PATH_MAPPINGS", "[]");
+    await restart();
+    const restored = await status();
+    expect(restored.mediaPathsOverride).toBeUndefined();
+    expect(restored.companionAudio.pathMappingsOverride).toBeUndefined();
+    expect(restored.mediaPaths).toEqual([stored]);
+    expect(restored.companionAudio.pathMappings).toEqual([storedAudio]);
+    expect(localMediaPath("/stored/title")).toBe("/stored-local/title");
+    expect(overlayPathFor("/stored-local/title")).toBe("/stored-audio/title");
+  });
+
+  it.each(["options", "test"])("discards provider %s returned after authorization or settings change", async operation => {
+    const actor = accounts.create("Fixture admin", "admin", { embyUserId: null, embyDeviceId: null }, hashSecret(loginPassword));
+    const headers = { cookie: "hearalong_owner=" + accounts.issueSession(actor.id, Date.now() + 60_000) };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/Users")) {
+        if (operation === "options") accounts.setEnabled(actor.id, false);
+        else await store.update(({ configuration }) => { configuration.emby.serverId = "changed"; });
+      }
+      return providerFixture(input, init);
+    });
+    const response = operation === "options"
+      ? await app.inject({ url: "/api/setup/media-server/options", headers })
+      : await app.inject({ method: "POST", url: "/api/setup/media-server/test", headers, payload: { url: emby } });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toContain("Authorization or server settings changed");
+    expect(response.body).not.toContain("Shared spelling");
+  });
+
+  it.each(["default", "additional"])("preserves %s key rotations but never revives grants after a replacement", async kind => {
+    const second = await addSecond();
+    const additional = kind === "additional";
+    const suffix = additional ? second : "";
+    const url = additional ? jellyfin : emby;
+    const provider = additional ? "jellyfin" : "emby";
+    const key = additional ? secondaryKey : primaryKey;
+    const id = additional ? store.configuration.mediaServers![0]!.id : "default";
+    const policy = path.join(root, "worker-policy.json");
+    vi.stubEnv("HEARALONG_WORKER_POLICY_FILE", policy);
+    const listener = accounts.list()[0]!;
+    const primary = embyConnection().grantSource;
+    const other = embyConnection("jellyfin", jellyfin, "", "Jellyfin-identity").grantSource;
+    const [removed, retained] = additional ? [other, primary] as const : [primary, other] as const;
+    accounts.linkListener(listener.id, { grantSource: other, embyUserId: "same-profile", embyDeviceId: null });
+    await store.update(({ configuration, secrets }) => {
+      const server = additional ? configuration.mediaServers![0]! : configuration;
+      server.access.userId = "same-profile";
+      server.mediaPaths = [{ embyPath: "/fixture", containerPath: root, readable: true }];
+      if (additional) secrets.mediaServerKeys![id] = "retired-key";
+      else secrets.embyApiKey = "retired-key";
+    });
+    store.applyRuntime();
+    await store.reconcileWorkerPolicy();
+    const save = (apiKey: string) => app.inject({ method: "POST", url: "/api/setup/media-server" + suffix,
+      headers: { cookie: owner }, payload: { url, provider, apiKey } });
+    expect((await save(key)).json().status.draft).toMatchObject({ access: { userId: "same-profile" },
+      mediaPaths: [{ embyPath: "/fixture" }] });
+    expect(accounts.forMediaServer(listener, removed).grantSource).toBe(removed);
+
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/System/Info") ? Response.json({ ProductName: "Jellyfin", Id: "replacement" }) : providerFixture(input, init));
+    expect((await save("")).statusCode).toBe(400);
+    expect(accounts.forMediaServer(listener, removed).grantSource).toBe(removed);
+    vi.spyOn(accounts, "revokeMediaServerGrants").mockImplementation(() => { throw new Error("Interrupted"); });
+    expect((await save(key)).statusCode).toBe(503);
+    const disk = (await readSetupPair(root)).configuration;
+    expect(disk.pendingMediaServerRemovals).toEqual([{ id, grantSource: removed, replacement: true }]);
+    expect(additional ? disk.mediaServers![0]! : disk).toMatchObject({ access: { userId: "" }, mediaPaths: [] });
+    if (!additional) expect(JSON.parse(await readFile(policy, "utf8")).arrIntegration.receiptMappings).toEqual([]);
+    vi.stubGlobal("fetch", providerFixture);
+    expect((await save(key)).statusCode).toBe(503);
+    await restart();
+    expect(store.configuration.pendingMediaServerRemovals).toBeUndefined();
+    expect((await save(key)).statusCode).toBe(200);
+    expect(accounts.forMediaServer(listener, removed).grantSource).toBeNull();
+    expect(accounts.forMediaServer(listener, retained).grantSource).toBe(retained);
+  });
+
+  it("reports effective shared-device access per server without deleting a temporarily blocked grant", async () => {
+    const query = await addSecond();
+    const row = store.configuration.mediaServers![0]!;
+    const account = accounts.list()[0]!;
+    const first = embyConnection().grantSource;
+    const second = embyConnection(row.provider, row.url, "", row.serverId).grantSource;
+    for (const grantSource of [first, second]) {
+      accounts.linkListener(account.id, { grantSource, embyDeviceId: "same-device", embyUserId: null });
+    }
+    await store.update(({ configuration }) => {
+      const extra = configuration.mediaServers![0]!;
+      extra.access.userId = "same-profile";
+      extra.mediaPaths = [{ embyPath: "/fixture", containerPath: root, readable: true }];
+      configuration.access.allowAllDevices = false;
+      configuration.access.deviceSelectionVersion = 1;
+      configuration.access.allowedDevices = [];
+    });
+    store.applyRuntime();
+    const headers = { cookie: await signIn("Listener") };
+    const status = async (scope: string) => (await app.inject({ url: "/api/setup/status" + scope, headers })).json();
+    expect(await status("")).toMatchObject({ mediaServers: [{ id: row.id }], account: { playbackAccess: "none" } });
+    const secondary = await status(query);
+    expect(secondary.mediaServers).toMatchObject([{ id: row.id }]);
+    expect(secondary.account.playbackAccess).toBeUndefined();
+    expect(accounts.forMediaServer(account, first).embyDeviceId).toBe("same-device");
+    await store.update(({ configuration }) => { configuration.access.allowedDevices = ["same-device"]; });
+    store.applyRuntime();
+    expect((await status(query)).mediaServers).toMatchObject([{ id: "default" }, { id: row.id }]);
+    expect((await status("")).account.playbackAccess).toBeUndefined();
+  });
 
   it("removes only the confirmed media connection, keys and grants without deleting accounts", async () => {
     const headers = { cookie: owner };
@@ -413,6 +574,22 @@ describe("concurrent media servers", () => {
     const scopes = ["", second, third];
     const session = await Promise.all(scopes.map(query => app.inject({ url: "/api/session" + query, headers })));
     expect(session.map(result => result.json().nowPlaying?.title)).toEqual(["Emby fixture movie", "Jellyfin fixture movie", "Plex fixture movie"]);
+    for (const scope of scopes) {
+      const options = (await app.inject({ url: "/api/setup/media-server/options" + scope, headers })).json();
+      expect(options.devices).toMatchObject([{ id: "same-device", listenerEligible: true }]);
+      const submit = (url: string, payload: object) => app.inject({ method: "POST", url: url + scope, headers, payload });
+      const invalidMapping = await submit("/api/setup/media", { mappings: [{ containerPath: root }] });
+      expect(invalidMapping.statusCode).toBe(400);
+      expect(invalidMapping.json().error).toBe("Media server path is required.");
+      expect((await submit("/api/setup/access", { userId: "missing", allowAllDevices: true })).statusCode).toBe(400);
+      expect((await submit("/api/setup/access", { userId: options.users[0].id })).statusCode).toBe(400);
+      expect((await submit("/api/setup/access", { userId: options.users[0].id,
+        allowAllDevices: false, allowedDevices: ["removed"] })).statusCode).toBe(400);
+      const unsupported = await submit("/api/session/same-session/prepare", { streamIndex: 0 });
+      expect(unsupported.statusCode).toBe(409);
+      expect(unsupported.json().error).toMatch(/cannot switch audio tracks remotely/);
+    }
+    expect(await readSetupPair(root)).toEqual(saved);
     await Promise.all(scopes.map(query => app.inject({ method: "POST", url: "/api/library/refresh" + query, headers })));
     await vi.waitFor(async () => {
       const pages = await Promise.all(scopes.map(query => app.inject({ url: "/api/library" + query, headers })));
