@@ -66,13 +66,14 @@ export async function pendingIssueIds(): Promise<Set<string>> {
   return (await inspectQueue(preparationControlRoot())).ids;
 }
 
-export async function queueAudioPreparationRetry(id: string): Promise<string> {
+export async function queueAudioPreparationRetry(id: string, guard = () => {}): Promise<string> {
   if (!issuePattern.test(id)) throw new Error("This audio-preparation item is not valid.");
   return enqueue.run("retry", async () => {
     const directory = preparationControlRoot();
     await mkdir(directory, { recursive: true });
     const pending = await inspectQueue(directory);
     if (pending.ids.has(id)) {
+      guard();
       const revision = pending.revisions.get(id);
       if (revision) return revision;
       throw new Error("An earlier retry is still queued. Wait for the worker to process it.");
@@ -83,6 +84,7 @@ export async function queueAudioPreparationRetry(id: string): Promise<string> {
     try {
       const revision = randomUUID();
       await writeFile(staging, JSON.stringify({ version: 1, action: "retry", issueId: id, revision, requestedAt: new Date().toISOString() }), { flag: "wx", mode: 0o644 });
+      guard();
       await link(staging, filename).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
         throw new Error("An unexpected retry entry already exists; no file was overwritten.");

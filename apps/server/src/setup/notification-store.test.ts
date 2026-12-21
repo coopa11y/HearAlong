@@ -10,6 +10,7 @@ it("acknowledges shared alerts for all admins but never reads or changes another
     const privateAlert = { scope: "personal", recipient: "first-admin" } as const;
     expect(store.hidden("shared", shared, "second-admin")).toBe(false);
     expect(store.acknowledge("shared", shared, "first-admin")).toBe(true);
+    expect(store.acknowledge("shared", shared, "second-admin")).toBe(false);
     expect(store.hidden("shared", shared, "second-admin")).toBe(true);
     expect(store.hidden("personal", privateAlert, "first-admin")).toBe(false);
     expect(store.hidden("personal", privateAlert, "second-admin")).toBe(true);

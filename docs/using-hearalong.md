@@ -36,7 +36,7 @@ In **Audio options**, leave the regular soundtrack selected for the primary play
 
 ### Adjust headphone timing
 
-Open **Audio options → Timing adjustment**. Use **Earlier** if the headphone audio is consistently behind the TV, or **Later** if speech starts ahead of the TV. Each step changes the manual offset by 100 ms. Use **Reset timing** to return to zero. If the gap grows during playback or jumps after a seek, see [Companion audio is out of sync](troubleshooting.md#companion-audio-is-out-of-sync).
+Open **Audio options → Timing adjustment**. Use **Earlier** if the headphone audio is consistently behind the TV, or **Later** if speech starts ahead of the TV. Each step changes the manual offset by 100 ms. The adjustment applies immediately to every headphone track for your HearAlong account in this browser. It does not change the TV or another browser. Use **Reset timing** to return to zero. If the gap grows during playback or jumps after a seek, see [Companion audio is out of sync](troubleshooting.md#companion-audio-is-out-of-sync).
 
 ## Browse compatible content
 
@@ -57,7 +57,7 @@ A general language such as Chinese includes its variants; a specific option such
 
 ## Playback preferences
 
-In Settings, each HearAlong account can choose what happens when the next episode begins:
+Under **My account → Playback preferences**, choose what happens when the next episode begins:
 
 - **Always continue** follows it automatically.
 - **Ask before continuing** pauses companion playback and asks first.
@@ -68,6 +68,19 @@ Open **Account and settings** with the person icon or your picture in the app he
 In **My account → Playback preferences**, choose a primary language, a companion language, and optionally a companion track type. Common languages are always listed, and languages indexed on the selected media server appear as the library updates. Choose **Other language code** to set an unlisted language. For example, choose Japanese as the companion language if you want Japanese in your headphones, or choose English and **Audio description** for described English. This sets your Browse defaults and helps HearAlong pick a headphone track when joining. If the preferred track is unavailable, HearAlong can use another track; you can also choose a track manually. None of these settings changes the TV track.
 
 Open **My account → Listening history** to see or clear your history. HearAlong stores up to 100 distinct items per account and does not record what merely appears in Now playing. For device checks, open **Wiki → [Troubleshooting](troubleshooting.md)**. Administrators can check the installation under **Admin settings → Diagnostics** and find the running version under **Server activity → About this installation**.
+
+## Appearance on this device
+
+Open **Account and settings → Appearance on this device**. **System** follows this device’s light or dark preference. **Light** and **Dark** override it immediately for HearAlong, its Wiki and browser diagnostics in this browser. This is not an account setting. If device storage is unavailable, the change lasts only for the current page.
+
+## Keyboard navigation
+
+- Tab to **Skip to main content** to go past the header. Use Tab and Shift+Tab to move between controls. Follow **Return to Now Playing** to get back to an active or interrupted session.
+- Open **Account and settings** with Enter or Space. Tab to a destination, or press Escape to return to the menu button.
+- In **Admin settings**, arrow keys change tabs. Home and End select the first or last tab. On narrow displays, choose the section from the list instead.
+- Enter or Space expands a section. Use its **Save** action to apply edits, or **Reset** to restore the last saved values. **Done** closes the dialog. Escape also closes it. Confirm before discarding unsaved changes when prompted.
+- In Browse or Wiki search, use Up and Down to highlight a suggestion. Enter opens it. Without a highlighted suggestion, Enter takes you to the results. Escape closes suggestions. **Skip to results** is also available.
+- Wiki remembers your search and category in the current tab when session storage is available. Search terms are not copied into the URL. Use **Back to results** from an article.
 
 ## Phones, background audio, and assistive technology
 

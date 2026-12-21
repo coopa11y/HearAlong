@@ -1,6 +1,7 @@
 """Blockwise feature extraction agrees with the full-spectrogram reference."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -40,7 +41,12 @@ class BasicFeatureTests(TestCase):
                 audio = rng.standard_normal(length).astype(dtype)
                 audio[:length // 3] *= 0.005  # Whole-track reference must survive quiet blocks.
                 audio[length // 3:length // 2] = 0
-                expected = _reference(audio, 16000, n_fft, hop, 48, n_mfcc)
+                # Only the whole-track reference pads the intentionally short input.
+                warning = self.assertWarnsRegex(
+                    UserWarning, rf"n_fft={n_fft} is too large for input signal of length={length}",
+                ) if length < n_fft else nullcontext()
+                with warning:
+                    expected = _reference(audio, 16000, n_fft, hop, 48, n_mfcc)
                 with (patch("hearalong_companion_engine.features.extract_basic._BLOCK_FRAMES", 37),
                       patch("hearalong_companion_engine.features.extract_basic.librosa.stft", wraps=librosa.stft) as fft):
                     actual = extract_basic_features(

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { readRoute, visibleWorkspacePage, writeRoute } from "./settingsNavigation.js";
+import { lastSettingsTab, readRoute, rememberSettingsTab, sameRoute, visibleWorkspacePage, writeRoute } from "./settingsNavigation.js";
 import { useSettingsNavigation } from "./useSettingsNavigation.js";
 
 function Harness() {
@@ -18,6 +18,24 @@ describe("Settings navigation", () => {
     cleanup();
     window.history.replaceState(null, "", "/");
     window.localStorage.clear();
+  });
+
+  it("keeps the last administrative destination separate for each account", () => {
+    rememberSettingsTab("accounts", "first");
+    expect(lastSettingsTab("second")).toBe("emby");
+    rememberSettingsTab("library", "second");
+    expect(lastSettingsTab("first")).toBe("accounts");
+    expect(lastSettingsTab("second")).toBe("library");
+    expect(lastSettingsTab()).toBe("emby");
+  });
+
+  it("compares destinations by meaning, not property insertion order", () => {
+    const route = { view: "activity", activityServer: "a", section: "library" } as const;
+    expect(sameRoute(route, readRoute(writeRoute(new URL("http://localhost/"), route)))).toBe(true);
+    expect(sameRoute(route, { ...route, activityServer: "b" })).toBe(false);
+    expect(sameRoute(route, { ...route, section: "inventory" })).toBe(false);
+    expect(sameRoute({ view: "settings", tab: "accounts", from: "browse" },
+      { view: "settings", tab: "accounts", from: "playback" })).toBe(false);
   });
 
   it("round-trips a Settings section without discarding unrelated URL parameters", () => {

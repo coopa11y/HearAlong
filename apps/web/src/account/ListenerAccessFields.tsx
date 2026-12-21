@@ -1,11 +1,11 @@
 import { useId } from "react";
-import type { EmbyConnectionResult } from "@hearalong/shared";
+import type { MediaConnectionResult } from "@hearalong/shared";
 import { PlexProfileLink } from "./PlexProfileLink.js";
 
 export type Access = "profile" | "device";
 
 export function ListenerAccessFields({ access, onAccess, options, providerName, plex, listenerId, linkVersion, onVerified }: {
-  access: Access; onAccess: (value: Access) => void; options: EmbyConnectionResult | null; providerName: string; plex: boolean;
+  access: Access; onAccess: (value: Access) => void; options: MediaConnectionResult | null; providerName: string; plex: boolean;
   listenerId?: string; linkVersion?: number; onVerified: (challenge: string) => void;
 }) {
   const accessHelpId = useId();
@@ -21,9 +21,15 @@ export function ListenerAccessFields({ access, onAccess, options, providerName, 
       : <label className="setup-field">{access === "profile" ? `${providerName} profile` : "Shared playback device"}
       <select key={access} name="playbackGrant" defaultValue="" required>
         <option value="" disabled>Choose {access === "profile" ? "a profile" : "a device"}</option>
-        {(access === "profile" ? options?.users : options?.devices.filter((option) => option.shareable))?.map((option) =>
-          <option key={option.id} value={option.id}>{option.name}</option>)}
+        {(access === "profile" ? options?.users : options?.devices)?.map((option) =>
+          <option key={option.id} value={option.id} disabled={access === "device" && !option.listenerEligible}>
+            {option.name}{access === "device" && !option.listenerEligible ? " (not available for sharing)" : ""}
+          </option>)}
       </select>
     </label>}
+    {options && !plex && access === "profile" && !options.users.length ?
+      <p>No profiles available. Check the media server’s profiles or grant access by device.</p> : null}
+    {options && access === "device" && !options.devices.some(option => option.listenerEligible) ?
+      <p>No eligible devices. Check the server’s playback permissions or connect a device with a stable ID.</p> : null}
   </>;
 }

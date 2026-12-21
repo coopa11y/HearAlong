@@ -54,7 +54,7 @@ export function MediaServerManageDialog({ row, current, serverId, initialSection
     {!status && !snapshot.error ? <p role="status">Loading this media server's settings…</p> : null}
     {status ? <>
       <SettingsDisclosure title="Connection" description="Edit the server type, URL, or API key.">
-        <EmbyStep initialProvider={provider} initialUrl={url} initialServerName={name}
+        <EmbyStep initialIdentity={status.draft.emby.serverIdentity} initialProvider={provider} initialUrl={url} initialServerName={name}
           {...(serverId ? { serverId } : {})}
           onComplete={next => {
             saved(next);
@@ -62,10 +62,10 @@ export function MediaServerManageDialog({ row, current, serverId, initialSection
             onConnectionSaved();
           }} />
       </SettingsDisclosure>
-      <Suspense fallback={<p role="status">Loading profiles and folders from this media server…</p>}>
-        <ServerSetupSections key={connectionRevision} status={status} serverId={serverId}
+      <div data-server-drafts><Suspense fallback={<p role="status">Loading profiles and folders from this media server…</p>}>
+        <ServerSetupSections key={JSON.stringify([provider, url, status.draft.emby.serverIdentity])} revision={connectionRevision} status={status} serverId={serverId}
           initialSection={initialSection} onSaved={saved} />
-      </Suspense>
+      </Suspense></div>
       {accountAction}
     </> : null}
     {removeAction}

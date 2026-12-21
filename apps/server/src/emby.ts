@@ -2,6 +2,7 @@ import { isDescribedTrack, mediaProviderName, type AudioStreamOption, type Manag
 import { config } from "./config.js";
 import { embyConnection, providerFetch, providerItemsPath, providerRequest, readProviderBytes, verifyProviderIdentity, type EmbyConnection } from "./emby-connection.js";
 import { WorkLimit } from "./work-limit.js";
+import { deviceAllowed, matchesPlaybackPattern } from "./playback-devices.js";
 import { plexItemDetails, plexLibraryItems, plexLibraryProfile, plexSessions } from "./plex.js";
 import { plexProfile, plexProfileCanSeeItem, plexProfileConnection, verifyPlexProfileConnection } from "./plex-profile.js";
 
@@ -81,10 +82,7 @@ export function selectActivePlaybackSession(
   preferredSessionId?: string,
 ): EmbySession | null {
   const active = sessions
-    .filter((session) => {
-      const identity = `${session.Client ?? ""} ${session.DeviceName ?? ""}`;
-      return (devicePattern.test(session.DeviceName ?? "") || devicePattern.test(identity)) && Boolean(session.NowPlayingItem);
-    })
+    .filter(session => matchesPlaybackPattern(session.DeviceName, session.Client, devicePattern) && Boolean(session.NowPlayingItem))
     .toSorted((left, right) => {
       const pausePriority = Number(left.PlayState?.IsPaused ?? false) - Number(right.PlayState?.IsPaused ?? false);
       if (pausePriority !== 0) return pausePriority;
@@ -98,11 +96,6 @@ export function selectActivePlaybackSession(
 
 const sessionRequests = new Map<string, Promise<EmbySession[]>>();
 
-export function deviceAllowed(id: string | undefined): boolean {
-  const allowed = config.allowedPlaybackDevices;
-  return allowed === null || Boolean(id && allowed.has(id));
-}
-
 export function hasProviderGrant(account: ManagedAccount, connection = embyConnection()): boolean {
   if (!connection.serverId || account.grantSource !== connection.grantSource) return false;
   if (account.embyUserId && !account.embyDeviceId) {
@@ -111,8 +104,14 @@ export function hasProviderGrant(account: ManagedAccount, connection = embyConne
   return Boolean(!account.embyUserId && account.embyDeviceId);
 }
 
+// A disabled device is still linked for account management, but it no
+// longer gives its listener access to this server's playback.
+export function hasPlaybackGrant(account: ManagedAccount, connection = embyConnection()): boolean {
+  return hasProviderGrant(account, connection) && (!account.embyDeviceId || deviceAllowed(account.embyDeviceId));
+}
+
 export function sessionAllowedFor(account: ManagedAccount, session: EmbySession, connection = embyConnection()): boolean {
-  return account.role === "admin" || hasProviderGrant(account, connection) && Boolean(
+  return account.role === "admin" || hasPlaybackGrant(account, connection) && Boolean(
     (account.embyUserId && account.embyUserId === session.UserId)
     || (account.embyDeviceId && account.embyDeviceId === session.DeviceId)
   );
@@ -120,7 +119,7 @@ export function sessionAllowedFor(account: ManagedAccount, session: EmbySession,
 
 export async function activePlaybackSessions(account?: ManagedAccount, connection = embyConnection()): Promise<EmbySession[]> {
   const key = connection.source;
-  if (account?.role === "listener" && !hasProviderGrant(account, connection)) return [];
+  if (account?.role === "listener" && !hasPlaybackGrant(account, connection)) return [];
   const profile = account?.role === "listener" && connection.provider === "plex" ? plexProfile(account) : undefined;
   const scoped = profile ? plexProfileConnection(connection, profile) : undefined;
   if (connection.serverId) await Promise.all([verifyProviderIdentity(connection), scoped && verifyPlexProfileConnection(scoped)]);
@@ -135,12 +134,9 @@ export async function activePlaybackSessions(account?: ManagedAccount, connectio
   }
   const sessions = await pending;
   if (connection.source !== embyConnection().source) return [];
-  const allowed = sessions.filter((session) => {
-    const identity = `${session.Client ?? ""} ${session.DeviceName ?? ""}`;
-    return deviceAllowed(session.DeviceId)
-      && (config.playbackDevicePattern.test(session.DeviceName ?? "") || config.playbackDevicePattern.test(identity))
-      && Boolean(session.NowPlayingItem) && (!account || sessionAllowedFor(account, session, connection));
-  });
+  const allowed = sessions.filter(session => deviceAllowed(session.DeviceId) &&
+    matchesPlaybackPattern(session.DeviceName, session.Client) &&
+    Boolean(session.NowPlayingItem) && (!account || sessionAllowedFor(account, session, connection)));
   if (!scoped) return allowed;
   // Check item permissions as this Plex user before returning a session or serving audio.
   const itemIds = [...new Set(allowed.flatMap(session => session.NowPlayingItem?.Id ?? []))].slice(0, 12);

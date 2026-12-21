@@ -9,9 +9,10 @@ import { SettingsDisclosure } from "../setup/SettingsDisclosure.js";
 import { AccountPicture } from "./AccountPicture.js";
 import { PendingButton } from "../components/PendingButton.js";
 
-export function AccountPage({ status, onStatus, onSignOut, navigation, showSecurity = false }: {
+export function AccountPage({ status, onStatus, updateAccount, onSignOut, navigation, showSecurity = false }: {
   status: SetupStatus;
   onStatus: (status: SetupStatus) => void;
+  updateAccount: (change: (current: SetupStatus) => SetupStatus) => void;
   onSignOut: () => Promise<void>;
   navigation: ReactNode;
   showSecurity?: boolean;
@@ -19,11 +20,13 @@ export function AccountPage({ status, onStatus, onSignOut, navigation, showSecur
   const [signingOut, setSigningOut] = useState<"other" | "current">();
   const [notice, setNotice] = useState("");
   function changePicture(version?: string) {
-    if (!status.account) return;
-    const account = { ...status.account };
-    if (version) account.avatarVersion = version;
-    else delete account.avatarVersion;
-    onStatus({ ...status, account });
+    updateAccount(current => {
+      if (!current.account) return current;
+      const account = { ...current.account };
+      if (version) account.avatarVersion = version;
+      else delete account.avatarVersion;
+      return { ...current, account };
+    });
   }
   async function signOut(allOtherDevices: boolean) {
     if (signingOut) return;
@@ -39,20 +42,20 @@ export function AccountPage({ status, onStatus, onSignOut, navigation, showSecur
   }
   return <main className="settings-page">
     {navigation}
-    <header className="settings-header"><h2 tabIndex={-1} data-product-view-title>My account</h2></header>
+    <header className="settings-header"><h1 tabIndex={-1} data-product-view-title>My account</h1></header>
     <section className="settings-panel setup-surface">
-      <h3>Playback preferences</h3>
+      <h2>Playback preferences</h2>
       <PlaybackSettings initial={status.draft.playback}
         discoverLanguages={status.account?.role === "admin" || status.account?.canBrowse === true}
-        onSaved={playback => onStatus({ ...status, draft: { ...status.draft, playback } })} />
-      {status.account ? <SettingsDisclosure headingLevel={3} title="Profile picture">
+        onSaved={playback => updateAccount(current => ({ ...current, draft: { ...current.draft, playback } }))} />
+      {status.account ? <SettingsDisclosure headingLevel={2} title="Profile picture">
         <AccountPicture version={status.account.avatarVersion} onChange={changePicture} />
       </SettingsDisclosure> : null}
-      <SettingsDisclosure headingLevel={3} title={status.account?.owner ? "Owner security" : "Change your password"} active={showSecurity}>
+      <SettingsDisclosure headingLevel={2} title={status.account?.owner ? "Owner security" : "Change your password"} active={showSecurity}>
         {status.account?.owner ? <SecurityStep locked={false} initialOwnerName={status.draft.ownerName} ownerPasswordConfigured={status.ownerPasswordConfigured}
           onUnlocked={onStatus} onComplete={onStatus} /> : <AccountPassword />}
       </SettingsDisclosure>
-      <section aria-label="Sessions"><h3>Sessions</h3>
+      <section aria-label="Sessions"><h2>Sessions</h2>
         <p>{status.account?.rememberedDevice ? "This device is remembered." : "This is a browser-session sign-in."}</p>
         <PendingButton className="setup-secondary" pending={signingOut === "other"} blocked={Boolean(signingOut)}
           pendingLabel="Signing out other devices…" onClick={() => void signOut(true)}>Sign out other devices</PendingButton>{" "}
@@ -60,7 +63,7 @@ export function AccountPage({ status, onStatus, onSignOut, navigation, showSecur
           pendingLabel="Signing out…" onClick={() => void signOut(false)}>Sign out</PendingButton>
         <p role="status">{notice}</p>
       </section>
-      <section aria-label="Listening history"><h3>Listening history</h3><ListeningHistory /></section>
+      <section aria-label="Listening history"><h2>Listening history</h2><ListeningHistory /></section>
     </section>
   </main>;
 }

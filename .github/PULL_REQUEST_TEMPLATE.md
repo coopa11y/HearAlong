@@ -12,7 +12,15 @@
 - [ ] Documentation and changelog are updated when behavior changed
 - [ ] I used only synthetic, original, or properly licensed test media
 - [ ] I removed credentials, private paths, and personal library information
-- [ ] UI changes were validated with the required accessibility workflow, or this change has no UI impact
+- [ ] No user interface or interaction changed
+
+For UI changes only:
+
+- [ ] I checked keyboard behavior, both themes and narrow layout in the browser
+- [ ] Maintainer NVDA evidence was reviewed
+- [ ] Maintainer NVDA review is still pending
+
+<!-- List browser, screen reader, emulator and physical-device coverage separately. -->
 
 ## Remaining risk
 

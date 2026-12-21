@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionStatus } from "@hearalong/shared";
-import { fetchSessionStatus } from "../api/hearAlongApi.js";
+import { fetchSessionStatus, PlaybackAccessError } from "../api/hearAlongApi.js";
 import { readDeviceValue, saveDeviceValue } from "../api/deviceStorage.js";
 import { mediaServerStorageKey } from "../api/mediaServerUrl.js";
 import { preferredCompanionIndex, type CompanionPreference } from "./preferredCompanion.js";
@@ -22,6 +22,9 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
   const [status, setStatus] = useState<SessionStatus>(EMPTY_STATUS);
   const [loading, setLoading] = useState(true);
   const [reconnecting, setReconnecting] = useState(false);
+  const [accessLost, setAccessLost] = useState(false);
+  const [choosingDevice, setChoosingDevice] = useState(false);
+  const explicitDevice = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState(() => readDeviceValue(sessionKey));
   const [selectedCompanionStreamIndex, setSelectedCompanionStreamIndex] = useState<number | null>(null);
@@ -54,13 +57,18 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
     const selectedSessionId = selectionRef.current;
     const isCurrent = () => !signal?.aborted && generation === selectionGeneration.current && sequence >= lastApplied.current;
     try {
-      const next = await fetchSessionStatus(selectedSessionId, signal);
+      let next = await fetchSessionStatus(selectedSessionId, signal);
       if (!isCurrent()) return null;
       lastApplied.current = sequence;
+      setAccessLost(false);
+      if (explicitDevice.current && selectedSessionId && next.sessionId !== selectedSessionId) {
+        next = { ...EMPTY_STATUS, availableSessions: next.availableSessions,
+          companionAudio: { ...EMPTY_STATUS.companionAudio, reason: "That playback device is unavailable. Choose another device or wait for playback." } };
+      }
       const preferredStillAvailable = selectedSessionId
         ? next.availableSessions.some((candidate) => candidate.id === selectedSessionId)
         : false;
-      if (selectedSessionId && !next.sessionId && next.availableSessions.length > 0 && !preferredStillAvailable) {
+      if (!explicitDevice.current && selectedSessionId && !next.sessionId && next.availableSessions.length > 0 && !preferredStillAvailable) {
         missingSessionSinceRef.current ??= Date.now();
         if (Date.now() - missingSessionSinceRef.current >= MISSING_SESSION_GRACE_MS) {
           const replacement = next.availableSessions[0]!.id;
@@ -74,7 +82,7 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
         setSession(next.sessionId);
       }
       const itemKey = next.nowPlaying ? JSON.stringify([next.sessionId, next.nowPlaying.id]) : null;
-      if (itemKey !== statusItemIdRef.current || !next.companionAudio.streams.some(stream => stream.index === companionStreamIndexRef.current)) {
+      if (itemKey && (itemKey !== statusItemIdRef.current || !next.companionAudio.streams.some(stream => stream.index === companionStreamIndexRef.current))) {
         statusItemIdRef.current = itemKey;
         manualCompanionChoice.current = false;
         const index = preferredCompanionIndex(next.companionAudio, preferencesRef.current);
@@ -89,12 +97,21 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
     } catch (reason) {
       if (isCurrent()) {
         lastApplied.current = sequence;
-        setReconnecting(true);
+        const denied = reason instanceof PlaybackAccessError;
+        if (denied) {
+          statusRef.current = EMPTY_STATUS;
+          setStatus(EMPTY_STATUS);
+          setAccessLost(true);
+        }
+        setReconnecting(!denied);
         setError(reason instanceof Error ? reason.message : "HearAlong is unavailable.");
       }
       return null;
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setChoosingDevice(false);
+      }
     }
   }, [setSession]);
 
@@ -115,8 +132,13 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
 
   const chooseSession = useCallback((sessionId: string) => {
     if (selectionRef.current !== sessionId) {
-      statusRef.current = EMPTY_STATUS;
-      setStatus(EMPTY_STATUS);
+      explicitDevice.current = true;
+      setChoosingDevice(true);
+      setError(null);
+      setReconnecting(false);
+      const pending = { ...EMPTY_STATUS, availableSessions: statusRef.current.availableSessions };
+      statusRef.current = pending;
+      setStatus(pending);
     }
     setSession(sessionId);
   }, [setSession]);
@@ -144,6 +166,8 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
     fetchStatus,
     startPolling,
     selectedSessionId,
+    choosingDevice,
+    accessLost,
     selectedTelevisionStreamIndex: status.televisionAudio.selectedIndex,
     selectedCompanionStreamIndex,
     companionStreamIndexRef,

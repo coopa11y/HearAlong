@@ -25,12 +25,12 @@ export function setAudioSessionType(type: "ambient" | "auto" | "playback"): void
   }
 }
 
-export async function repairAudioSession(): Promise<void> {
+export async function repairAudioSession(signal?: AbortSignal): Promise<void> {
   const session = audioSession();
   if (!session) return;
   setAudioSessionType("ambient");
   await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-  setAudioSessionType("playback");
+  if (!signal?.aborted) setAudioSessionType("playback");
 }
 
 export function requiresPlaybackGesture(reason: unknown): boolean {

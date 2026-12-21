@@ -1,3 +1,5 @@
+import { useId } from "react";
+import { audioStreamLabel } from "../components/audioStreamLabels.js";
 import { languageKey, type LibraryItem } from "@hearalong/shared";
 import { mediaServerApiUrl } from "../api/mediaServerUrl.js";
 import { episodeLabel } from "./libraryTitles.js";
@@ -9,7 +11,8 @@ function companionLabel(item: LibraryItem): string {
   return "No companion audio";
 }
 
-function CompanionAvailability({ item, filter, trackType }: { item: LibraryItem; filter: string; trackType: string }) {
+function CompanionAvailability({ item, filter, trackType, titleId }: { item: LibraryItem; filter: string; trackType: string; titleId: string }) {
+  const labelId = useId();
   const tracks = item.companionTracks;
   const requested = languageKey(filter);
   const matches = tracks.filter(track => {
@@ -22,8 +25,8 @@ function CompanionAvailability({ item, filter, trackType }: { item: LibraryItem;
   return <>
     <p className={`companion-state ${item.companionStatus}`}>{label}</p>
     {tracks.length > 1 ? <details className="media-card-tracks">
-      <summary>All companion tracks ({tracks.length})</summary>
-      <ul>{tracks.map(track => <li key={track.index}>{track.label}{track.audioDescription ? " · Audio description" : ""}</li>)}</ul>
+      <summary aria-labelledby={`${labelId} ${titleId}`}><span id={labelId}>All companion tracks ({tracks.length})</span></summary>
+      <ul>{tracks.map(track => <li key={track.index}>{audioStreamLabel(track)}</li>)}</ul>
     </details> : null}
   </>;
 }
@@ -32,27 +35,36 @@ function artworkUrl(item: LibraryItem): string {
   return mediaServerApiUrl(`/api/library/artwork/${encodeURIComponent(item.id)}`);
 }
 
-export function LibraryCards({ items, showCompanion, showArtwork = true, companionFilter = "any", trackType = "any", ungrouped = false }: {
-  items: LibraryItem[]; showCompanion: boolean; showArtwork?: boolean; companionFilter?: string; trackType?: string; ungrouped?: boolean;
-}) {
-  return <ul className={showArtwork ? "media-card-grid" : "media-card-grid compact-media-list"}>
-    {items.map((item) => {
-      const titleId = `library-title-${item.id.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`;
-      const episode = episodeLabel(item);
-      const title = ungrouped ? [...new Set([item.seriesName, episode, item.title].filter(Boolean))].join(" · ") : item.title;
-      return <li className="media-card" key={item.id} data-status={item.companionStatus} data-library-item-id={item.id}>
-        <article aria-labelledby={titleId}>
-          {showArtwork ? <div className="media-card-artwork" aria-hidden="true">
-            <span className="media-card-fallback">{item.title.slice(0, 1).toLocaleUpperCase()}</span>
-            <img src={artworkUrl(item)} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
-          </div> : null}
-          <div className="media-card-copy">
-            {episode && !ungrouped ? <p className="episode-number">{episode}</p> : null}
-            {item.mediaType === "episode" && !ungrouped ? <h4 id={titleId} tabIndex={-1}>{title}</h4> : <h3 id={titleId} tabIndex={-1}>{title}</h3>}
-            {showCompanion ? <CompanionAvailability item={item} filter={companionFilter} trackType={trackType} /> : null}
-          </div>
-        </article>
-      </li>;
-    })}
+type CardOptions = {
+  showArtwork: boolean;
+  companionFilter: string;
+  trackType: string;
+  ungrouped?: boolean;
+};
+
+function LibraryCard({ item, showArtwork, companionFilter, trackType, ungrouped }: CardOptions & { item: LibraryItem }) {
+  const titleId = useId();
+  const episode = episodeLabel(item);
+  const title = ungrouped ? [...new Set([item.seriesName, episode, item.title].filter(Boolean))].join(" · ") : item.title;
+  return <li className="media-card" data-status={item.companionStatus} data-library-item-id={item.id}>
+    <article aria-labelledby={titleId}>
+      {showArtwork ? <div className="media-card-artwork" aria-hidden="true">
+        <span className="media-card-fallback">{item.title.slice(0, 1).toLocaleUpperCase()}</span>
+        <img src={artworkUrl(item)} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
+      </div> : null}
+      <div className="media-card-copy">
+        {episode && !ungrouped ? <p className="episode-number" aria-hidden="true">{episode}</p> : null}
+        {item.mediaType === "episode" && !ungrouped ? <h5 id={titleId} data-library-title tabIndex={-1}>
+          <span className="sr-only">{item.seriesName ?? "Other television"} · {episode} ·</span>{" "}{title}
+        </h5> : <h4 id={titleId} data-library-title tabIndex={-1}>{title}</h4>}
+        <CompanionAvailability item={item} filter={companionFilter} trackType={trackType} titleId={titleId} />
+      </div>
+    </article>
+  </li>;
+}
+
+export function LibraryCards({ items, ...options }: CardOptions & { items: LibraryItem[] }) {
+  return <ul className={options.showArtwork ? "media-card-grid" : "media-card-grid compact-media-list"}>
+    {items.map(item => <LibraryCard key={item.id} item={item} {...options} />)}
   </ul>;
 }

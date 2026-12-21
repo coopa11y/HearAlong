@@ -1,5 +1,6 @@
 import { isPreparationTrack, type CompanionAudioPathMapping, type CompanionAudioSource, type CompanionAudioSources, type PreparationTrack } from "@hearalong/shared";
 import { readableDirectory } from "./media-directories.js";
+import { companionPathsOverride } from "../path-overrides.js";
 import path from "node:path";
 
 type Body = Record<string, unknown>;
@@ -60,10 +61,14 @@ export async function parseAudioSourceConfig(body: Body) {
     throw new Error("Choose where HearAlong should find companion audio.");
   }
   const sources = parseSources(body.sources, source);
-  const pathMappings = (sources ? sources.separate : source !== "embedded") ? await parseMappings(body) : [];
-  if (body.processingDevice === "cuda") throw new Error("The bundled preparation worker supports CPU processing only.");
-  const minimumConfidence = body.minimumConfidence === undefined ? undefined : parseMinimumConfidence(body.minimumConfidence);
-  return { source, sources, pathMappings, minimumConfidence, preparationTrack: parsePreparationTrack(body.preparationTrack) };
+  const separate = sources ? sources.separate : source !== "embedded";
+  const override = companionPathsOverride();
+  if (override?.status === "invalid" && separate) throw new Error("Correct HEARALONG_COMPANION_PATH_MAPPINGS before using separate audio.");
+  if (override && Array.isArray(body.pathMappings) && body.pathMappings.length) {
+    throw new Error("Companion paths are managed by HEARALONG_COMPANION_PATH_MAPPINGS.");
+  }
+  // Source edits never accept or derive preparation policy, even for owners.
+  return { source, sources, pathMappings: separate && !override ? await parseMappings(body) : undefined };
 }
 
 export function parseMinimumConfidence(raw: unknown): number {

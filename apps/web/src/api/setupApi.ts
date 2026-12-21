@@ -1,10 +1,8 @@
 import type {
-  CompanionAudioPathMapping,
+  AudioSourceEdit,
   AccountRole,
   AudioPreparationStatus,
   AudioPreparationRetryOutcome,
-  CompanionAudioSource,
-  CompanionAudioSources,
   CompanionSearchStatus,
   ArrConnectionUpdate,
   ArrConnectionTest,
@@ -13,7 +11,7 @@ import type {
   InventoryMode,
   InventoryOptions,
   InventoryPage,
-  EmbyConnectionResult,
+  MediaConnectionResult,
   MediaProvider,
   EndingRule,
   EndingRuleSettingsState,
@@ -104,13 +102,13 @@ export const setupApi = {
   security: (ownerName: string, password: string, currentPassword?: string) => request<SetupStatus>("/api/setup/security", {
     method: "POST", body: body({ ownerName, password, currentPassword }),
   }),
-  testEmby: (url: string, apiKey: string, provider: MediaProvider = "emby", add = false, server?: string) => request<EmbyConnectionResult>(serverTarget("/api/setup/media-server/test", server), {
+  testEmby: (url: string, apiKey: string, provider: MediaProvider = "emby", add = false, server?: string) => request<MediaConnectionResult>(serverTarget("/api/setup/media-server/test", server), {
     method: "POST", body: body({ url, apiKey, provider, ...(add ? { add } : {}) }),
   }),
-  emby: (url: string, apiKey: string, provider: MediaProvider = "emby", add = false, server?: string) => request<{ status: SetupStatus; connection: EmbyConnectionResult }>(serverTarget("/api/setup/media-server", server), {
+  emby: (url: string, apiKey: string, provider: MediaProvider = "emby", add = false, server?: string) => request<{ status: SetupStatus; connection: MediaConnectionResult }>(serverTarget("/api/setup/media-server", server), {
     method: "POST", body: body({ url, apiKey, provider, ...(add ? { add } : {}) }),
   }),
-  options: (server?: string, signal?: AbortSignal) => request<EmbyConnectionResult>(serverTarget("/api/setup/media-server/options", server), signal ? { signal } : undefined),
+  options: (server?: string, signal?: AbortSignal) => request<MediaConnectionResult>(serverTarget("/api/setup/media-server/options", server), signal ? { signal } : undefined),
   removeMediaServer: (server: string, url: string) => request<SetupStatus>(serverTarget("/api/setup/media-server", server),
     { method: "DELETE", body: body({ url }) }),
   access: (userId: string, allowAllDevices: boolean, allowedDevices: string[], server?: string) => request<SetupStatus>(serverTarget("/api/setup/access", server), {
@@ -119,14 +117,7 @@ export const setupApi = {
   media: (mappings: Array<Pick<MediaPathMapping, "embyPath" | "containerPath" | "alignedAudioGroup">>, server?: string) => request<{ status: SetupStatus; mappings: MediaPathMapping[] }>(serverTarget("/api/setup/media", server), {
     method: "POST", body: body({ mappings }),
   }),
-  saveAudioSources: (value: {
-    source: CompanionAudioSource;
-    sources?: CompanionAudioSources;
-    pathMappings: Array<Pick<CompanionAudioPathMapping, "normalPath" | "companionPath">>;
-    processingDevice: "auto" | "cpu" | "cuda";
-    minimumConfidence?: number;
-    preparationTrack?: PreparationTrack;
-  }) => request<SetupStatus>("/api/setup/companion-audio", { method: "POST", body: body(value) }),
+  saveAudioSources: (value: AudioSourceEdit) => request<SetupStatus>("/api/setup/companion-audio", { method: "POST", body: body(value) }),
   audioPreparationStatus: () => request<AudioPreparationStatus>("/api/setup/companion-audio/status"),
   endingRules: () => request<EndingRuleSettingsState>("/api/setup/companion-audio/endings"),
   saveEndingRule: (id: string, rule: EndingRule | null) => request<void>(`/api/setup/companion-audio/endings/${encodeURIComponent(id)}`, { method: "PUT", body: body({ rule }) }),

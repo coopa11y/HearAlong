@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { setupSteps } from "@hearalong/shared";
-import { applyPersistentRuntime, config } from "../config.js";
-import { withoutMediaServer } from "../media-server-scope.js";
+import { applyPersistentRuntime } from "../config.js";
+import { companionPathsOverride, primaryPathsOverride } from "../path-overrides.js";
 import { configuredSetupCode, hashAccountPassword, normalizeSetupCode, setupCode } from "./crypto.js";
 import { atomicText, atomicWrite, exists } from "./state-files.js";
 import { configLeaseFiles } from "./config-lease.js";
+import { missingManagedWorkerTarget, pluginApproved } from "./plugin-policy.js";
 import {
   CONFIG_SCHEMA_VERSION,
   emptyConfiguration,
@@ -39,16 +40,6 @@ export async function readSetupPair(root: string) {
   } catch (cause) { throw new Error(recoveryMessage, { cause }); }
 }
 
-function environmentAudioMappings(): StoredConfiguration["companionAudio"]["pathMappings"] {
-  try {
-    const value = JSON.parse(process.env.HEARALONG_COMPANION_PATH_MAPPINGS ?? "[]") as Array<Record<string, unknown>>;
-    return value.filter((item) => typeof item.normalPath === "string" && typeof item.companionPath === "string")
-      .map((item) => ({ normalPath: String(item.normalPath), companionPath: String(item.companionPath), readable: true }));
-  } catch {
-    return [];
-  }
-}
-
 
 function assertSchema(value: { schemaVersion?: number }, filename: string): void {
   if (value.schemaVersion !== CONFIG_SCHEMA_VERSION) {
@@ -68,7 +59,7 @@ function environmentBootstrap(): { configuration: StoredConfiguration; secrets: 
   configuration.access.userId = userId;
   configuration.access.userName = process.env.HEARALONG_OWNER_NAME?.trim() || "Emby user";
   configuration.companionAudio.source = "separate-library";
-  configuration.companionAudio.pathMappings = environmentAudioMappings();
+  configuration.companionAudio.pathMappings = structuredClone(companionPathsOverride()?.mappings ?? []);
   const secrets = emptySecrets();
   secrets.embyApiKey = apiKey;
   return { configuration, secrets };
@@ -83,6 +74,8 @@ export class SetupStore {
   private saveChain = Promise.resolve();
   revision = 0;
   private policyChain = Promise.resolve();
+  private policyRequest = 0;
+  workerPolicyPending = false;
 
   constructor(root = process.env.HEARALONG_CONFIG_DIR ?? "/config") {
     this.root = path.resolve(root);
@@ -120,11 +113,8 @@ export class SetupStore {
       const createdPlexKey = !this.secrets.plexProfileEncryptionKey;
       if (createdSessionKey) this.secrets.ownerSessionSigningKey = randomBytes(32).toString("base64url");
       if (createdPlexKey) this.secrets.plexProfileEncryptionKey = randomBytes(32).toString("base64url");
-      const environmentMappings = environmentAudioMappings();
-      const adoptedEnvironmentMappings = this.configuration.companionAudio.pathMappings.length === 0 && environmentMappings.length > 0;
-      if (adoptedEnvironmentMappings) this.configuration.companionAudio.pathMappings = environmentMappings;
       if (!secrets.ownerPasswordHash && (!this.claimAvailable || !(await exists(this.claimPath)))) await this.rotateClaim(logger);
-      else if (adoptedEnvironmentMappings || createdSessionKey || createdPlexKey) await this.save();
+      else if (createdSessionKey || createdPlexKey) await this.save();
       if (secrets.ownerPasswordHash) await this.clearClaimFile();
     } else {
       if ((await readdir(this.root)).some(name => !configLeaseFiles.has(name))) throw new Error(recoveryMessage);
@@ -141,7 +131,8 @@ export class SetupStore {
     this.applyRuntime();
     const initialized = path.join(this.root, "setup-initialized");
     if (!await exists(initialized)) await atomicText(initialized, "1\n");
-    await this.publishWorkerPolicy();
+    await this.reconcileWorkerPolicy();
+    if (this.workerPolicyPending) logger.warn("Worker policy update pending. HearAlong will retry automatically.");
   }
 
   async save(): Promise<void> {
@@ -164,17 +155,36 @@ export class SetupStore {
     return next;
   }
 
+  // setup-state.json is the durable desired generation. Reconcile only its
+  // worker projection after commit and on every boot, never replay the edit.
+  async reconcileWorkerPolicy(): Promise<void> {
+    const request = ++this.policyRequest;
+    this.workerPolicyPending = true;
+    try {
+      if (missingManagedWorkerTarget() && await pluginApproved("preparation")) return;
+      await this.publishWorkerPolicy();
+      if (request === this.policyRequest) this.workerPolicyPending = false;
+    } catch {
+      // The previous atomic policy remains in effect. The admin sees "pending".
+    }
+  }
+
+  waitForPolicyWrites(): Promise<void> {
+    return this.policyChain;
+  }
+
   async publishWorkerPolicy(disable = false): Promise<void> {
     const filename = process.env.HEARALONG_WORKER_POLICY_FILE;
-    if (!filename) return;
-    const arrIntegration = { ...this.configuration.arrIntegration, minimumConfidence: config.preparationMinimumConfidence };
-    const receiptMappings = withoutMediaServer(() => config.mediaPathMappings).map((mapping) => ({
+    if (!filename?.trim()) return;
+    const { minimumConfidence, preparationTrack } = this.configuration.companionAudio;
+    const arrIntegration = { ...this.configuration.arrIntegration, minimumConfidence };
+    const receiptMappings = (primaryPathsOverride()?.mappings ?? this.configuration.mediaPaths).map((mapping) => ({
       canonicalRoot: mapping.embyPath, outputGroup: mapping.alignedAudioGroup?.trim() || path.posix.basename(mapping.embyPath),
     }));
     const policy = { ...arrIntegration, enabled: false, automaticRepair: false, replaceUnhealthyPrimary: false,
       sourcePolicy: "keep", receiptMappings };
-    const track = this.configuration.companionAudio.preparationTrack ?? { language: "eng", kind: "description" };
-    const preparation = { minimumConfidence: config.preparationMinimumConfidence, processingDevice: "cpu", track };
+    const track = preparationTrack ?? { language: "eng", kind: "description" };
+    const preparation = { minimumConfidence, processingDevice: "cpu", track };
     const next = this.policyChain.then(async () => {
       const previous = await readJson<{ version?: number; revision?: string; arrIntegration?: unknown; preparation?: unknown }>(filename).catch(() => undefined);
       if (!disable && previous?.version === 2 && previous.revision && JSON.stringify(previous.arrIntegration) === JSON.stringify(policy)

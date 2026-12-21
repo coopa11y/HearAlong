@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RootApp } from "./RootApp.js";
 import { registerServiceWorker } from "./registerServiceWorker.js";
+import "./navigation.css";
 import "./styles.css";
 import "./setup.css";
 import "./library.css";

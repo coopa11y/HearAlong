@@ -54,7 +54,7 @@ export function ArrConnectionForm({ integration, connections, busy, canTest, onS
     });
   }
 
-  return <form onSubmit={(event) => {
+  return <form data-settings-draft={saving ? "saving" : edit ? "dirty" : undefined} onSubmit={(event) => {
     event.preventDefault();
     if (!blocked) {
       clearTest();

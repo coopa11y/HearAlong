@@ -9,8 +9,11 @@ import { annotateSearchPassages } from "./search-topics.mjs";
 const repo = resolve(import.meta.dirname, "../..");
 const searchEngine = fileURLToPath(import.meta.resolve("minisearch"));
 const assets = new Map([
+  ["theme.css", "apps/web/public/theme.css"],
+  ["appearance.js", "apps/web/public/appearance.js"],
   ["documentation.css", "apps/web/docs-site/documentation.css"],
   ["documentation-search.js", "apps/web/docs-site/search.js"],
+  ["messages.js", "apps/web/src/messages.js"],
   ["search-state.js", "apps/web/docs-site/search-state.js"],
   ["search-ranking.js", "apps/web/docs-site/search-ranking.js"],
   ["search-suggestions.js", "apps/web/src/search/suggestions.js"],

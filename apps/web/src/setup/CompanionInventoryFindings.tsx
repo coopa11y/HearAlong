@@ -18,7 +18,7 @@ export function CompanionInventoryFindings({ page, mode, loading, load, onRefres
       pendingLabel="Refreshing findings…" onClick={onRefresh}>Refresh findings</PendingButton>
     {loading === "mode" ? <p><WorkingLabel>Loading findings…</WorkingLabel></p> : null}
     <section aria-labelledby="companion-search-actions">
-      <h3 id="companion-search-actions">Request a companion search</h3>
+      <h3 id="companion-search-actions" tabIndex={-1}>Request a companion search</h3>
       <p>Viewing inventory does not start searches. Request one explicitly for an eligible title.</p>
       <CompanionSearchPanel findings={page.findings} available={page.available} />
     </section>

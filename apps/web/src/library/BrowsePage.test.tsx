@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryResponse } from "@hearalong/shared";
 import { BrowsePage } from "./BrowsePage.js";
+import { createBrowseMemory, useBrowseMemory } from "./useBrowseMemory.js";
 
 const library: LibraryResponse = {
   total: 3,
@@ -35,12 +36,196 @@ function openFilters() { fireEvent.click(screen.getByRole("button", { name: /^Fi
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("Browse library", () => {
+  it("preserves three pages and the reading anchor during scans, then discards them on a changed grant", async () => {
+    vi.useFakeTimers();
+    let revision = "first";
+    let inserted = false;
+    const fetcher = vi.fn(async (input: string) => {
+      const offset = Number(new URL(input, location.origin).searchParams.get("offset"));
+      const total = inserted ? 9 : 8;
+      const items = Array.from({ length: 2 }, (_, index) => ({ ...library.items[0]!,
+        id: revision + (offset + index), title: revision + " movie " + (offset + index) }));
+      return Response.json({ ...library, items, total, scanning: true, hasMore: offset + 2 < total, scopeRevision: revision });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => {
+      render(<BrowsePage listenerId="reader" preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />);
+    });
+    for (const count of [2, 4]) await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: `Load more (${count} of 8)` }));
+    });
+    const middle = screen.getByRole("heading", { name: "first movie 3" });
+    middle.focus();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(middle).toHaveFocus();
+    expect(screen.getAllByRole("article")).toHaveLength(6);
+    inserted = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByRole("button", { name: "Show updates" })).toBeVisible();
+    expect(middle).toHaveFocus();
+    revision = "restricted";
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.queryByText(/first movie/)).not.toBeInTheDocument();
+    expect(screen.getByText("restricted movie 0")).toBeVisible();
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("keeps colliding provider IDs and companion disclosures independently named", async () => {
+    const example = library.items[0]!;
+    const companionTracks = [...example.companionTracks, { ...example.companionTracks[0]!, index: 2, label: "Commentary", audioDescription: false }];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...library, items: [
+      { ...example, companionTracks, id: "source:one", title: "First" },
+      { ...example, companionTracks, id: "source-one", title: "Second" },
+      { ...library.items[2], companionTracks },
+    ] })));
+    render(<BrowsePage preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />);
+    fireEvent.click(await screen.findByText("Lioness"));
+    expect(screen.getByRole("heading", { name: "Movies", level: 3 })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Lioness · Season 3", level: 4 })).toBeVisible();
+    const names = ["First", "Second", "Lioness · S03E01 · New Orders"];
+    const headings = names.map((name, index) => screen.getByRole("heading", { name, level: index === 2 ? 5 : 4 }));
+    expect(new Set(headings.map(heading => heading.id)).size).toBe(3);
+    for (const name of names) {
+      const article = screen.getByRole("article", { name });
+      expect(article.querySelector("summary")).toHaveAccessibleName(`All companion tracks (2) ${name}`);
+    }
+  });
+
+  it.each([true, false])("returns focus after refreshing stale availability only if it would be lost (moved=%s)", async moved => {
+    let refreshed = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      if (input === "/api/library/refresh") return Response.json({ status: "scanning" }, { status: 202 });
+      if (input === "/api/library/scan-status") {
+        refreshed = true;
+        return Response.json({ scanning: false, lastScanAt: library.lastScanAt });
+      }
+      return Response.json({ ...library, availabilityStale: !refreshed });
+    }));
+    render(<BrowsePage preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />);
+    const button = await screen.findByRole("button", { name: "Refresh now" });
+    button.focus();
+    fireEvent.click(button);
+    const search = screen.getByRole("combobox", { name: "Search library" });
+    if (moved) search.focus();
+    await waitFor(() => expect(button).not.toBeInTheDocument(), { timeout: 2_500 });
+    expect(moved ? search : screen.getByText("Library actions")).toHaveFocus();
+  });
+
+  it("does not merge an overlapping page while restoring an authorized reading window", async () => {
+    const memory = createBrowseMemory("reader");
+    let overlap = false;
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const more = input.includes("offset=1");
+      requests.push(input);
+      return Response.json({ ...library, scopeRevision: "same", total: 2, hasMore: !more,
+        items: [library.items[more && !overlap ? 1 : 0]] });
+    }));
+    const view = <BrowsePage memory={memory} listenerId="reader" preferences={preferences}
+      onNowPlaying={() => undefined} onOpenSettings={() => undefined} />;
+    const initial = render(view);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more (1 of 2)" }));
+    await screen.findByText("Missing movie");
+    initial.unmount();
+    overlap = true;
+    requests.length = 0;
+    render(view);
+    await screen.findByRole("button", { name: "Load more (1 of 2)" });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(requests.map(input => new URL(input, location.origin).searchParams.get("offset"))).toEqual(["0", "1", "0"]);
+  });
+
+  it("restores the search, authorized pages, expanded series and focused episode, never a cached catalog", async () => {
+    const memory = createBrowseMemory("fixture");
+    let revision = "before";
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      requests.push(input);
+      const more = input.includes("offset=1");
+      return Response.json({ ...library, total: 2, scopeRevision: revision,
+        items: [library.items[more ? 2 : 0]], hasMore: !more });
+    }));
+    const view = <BrowsePage listenerId="reader" memory={memory} preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />;
+    const initial = render(view);
+    await screen.findByText("Ready movie");
+    fireEvent.change(screen.getByRole("combobox", { name: "Search library" }), { target: { value: "Prairie" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Load more (1 of 2)" }));
+    fireEvent.click(await screen.findByText("Lioness"));
+    const episode = screen.getByRole("heading", { name: /Lioness · S03E01/ });
+    episode.focus();
+    await waitFor(() => expect(memory.read()?.expanded.size).toBe(1));
+    initial.unmount();
+    requests.length = 0;
+    const again = render(view);
+    expect(await screen.findByRole("heading", { name: /Lioness · S03E01/ })).toHaveFocus();
+    expect(requests).toHaveLength(2);
+    expect(requests.every(url => url.includes("search=Prairie"))).toBe(true);
+    expect(window.location.href).not.toContain("Prairie");
+    again.unmount();
+    revision = "after";
+    requests.length = 0;
+    render(view);
+    await screen.findByRole("heading", { name: "Ready movie" });
+    expect(screen.queryByText("Lioness")).not.toBeInTheDocument();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("drops transient search across a server, account or permission change", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(library)));
+    function Host({ account, allowed }: { account: string; allowed: boolean }) {
+      const memory = useBrowseMemory(account, allowed);
+      return allowed ? <BrowsePage key={memory.scope} listenerId={account} memory={memory} preferences={preferences}
+        onNowPlaying={() => undefined} onOpenSettings={() => undefined} /> : null;
+    }
+    const view = render(<Host account="reader" allowed />);
+    const field = () => screen.getByRole("combobox", { name: "Search library" });
+    await screen.findByText("Ready movie");
+    fireEvent.change(field(), { target: { value: "Secret" } });
+    view.rerender(<Host account="reader" allowed={false} />);
+    view.rerender(<Host account="reader" allowed />);
+    expect(field()).toHaveValue("");
+    fireEvent.change(field(), { target: { value: "Secret" } });
+    view.rerender(<Host account="other" allowed />);
+    expect(field()).toHaveValue("");
+    fireEvent.change(field(), { target: { value: "Secret" } });
+    window.history.replaceState(null, "", "/?server=second#browse");
+    view.rerender(<Host account="other" allowed />);
+    expect(field()).toHaveValue("");
+    await screen.findByText("Ready movie");
+  });
+
+  it("submits a fast search once without competing announcements, including zero matches", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.includes("search=")
+      ? { ...library, total: 0, items: [], mediaTypeCounts: { movies: 0, episodes: 0 } } : library)));
+    render(<BrowsePage preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />);
+    await screen.findByText("Ready movie");
+    const field = screen.getByRole("combobox", { name: "Search library" });
+    field.focus();
+    fireEvent.change(field, { target: { value: "Prairie" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText("No matching titles");
+    const heading = screen.getByRole("heading", { name: "Library results" });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAccessibleDescription("0 titles");
+    expect(screen.queryByText(/0 movies and 0 TV/)).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])("describes a stale availability check and offers refresh only to admins (admin=%s)", async admin => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...library, availabilityStale: true, lastVerifiedAt: library.lastScanAt })));
+    render(<BrowsePage listenerId={admin ? undefined : "reader"} preferences={preferences} onNowPlaying={() => undefined} onOpenSettings={() => undefined} />);
+    expect(await screen.findByText(/Last verified/)).toBeVisible();
+    expect(Boolean(screen.queryByRole("button", { name: "Refresh now" }))).toBe(admin);
+  });
+
   it("uses account-specific listener filters without changing saved playback or exposing refresh", async () => {
     window.history.replaceState(null, "", "/?primary=fr&companion=missing&q=another-account#browse");
     const fetcher = vi.fn(async (_input: string | URL | Request) => Response.json(library));
@@ -103,7 +288,7 @@ describe("Browse library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show results" }));
     expect(screen.getByRole("button", { name: /^Filters/ })).toHaveAttribute("aria-expanded", "false");
     await waitFor(() => expect(screen.getByRole("heading", { name: "Library results" })).toHaveFocus());
-    expect(screen.getByText("Showing 3 titles: 2 movies and 1 TV episode.")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("heading", { name: "Library results" })).toHaveAccessibleDescription("3 titles");
   });
 
   it("jumps to a suggested episode, opening its group without changing filters or starting playback", async () => {
@@ -124,7 +309,8 @@ describe("Browse library", () => {
     fireEvent.keyDown(field, { key: "ArrowDown" });
     expect(field).toHaveAttribute("aria-activedescendant", option.id);
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(screen.getByRole("heading", { name: "New Orders" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Lioness · S03E01 · New Orders" })).toHaveFocus();
+    expect(screen.getByRole("article", { name: "Lioness · S03E01 · New Orders" })).toBeVisible();
     expect(screen.queryByRole("listbox", { name: "Library suggestions" })).not.toBeInTheDocument();
     expect(field).toHaveValue("New");
     expect(onNowPlaying).not.toHaveBeenCalled();
@@ -427,6 +613,6 @@ describe("Browse library", () => {
     await waitFor(() => expect(requests.some(url => url.includes("companion=en&trackType=description"))).toBe(true));
     const skip = await screen.findByRole("button", { name: "Skip to results" });
     fireEvent.click(skip);
-    expect(screen.getByRole("region", { name: "Library results" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Library results" })).toHaveFocus();
   });
 });

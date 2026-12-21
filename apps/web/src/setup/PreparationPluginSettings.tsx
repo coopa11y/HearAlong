@@ -1,5 +1,6 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState } from "react";
 import type { PreparationTrack, SetupDraft, SetupStatus } from "@hearalong/shared";
+import { useSettingsSave } from "./useSettingsSave.js";
 import { setupApi } from "../api/setupApi.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 
@@ -12,20 +13,9 @@ export function PreparationPluginSettings({ initial, onComplete }: {
   const ids = useId();
   const [track, setTrack] = useState<PreparationTrack>(initial.preparationTrack ?? defaultTrack);
   const [confidence, setConfidence] = useState(initial.minimumConfidence);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const save = useSettingsSave(async () => onComplete(await setupApi.savePreparationPreferences(confidence, track)));
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true); setSaved(false); setError(null);
-    try { onComplete(await setupApi.savePreparationPreferences(confidence, track)); setSaved(true); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save preparation settings."); }
-    finally { setBusy(false); }
-  }
-
-  return <form onSubmit={save} onChange={() => setSaved(false)}>
+  return <form {...save.form}>
     <p>This policy applies to future preparations and manual retries across all servers. Ready tracks stay available.</p>
     <label className="setup-field"><span>Preparation language code</span>
       <input value={track.language} pattern="[A-Za-z]{3}" maxLength={3} required aria-describedby={`${ids}-language`}
@@ -46,9 +36,9 @@ export function PreparationPluginSettings({ initial, onComplete }: {
     </label>
     <p id={`${ids}-confidence`} className="field-hint">Minimum alignment score, from 0.70 to 1.00. Higher is stricter; the default is 0.90.</p>
     <p className="field-hint">This worker uses CPU processing. This does not affect your media server’s transcoding settings.</p>
-    <StepError message={error} />
-    <SetupActions primaryLabel="Save preparation settings" busy={busy} saved={saved} reset={{ section: "preparation settings", restore: () => {
-      setTrack(initial.preparationTrack ?? defaultTrack); setConfidence(initial.minimumConfidence); setSaved(false); setError(null);
+    <StepError message={save.error} />
+    <SetupActions updatesWorker primaryLabel="Save preparation settings" {...save.actions} reset={{ section: "preparation settings", restore: () => {
+      setTrack(initial.preparationTrack ?? defaultTrack); setConfidence(initial.minimumConfidence); save.reset();
     } }} />
   </form>;
 }

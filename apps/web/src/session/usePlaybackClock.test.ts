@@ -4,12 +4,13 @@ import type { SessionStatus } from "@hearalong/shared";
 import type { useCompanionAudio } from "../media/useCompanionAudio.js";
 import { usePlaybackClock } from "./usePlaybackClock.js";
 
-function testClock(jump: number, paused: boolean) {
+function testClock(jump: number, paused: boolean, previousTime: number | null = 29) {
   const update = vi.fn();
   const setDriftMs = vi.fn();
-  const audio = { currentTime: 30, seeking: false };
+  const audio = { currentTime: 30, seeking: false, paused, readyState: 4 };
   const state = {
     audioRef: { current: audio }, joined: true,
+    progressSampleRef: { current: previousTime },
     joinedItemIdRef: { current: "item" }, joiningRef: { current: false },
     lastOffsetRef: { current: 0 }, lastPausedRef: { current: paused },
     setDriftMs, synchronizePhonePlayback: vi.fn(async () => undefined),
@@ -27,6 +28,11 @@ function testClock(jump: number, paused: boolean) {
 }
 
 describe("provider-relative playback clock", () => {
+  it.each([null, 30])("requires advancing audio after a fresh source or stall (previous=%s)", previous => {
+    expect(testClock(0, false, previous).setDriftMs).toHaveBeenCalledWith(Number.POSITIVE_INFINITY);
+    expect(testClock(0, false).setDriftMs).toHaveBeenCalledWith(0);
+  });
+
   it.each([-9, -4, -2, 2, 4, 9])("recovers from a %s second TV seek when the local clock still agrees with the phone", jump => {
     const { audio, setDriftMs, update } = testClock(jump, false);
     expect(setDriftMs).toHaveBeenCalledWith(-jump * 1000);

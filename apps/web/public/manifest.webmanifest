@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#061628",
-  "theme_color": "#061628",
+  "background_color": "#0b141e",
+  "theme_color": "#0b141e",
   "icons": [
     {
       "src": "/hearalong-192.png",

@@ -22,6 +22,12 @@ export async function pluginApproved(capability: PluginCapability): Promise<bool
   return !filename || (await readPluginPolicy(filename))?.enabled[capability] === true;
 }
 
+// Unmanaged installations may intentionally use the worker's own settings.
+// A managed preparation plugin requires a destination for app-authored policy.
+export function missingManagedWorkerTarget(): boolean {
+  return Boolean(pluginPolicyPath() && !process.env.HEARALONG_WORKER_POLICY_FILE?.trim());
+}
+
 // undefined means Compose-managed, null means the managed policy is not readable.
 async function connection(capability: PluginCapability, installationId: string | null | undefined): Promise<Pick<PluginStatus, "connection" | "pluginId">> {
   const pulse = await readRegularJson<{ version?: unknown; capability?: unknown; id?: unknown; timestamp?: unknown;

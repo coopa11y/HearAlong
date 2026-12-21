@@ -4,7 +4,7 @@ import { AccountMenu } from "./AccountMenu.js";
 
 const account = { id: "owner", username: "Fixture", role: "admin", owner: true } as const;
 const trigger = () => screen.getByRole("button", { name: "Account and settings" });
-const item = (name: string) => screen.getByRole("button", { name });
+const item = (name: string) => screen.getByRole(name === "My account" ? "link" : "button", { name });
 
 describe("Account and settings disclosure", () => {
   afterEach(cleanup);
@@ -18,7 +18,7 @@ describe("Account and settings disclosure", () => {
     item("My account").focus();
     fireEvent.keyDown(item("My account"), { key: "Escape" });
     expect(trigger()).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "My account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "My account" })).not.toBeInTheDocument();
     fireEvent.click(trigger());
     fireEvent.pointerDown(item("Outside"));
     expect(trigger()).toHaveAttribute("aria-expanded", "false");
@@ -30,7 +30,7 @@ describe("Account and settings disclosure", () => {
     render(<AccountMenu account={{ ...account, role: "listener", owner: false }} current="playback"
       onNavigate={navigate} onOpenSettings={vi.fn()} onSignOut={signOut} />);
     fireEvent.click(trigger());
-    expect(screen.queryByRole("button", { name: "Admin settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Admin settings" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Wiki (opens in a new tab)" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Troubleshooting" })).not.toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();

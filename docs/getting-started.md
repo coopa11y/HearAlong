@@ -18,10 +18,10 @@ For Emby and Jellyfin, create an API key in the media server's administration da
 
 ## Install
 
-Start from the release tag that matches the images or source you intend to run. For version 1.0.0:
+Start from the release tag that matches the images or source you intend to run. For version 1.1.0:
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/coopa11y/HearAlong.git
+git clone --branch v1.1.0 --depth 1 https://github.com/coopa11y/HearAlong.git
 cd HearAlong
 cp .env.example .env
 ```

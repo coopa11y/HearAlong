@@ -18,10 +18,11 @@ export function PlexProfileLink({ listenerId, onVerified }: { listenerId: string
     active.current = request;
     setPending(action);
     setError(null);
+    setNotice("");
+    onVerified("");
     try { await work(request.signal); }
     catch (reason) {
       if (!request.signal.aborted) {
-        onVerified("");
         setError(reason instanceof Error ? reason.message : "Plex sign-in could not be checked.");
       }
     } finally {
@@ -31,9 +32,7 @@ export function PlexProfileLink({ listenerId, onVerified }: { listenerId: string
 
   function start() {
     return run("start", async signal => {
-      setNotice("");
       setLink(undefined);
-      onVerified("");
       const candidate = await setupApi.startPlexLink(listenerId, signal);
       if (signal.aborted) return;
       const url = new URL(candidate.url);

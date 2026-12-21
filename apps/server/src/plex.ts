@@ -1,4 +1,5 @@
-import type { EmbyConnectionResult, EmbySetupOption } from "@hearalong/shared";
+import type { MediaConnectionResult, MediaSetupOption } from "@hearalong/shared";
+import { matchesPlaybackPattern } from "./playback-devices.js";
 import { providerFetch, providerRequest, type EmbyConnection } from "./emby-connection.js";
 import type { EmbyItem, EmbySession, EmbyUser } from "./emby.js";
 import { plexCatalogProfile, plexId, plexItem, plexSession, type PlexClient, type PlexMetadata } from "./plex-model.js";
@@ -44,16 +45,19 @@ async function plexClients(connection: EmbyConnection) {
   return clients;
 }
 
-export async function inspectPlex(connection: EmbyConnection): Promise<EmbyConnectionResult> {
+export async function inspectPlex(connection: EmbyConnection): Promise<MediaConnectionResult> {
   const [info, sections, sessions, clients] = await Promise.all([
     plexGet(connection, "/"), plexSections(connection), plexPlaybackRows(connection), plexClients(connection),
   ]);
   const serverId = plexId(info.machineIdentifier);
   if (!serverId) throw new Error("Plex did not provide a stable server identity.");
-  const devices = new Map<string, EmbySetupOption>();
+  const devices = new Map<string, MediaSetupOption>();
   for (const device of [...clients.values(), ...sessions.flatMap(row => row.Player ? [row.Player] : [])]) {
     const id = plexId(device.machineIdentifier);
-    if (id) devices.set(id, { id, name: device.title || device.name || "Plex playback device", shareable: true });
+    const name = device.title || device.name;
+    const client = "product" in device && typeof device.product === "string" ? device.product : undefined;
+    if (id) devices.set(id, { id, name: name || "Plex playback device", shareable: true,
+      ...(!matchesPlaybackPattern(name, client) ? { listenerEligible: false } : {}) });
   }
   return {
     serverId, serverName: info.friendlyName?.trim() || new URL(connection.url).hostname,

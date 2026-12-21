@@ -26,7 +26,7 @@ describe("library catalog", () => {
       try { db.exec("UPDATE library_meta SET value = 'true' WHERE key = 'scanning'"); }
       finally { db.close(); }
       catalog = new LibraryCatalog(filename, { loadItems, resolveCompanion });
-      expect(catalog.scanStatus()).toEqual({ scanning: false, lastScanAt, lastFailureAt: expect.any(String) });
+      expect(catalog.scanStatus()).toMatchObject({ scanning: false, availabilityStale: true, lastScanAt, lastFailureAt: expect.any(String) });
       expect(catalog.refreshDue(0)).toBe(false);
       expect(loadItems).toHaveBeenCalledTimes(1);
       const manualRetry = catalog.refresh(true);

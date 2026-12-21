@@ -11,10 +11,11 @@ function topics(current, headingTag = "h2") {
 }
 
 function search(isArticle) {
-  return `<form class="doc-search" action="${home}" method="get" role="search">
+  return `<noscript>Search needs JavaScript. Browse the documentation topics instead.</noscript>
+    <form hidden class="doc-search" action="${home}" method="get" role="search">
     <div class="search-row">
     <div class="search-field"><label for="doc-search">Search documentation</label>
-      <div class="search-input suggestion-anchor">${searchIcon}<input id="doc-search" name="q" type="search" maxlength="120" autocomplete="off" placeholder="Search documentation">
+      <div class="search-input suggestion-anchor">${searchIcon}<input id="doc-search" type="search" maxlength="120" autocomplete="off" placeholder="Search documentation">
         <ul id="doc-suggestions" class="search-suggestions" role="listbox" aria-label="Documentation suggestions" hidden></ul></div></div>
     <div class="search-scope"><label for="doc-category">Search in</label>
       <select id="doc-category" name="category"><option value="">All categories</option>
@@ -34,7 +35,8 @@ function shell(name, content, { id, standalone = false, sourceUrl } = {}) {
   </div>` : `<div class="doc-content">${content}</div>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#071827"><meta name="color-scheme" content="dark"><title>${title}</title>
+  <meta name="theme-color" content="#0b141e">
+  <script src="./appearance.js"></script><link rel="stylesheet" href="./theme.css"><title>${title}</title>
   <link rel="stylesheet" href="./documentation.css"><link rel="stylesheet" href="./search-suggestions.css">
   <script type="module" src="./documentation-search.js"></script></head>
 <body><a class="skip-link" href="#content">Skip to content</a>
@@ -47,8 +49,8 @@ function shell(name, content, { id, standalone = false, sourceUrl } = {}) {
 }
 
 export function renderIndex(standalone, sourceUrl) {
-  return shell("Documentation", `<p id="search-status" role="status"></p>
-    <section id="search-results" aria-labelledby="results-heading" hidden><h2 id="results-heading" tabindex="-1">Search results</h2>
+  return shell("Documentation", `<p id="search-status"></p>
+    <section id="search-results" aria-labelledby="results-heading" hidden><h2 id="results-heading" aria-describedby="search-status" tabindex="-1">Search results</h2>
       <button class="doc-secondary" id="search-all-docs" type="button" hidden>Search all docs</button>
       <ul class="guide-list" id="results-list"></ul></section>
     <section id="browse-guides" class="all-guides" aria-labelledby="browse-heading">
@@ -62,6 +64,7 @@ export function renderPage(article, rendered, previous, next, { standalone, sour
   const pagination = (item, label) => item ? `<a href="${pageHref(item.id)}">${label}: ${escape(item.name)}</a>` : "<span></span>";
   return shell(article.name, `<nav class="breadcrumb" aria-label="Breadcrumb"><a href="${home}">Documentation</a>
     <span aria-hidden="true">/</span><a href="${categoryHref(article.category)}">${escape(article.group)}</a></nav>
+    <a id="back-to-results" href="${home}#results-heading" hidden>Back to results</a>
     <div class="reader"><h1 id="${escape(rendered.titleId)}">${escape(article.name)}</h1>${outline}
       <article aria-labelledby="${escape(rendered.titleId)}" class="prose">${rendered.html}</article></div>
     <nav class="page-links" aria-label="Adjacent documentation">${pagination(previous, "Previous")}${pagination(next, "Next")}</nav>`,

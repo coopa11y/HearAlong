@@ -4,7 +4,7 @@ import type { ActivitySection } from "@hearalong/shared";
 
 type Origin = "browse" | "playback";
 export type ExtraView = "activity" | "account";
-type Route = { view: Origin } | { view: ExtraView; section?: ActivitySection; activityServer?: string } | { view: "settings"; tab: SettingsTab; from: Origin };
+export type Route = { view: Origin } | { view: ExtraView; section?: ActivitySection; activityServer?: string } | { view: "settings"; tab: SettingsTab; from: Origin };
 
 export function visibleWorkspacePage(route: Route, ready: boolean, listener: boolean): "settings" | Origin | ExtraView {
   if (!ready) return "settings";
@@ -52,11 +52,24 @@ export function writeRoute(url: URL, route: Route): URL {
   return next;
 }
 
-const lastTabKey = "hearalong.settings.last-tab.v1";
+export function sameRoute(a: Route, b: Route): boolean {
+  if (a.view !== b.view) return false;
+  if (a.view === "settings" && b.view === "settings") return a.tab === b.tab && a.from === b.from;
+  if (a.view === "activity" && b.view === "activity") {
+    return a.section === b.section && a.activityServer === b.activityServer;
+  }
+  return true;
+}
 
-export function lastSettingsTab(): SettingsTab {
+// Only the local, account-free workspace may use the original device-wide key.
+function lastTabKey(accountId?: string): string {
+  const prefix = "hearalong.settings.last-tab.v1";
+  return accountId ? `${prefix}:${accountId}` : prefix;
+}
+
+export function lastSettingsTab(accountId?: string): SettingsTab {
   try {
-    const value = window.localStorage.getItem(lastTabKey);
+    const value = window.localStorage.getItem(lastTabKey(accountId));
     if (!value) return defaultAdminSettingsTab;
     const group = settingsSections[settingsTab(value)].tab;
     return group === "playback" || group === "history" ? defaultAdminSettingsTab : group;
@@ -64,7 +77,7 @@ export function lastSettingsTab(): SettingsTab {
   catch { return defaultAdminSettingsTab; }
 }
 
-export function rememberSettingsTab(tab: SettingsTab) {
-  try { window.localStorage.setItem(lastTabKey, tab); }
+export function rememberSettingsTab(tab: SettingsTab, accountId?: string) {
+  try { window.localStorage.setItem(lastTabKey(accountId), tab); }
   catch { /* Navigation still works when storage is disabled. */ }
 }

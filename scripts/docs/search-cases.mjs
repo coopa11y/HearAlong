@@ -1,6 +1,13 @@
 // A group describes an intent, not a required wording. Broad queries may
 // have several good answers; the named guide must appear within maxRank.
 export const searchCases = [
+  ["using-hearalong#keyboard-navigation", 1, ["keyboard"]],
+  ["using-hearalong#playback-preferences", 1, ["next episode"]],
+  ["using-hearalong#adjust-headphone-timing", 1, ["delay headphones"]],
+  ["using-hearalong#play-audio-description-through-headphones", 1, ["audio descriptons"]],
+  ["troubleshooting#check-the-browser-or-the-installation", 1, ["test speaker"]],
+  ["plugins#install-and-enable", 1, ["save plugin"]],
+  ["administration#server-activity-and-notifications", 1, ["server activity"]],
   ["using-hearalong#play-audio-description-through-headphones", 1, [
     "audio description", "audio descriptions", "AD", "descriptive audio", "audo descriotions", "how do I turn on audio description?",
   ]],

@@ -11,7 +11,7 @@ import { withoutMediaServer, withMediaServer } from "../media-server-scope.js";
 import { mediaServerSummaries } from "./media-servers.js";
 import { recordVerifiedSignIn } from "./security-audit.js";
 import { LoginNamespace } from "./login-namespace.js";
-import { hasProviderGrant } from "../emby.js";
+import { hasPlaybackGrant } from "../emby.js";
 
 const day = 86_400_000;
 const rememberedLifetime = 30 * day;
@@ -86,10 +86,12 @@ export class SetupAuth {
     const original = this.accounts.account(account.id);
     return original ? mediaServerSummaries(this.store).flatMap(({ id, name, provider, ready }) => {
       if (!ready) return [];
-      const read = () => embyConnection();
-      const connection = id === "default" ? withoutMediaServer(read) : withMediaServer(this.store, id, read);
-      const grant = this.accounts.forMediaServer(original, connection.grantSource);
-      return hasProviderGrant(grant, connection) ? [{ id, name, provider, ready }] : [];
+      const granted = () => {
+        const connection = embyConnection();
+        return hasPlaybackGrant(this.accounts.forMediaServer(original, connection.grantSource), connection);
+      };
+      const allowed = id === "default" ? withoutMediaServer(granted) : withMediaServer(this.store, id, granted);
+      return allowed ? [{ id, name, provider, ready }] : [];
     }) : [];
   }
 

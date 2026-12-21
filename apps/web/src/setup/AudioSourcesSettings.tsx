@@ -1,5 +1,8 @@
-import { useContext, useId, useState, type FormEvent } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { companionAudioSources, type CompanionAudioSources, type MediaPathMapping, type SetupDraft, type SetupStatus } from "@hearalong/shared";
+import { useSettingsSave } from "./useSettingsSave.js";
+import { usePathFocus } from "./usePathFocus.js";
+import { PathPolicy } from "./PathPolicy.js";
 import { setupApi } from "../api/setupApi.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 import { SettingsFormContext } from "./SettingsFormContext.js";
@@ -11,9 +14,9 @@ const choices: Array<{ value: keyof CompanionAudioSources; label: string; descri
 ];
 
 type AudioDraft = SetupDraft["companionAudio"];
-const initialPathPairs = (initial: AudioDraft) => initial.pathMappings.length
-  ? initial.pathMappings.map(({ normalPath, companionPath }) => ({ normalPath, companionPath }))
-  : [{ normalPath: "", companionPath: "" }];
+const initialPathPairs = (initial: AudioDraft) => initial.pathMappings.length || initial.pathMappingsOverride
+  ? initial.pathMappings.map(({ normalPath, companionPath }, id) => ({ id, normalPath, companionPath }))
+  : [{ id: 0, normalPath: "", companionPath: "" }];
 const initialFileFormat = (initial: AudioDraft) => initial.source === "standalone-audio" ? "standalone-audio" : "separate-library";
 
 export function AudioSourcesSettings({ initial, primaryMappings, onComplete }: {
@@ -25,39 +28,31 @@ export function AudioSourcesSettings({ initial, primaryMappings, onComplete }: {
   const [fileFormat, setFileFormat] = useState<"standalone-audio" | "separate-library">(
     initialFileFormat(initial));
   const [pathMappings, setPathMappings] = useState(() => initialPathPairs(initial));
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const nextId = useRef(pathMappings.length);
+  const focus = usePathFocus(pathMappings.length);
+  const override = initial.pathMappingsOverride;
+  const empty = !Object.values(sources).some(Boolean);
+  const save = useSettingsSave(async () => {
+    const source = sources.separate ? fileFormat : "embedded";
+    onComplete(await setupApi.saveAudioSources({ source, sources,
+      ...(override ? {} : { pathMappings: pathMappings.map(({ normalPath, companionPath }) => ({ normalPath, companionPath })) }),
+    }));
+  }, empty || (sources.separate && override === "invalid"));
   const settings = useContext(SettingsFormContext);
   const labels = useId();
   const primaryFolders = [...new Set(primaryMappings.map(row => row.containerPath))];
   function reset() {
     setSources(companionAudioSources(initial.source, initial.sources));
     setFileFormat(initialFileFormat(initial)); setPathMappings(initialPathPairs(initial));
-    setSaved(false); setError(null);
-  }
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !Object.values(sources).some(Boolean)) return;
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      const source = sources.separate ? fileFormat : "embedded";
-      const next = await setupApi.saveAudioSources({ source, sources,
-        pathMappings,
-        processingDevice: "cpu" });
-      setSaved(true);
-      onComplete(next);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Companion-audio settings could not be saved.");
-    } finally {
-      setBusy(false);
-    }
+    save.reset();
   }
 
   return (
-    <form onSubmit={save} onChange={() => setSaved(false)}>
+    <form {...save.form}>
+      <p className="setup-intro">All servers share these sources and separate-file paths. Folder suggestions come from the selected media server.</p>
+      {override === "invalid" && !sources.separate
+        ? <p className="field-hint">The deployment mapping is invalid. Separate files cannot be enabled until the operator corrects it.</p>
+        : <PathPolicy companion override={override} />}
       {!settings ? <><h2>Companion audio sources</h2><p className="setup-intro">Select one or more places to get companion tracks.</p></> : null}
       <fieldset className="setup-choice-list settings-source-list"><legend className="sr-only">Companion audio sources</legend>
         {choices.map((choice) => <label key={choice.value}><input type="checkbox" checked={sources[choice.value]}
@@ -77,24 +72,33 @@ export function AudioSourcesSettings({ initial, primaryMappings, onComplete }: {
           <option value="standalone-audio">Matching audio filenames without the video extension</option>
         </select>
       </label>
-      <fieldset className="path-mappings"><legend>Folders for separate files</legend>
+      <fieldset className="path-mappings" disabled={Boolean(override)}><legend>Folders for separate files</legend>
         <p id={`${labels}-separate-path-help`}>Use folders inside HearAlong, not paths from Sonarr or Radarr. HearAlong looks for the matching relative file under the companion folder. Choose a primary folder from the selected media server or enter a more specific folder. The most specific match wins.</p>
         <datalist id={`${labels}-primary-folders`}>{primaryFolders.map(folder => <option key={folder} value={folder} />)}</datalist>
-        {pathMappings.map((mapping, index) => <fieldset key={index}>
+        {pathMappings.map((mapping, index) => <fieldset key={mapping.id}>
           <legend>Path pair {index + 1}</legend>
-          <label className="setup-field"><span>Primary library folder inside HearAlong</span><input value={mapping.normalPath}
+          <label className="setup-field"><span>Primary library folder inside HearAlong</span><input ref={index === pathMappings.length - 1 ? focus.last : undefined} value={mapping.normalPath}
             list={`${labels}-primary-folders`} aria-describedby={`${labels}-separate-path-help`}
             onChange={(event) => setPathMappings((current) => current.map((item, position) => position === index ? { ...item, normalPath: event.target.value } : item))} required /></label>
           <label className="setup-field"><span>Matching companion folder inside HearAlong</span><input value={mapping.companionPath}
             aria-describedby={`${labels}-separate-path-help`}
             onChange={(event) => setPathMappings((current) => current.map((item, position) => position === index ? { ...item, companionPath: event.target.value } : item))} required /></label>
-          {pathMappings.length > 1 ? <button className="setup-text-button" type="button" onClick={() => { setSaved(false); setPathMappings((current) => current.filter((_, position) => position !== index)); }}>Remove path pair</button> : null}
+          {!override && pathMappings.length > 1 ? <button className="setup-text-button" type="button" onClick={() => {
+            focus.add.current?.focus();
+            save.edit();
+            setPathMappings(current => current.filter(item => item.id !== mapping.id));
+          }}>Remove path pair {index + 1}</button> : null}
         </fieldset>)}
-        <button className="setup-secondary" type="button" onClick={() => { setSaved(false); setPathMappings((current) => [...current, { normalPath: "", companionPath: "" }]); }}>Add another path pair</button>
+        {!override ? <button ref={focus.add} className="setup-secondary" type="button" onClick={() => {
+          save.edit();
+          focus.focusNew();
+          const id = nextId.current++;
+          setPathMappings(current => [...current, { id, normalPath: "", companionPath: "" }]);
+        }}>Add another path pair</button> : null}
       </fieldset></> : null}
-      <StepError message={error} />
-      <SetupActions primaryLabel="Save audio sources" busy={busy}
-        blocked={!Object.values(sources).some(Boolean)} saved={saved} reset={{ section: "audio sources", restore: reset }} />
+      <p className="field-hint">{empty ? "Choose at least one audio source." : "Saving changes applies to all servers."}</p>
+      <StepError message={save.error} />
+      <SetupActions updatesWorker primaryLabel="Save audio sources" {...save.actions} reset={{ section: "audio sources", restore: reset }} />
     </form>
   );
 }

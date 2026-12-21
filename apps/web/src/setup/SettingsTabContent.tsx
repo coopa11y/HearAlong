@@ -28,7 +28,7 @@ export function SettingsTabContent({ tab, status, serverSection, openArr, onStat
     case "library":
       return <LibrarySchedule initial={draft.library.refreshIntervalMinutes} onSaved={onStatus} />;
     case "accounts":
-      return <AccountsSettings key={draft.emby.provider + draft.emby.url} provider={draft.emby.provider} server={draft.emby.serverName} account={status.account} />;
+      return <AccountsSettings key={JSON.stringify([draft.emby.provider, draft.emby.url, draft.emby.serverIdentity, draft.access])} policy={draft.access} provider={draft.emby.provider} server={draft.emby.serverName} account={status.account} />;
     case "plugins":
       return <PluginSettingsPanel status={status} onStatus={onStatus} openArr={openArr} />;
     case "diagnostics":

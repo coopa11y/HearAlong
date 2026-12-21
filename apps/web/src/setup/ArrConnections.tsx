@@ -49,13 +49,6 @@ export function ArrConnections() {
   return <section aria-label="Radarr and Sonarr connections">
     {settings ? <p><strong>Arr controller:</strong> {settings.editable ? "Online and accepting connection changes" : "Offline or editing is not configured. New keys cannot be submitted."}</p> : null}
     <p>Radarr and Sonarr are optional. Enable movies, TV, or both. HearAlong playback does not require either.</p>
-    {settings === undefined ? <p role="status">Reading controller connections…</p> :
-      settings === null ? <p role="alert">Could not read the controller connections.</p> :
-      connections.length ? <ArrConnectionTable connections={connections} onManage={(integration, button) => {
-        button.focus();
-        opener.current = button;
-        openEditor(integration, false);
-      }} /> : <p>No Arr integrations configured.</p>}
     {settings && available.length ? <button type="button" className="setup-secondary" aria-haspopup="dialog" data-add-arr
       aria-disabled={addBlocked || undefined} onClick={event => {
         if (addBlocked) return;
@@ -65,6 +58,13 @@ export function ArrConnections() {
       }}>Add Arr integration</button> : null}
     {checks.length ? <ConnectionTestBatch label="Test all Arr connections" jobs={checks} unavailable={testUnavailable(settings, busy || Boolean(pending))}
       onRunningChange={setTestingAll} /> : null}
+    {settings === undefined ? <p role="status">Reading controller connections…</p> :
+      settings === null ? <p role="alert">Could not read the controller connections.</p> :
+      connections.length ? <ArrConnectionTable connections={connections} onManage={(integration, button) => {
+        button.focus();
+        opener.current = button;
+        openEditor(integration, false);
+      }} /> : <p>No Arr integrations configured.</p>}
     {choosing && settings ? <AddArrConnectionDialog available={available} opener={opener} onClose={() => setChoosing(false)}
       onChoose={integration => {
         setChoosing(false);

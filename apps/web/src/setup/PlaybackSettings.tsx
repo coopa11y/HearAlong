@@ -1,5 +1,6 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState } from "react";
 import type { CompanionTrackType, NextEpisodeBehavior, PlaybackPreferences } from "@hearalong/shared";
+import { useSettingsSave } from "./useSettingsSave.js";
 import { setupApi } from "../api/setupApi.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 import { LanguagePreference } from "./LanguagePreference.js";
@@ -21,31 +22,14 @@ export function PlaybackSettings({ initial, onSaved, discoverLanguages = false }
   const [companionTrackType, setCompanionTrackType] = useState<CompanionTrackType>(initial.companionTrackType ?? "any");
   const [resetVersion, setResetVersion] = useState(0);
   const languages = useLibraryLanguages(discoverLanguages);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const save = useSettingsSave(async () => {
+    onSaved(await setupApi.updatePreferences({
+      primaryLanguage: primaryLanguage.trim(), companionLanguage: companionLanguage.trim(),
+      companionTrackType, nextEpisodeBehavior: behavior,
+    }));
+  });
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setSaved(false);
-    setError(null);
-    try {
-      const playback = await setupApi.updatePreferences({
-        primaryLanguage: primaryLanguage.trim(), companionLanguage: companionLanguage.trim(),
-        companionTrackType, nextEpisodeBehavior: behavior,
-      });
-      onSaved(playback);
-      setSaved(true);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Playback preferences could not be saved.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <form onSubmit={save} onChange={() => setSaved(false)}>
+  return <form {...save.form}>
     <p className="setup-intro">Choose playback defaults for your HearAlong account on every device.</p>
     <LanguagePreference key={`primary-${resetVersion}`} label="Preferred primary language" value={primaryLanguage}
       saved={initial.primaryLanguage} indexed={languages.primary} onChange={setPrimaryLanguage}
@@ -70,16 +54,15 @@ export function PlaybackSettings({ initial, onSaved, discoverLanguages = false }
         <span><strong>{option.label}</strong><small>{option.detail}</small></span>
       </label>)}
     </fieldset>
-    <StepError message={error} />
-    <SetupActions primaryLabel="Save playback preferences" busy={busy} saved={saved} savedMessage="Playback preferences saved."
+    <StepError message={save.error} />
+    <SetupActions primaryLabel="Save playback preferences" {...save.actions} savedMessage="Playback preferences saved."
       reset={{ section: "playback preferences", restore: () => {
         setPrimaryLanguage(initial.primaryLanguage);
         setCompanionLanguage(initial.companionLanguage ?? "");
         setCompanionTrackType(initial.companionTrackType ?? "any");
         setBehavior(initial.nextEpisodeBehavior);
         setResetVersion(version => version + 1);
-        setSaved(false);
-        setError(null);
+        save.reset();
       } }} />
   </form>;
 }
