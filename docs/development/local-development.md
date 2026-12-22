@@ -43,6 +43,12 @@ The web client is organized by responsibility:
 
 Keep browser APIs in the media layer and network calls in the API layer. Prefer small modules and pure policy functions over large UI components or orchestration functions.
 
+## Media provider boundaries
+
+Use the selected server’s `readiness` in an administrator’s setup response for the next configuration action and provider capabilities. It is not a health check, a playback grant or a promise that a receiver supports remote controls. The shared `setupAction` helper also reads earlier responses. Keep stored setup names and older response fields compatible. Read plugin activity from `/api/setup/plugins`, never from the legacy `draft.arrIntegration` placeholder.
+
+Register each provider in the shared capability map and server playback adapter. Keep provider requests and linked-profile checks in the adapter; apply shared device and session restrictions before returning results. Only the raw server session read may be shared between simultaneous requests, never one listener's permission decisions. Test both shared-device and profile-linked listeners, disabled or revoked access, and a second server with overlapping session IDs.
+
 ## Python maintainability
 
 Run `python scripts/release/check_python_complexity.py` from the repository root with Python 3.15. This standard-library check runs in CI before image builds. It parses worker and Companion Engine sources without importing the audio stack.

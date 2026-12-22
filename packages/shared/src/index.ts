@@ -1,4 +1,5 @@
-import type { MediaServerSummary } from "./media-server.js";
+import type { MediaProvider, MediaServerSummary } from "./media-server.js";
+import type { ProviderReadiness } from "./provider-readiness.js";
 import type {
   CompanionAudioPathMapping,
   CompanionAudioSource,
@@ -19,7 +20,8 @@ export type {
 } from "./audio-sources.js";
 
 export type PlaybackState = "idle" | "ready" | "unavailable" | "error";
-export type { MediaServerSummary } from "./media-server.js";
+export * from "./media-server.js";
+export * from "./provider-readiness.js";
 
 export * from "./arr-settings.js";
 export * from "./search-schedule.js";
@@ -64,14 +66,6 @@ export interface PlaybackSessionOption {
   title: string;
   paused: boolean;
 }
-
-export const mediaProviders = ["emby", "jellyfin", "plex"] as const;
-export type MediaProvider = (typeof mediaProviders)[number];
-
-export const mediaProviderName = (provider?: MediaProvider): string =>
-  ({ emby: "Emby", jellyfin: "Jellyfin", plex: "Plex" })[provider ?? "emby"];
-export const isMediaProvider = (value: unknown): value is MediaProvider =>
-  mediaProviders.some(provider => provider === value);
 
 export interface TelevisionTrackRequest {
   streamIndex: number;
@@ -228,6 +222,7 @@ export interface SetupDraft {
     processingDevice: "cpu";
     minimumConfidence: number;
   };
+  /** Legacy placeholder only. Read /api/setup/plugins for actual plugin availability and enablement. */
   arrIntegration: ArrIntegrationSettings;
   playback: PlaybackPreferences;
   library: {
@@ -236,6 +231,8 @@ export interface SetupDraft {
 }
 
 export interface SetupStatus {
+  /** Selected connection only. Not included in locked or listener responses. */
+  readiness?: ProviderReadiness;
   workerPolicyPending?: boolean;
   passwordResetRequired?: boolean;
   mediaServers?: MediaServerSummary[];
@@ -257,27 +254,6 @@ export type {
   PlexLinkStart,
   PlexLinkStatus,
 } from "./accounts.js";
-
-export interface MediaSetupOption {
-  id: string;
-  name: string;
-  shareable?: boolean;
-  listenerEligible?: boolean;
-}
-
-export interface MediaLibraryOption {
-  name: string;
-  paths: string[];
-}
-
-export interface MediaConnectionResult {
-  serverId?: string;
-  serverIdentity?: string;
-  serverName: string;
-  users: MediaSetupOption[];
-  devices: MediaSetupOption[];
-  libraries: MediaLibraryOption[];
-}
 
 export type {
   AudioPreparationStatus,

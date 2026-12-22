@@ -1,7 +1,16 @@
 import { useEffect } from "react";
-import type { SetupStatus } from "@hearalong/shared";
+import { setupAction, type SetupAction, type SetupStatus, type SetupStep } from "@hearalong/shared";
 import type { Route } from "../setup/settingsNavigation.js";
 import { actions } from "../messages.js";
+
+const setupTab: Record<SetupAction, SetupStep> = {
+  owner: "security",
+  connection: "emby",
+  access: "access",
+  folders: "media",
+  "audio-sources": "companion-audio",
+  finish: "review",
+};
 
 export function workspaceAccess(status: SetupStatus, selected: string) {
   const { account } = status;
@@ -9,12 +18,13 @@ export function workspaceAccess(status: SetupStatus, selected: string) {
   const server = status.mediaServers?.find(item => item.id === selected);
   const needsServerSetup = selected !== "default" && account?.role === "admin" && server?.ready === false;
   const configured = !status.locked && status.mode === "ready";
+  const action = setupAction(status, selected);
   return {
     isListener,
     canBrowse: !isListener || account.canBrowse === true,
     listenerId: isListener ? account.id : undefined,
     needsServerSetup,
-    initialTab: needsServerSetup ? (server.nextStep ?? "access") : status.currentStep,
+    initialTab: action ? setupTab[action] : status.currentStep,
     ready: configured && !needsServerSetup,
   };
 }

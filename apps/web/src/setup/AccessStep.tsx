@@ -1,5 +1,11 @@
 import { useContext, useId, useState } from "react";
-import { mediaProviderName, type MediaConnectionResult, type MediaProvider, type SetupStatus } from "@hearalong/shared";
+import {
+  mediaProviderName,
+  providerCapabilities,
+  type MediaConnectionResult,
+  type MediaProvider,
+  type SetupStatus,
+} from "@hearalong/shared";
 import { choiceLabels } from "./accessChoices.js";
 import { useSettingsSave } from "./useSettingsSave.js";
 import { setupApi } from "../api/setupApi.js";
@@ -26,6 +32,7 @@ export function AccessStep({
   onComplete: (status: SetupStatus) => void;
 }) {
   const providerName = mediaProviderName(provider);
+  const tokenLibrary = providerCapabilities[provider ?? "emby"].libraryAccess === "token";
   const profilesHint = useId();
   const defaultUserId = initialUserId || options.users[0]?.id || "";
   const [userId, setUserId] = useState(defaultUserId);
@@ -49,14 +56,14 @@ export function AccessStep({
     <form {...save.form}>
       {!settings ? <h2>Choose users and devices</h2> : null}
       <p className="setup-intro">
-        {provider === "plex"
+        {tokenLibrary
           ? "HearAlong uses the libraries visible to this Plex token. Select which playback devices it may follow."
           : `Select the ${providerName} profile HearAlong uses for media access and the playback devices it may follow.`}
       </p>
       <fieldset className="setup-choice-list" aria-describedby={profilesHint}>
-        <legend>{provider === "plex" ? "Plex library access" : `${providerName} profile`}</legend>
+        <legend>{tokenLibrary ? `${providerName} library access` : `${providerName} profile`}</legend>
         <p id={profilesHint} className="field-hint">
-          {provider === "plex"
+          {tokenLibrary
             ? "The server token defines the shared index. Linked listeners only see titles their own Plex account can access."
             : "This profile controls which media HearAlong can see."}
         </p>

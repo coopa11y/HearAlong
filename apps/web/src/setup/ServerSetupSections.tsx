@@ -23,6 +23,7 @@ export default function ServerSetupSections({
   onSaved: (status: SetupStatus) => void;
 }) {
   const { access, mediaPaths, emby } = status.draft;
+  const provider = status.readiness?.provider ?? emby.provider;
   const profilesTrigger = useRef<HTMLButtonElement>(null);
   // Retain compatible drafts while refreshing choices after a credential change.
   const [client] = useState(() => new QueryClient());
@@ -72,14 +73,18 @@ export default function ServerSetupSections({
       ) : null}
       <SettingsDisclosure
         title="Profiles and devices"
-        description="Choose the profile and playback devices for this server."
+        description={
+          status.readiness?.capabilities?.libraryAccess === "token"
+            ? "Confirm library access and choose playback devices for this server."
+            : "Choose the profile and playback devices for this server."
+        }
         active={initialSection === "access"}
         triggerRef={profilesTrigger}
       >
         {options ? (
           <AccessStep
             unavailable={isFetching || Boolean(error)}
-            provider={emby.provider}
+            provider={provider}
             options={options}
             initialUserId={access.userId}
             initialAllowAll={access.allowAllDevices}
@@ -99,7 +104,7 @@ export default function ServerSetupSections({
         {status.draft.mediaPathsOverride || options || mediaPaths.length > 0 ? (
           <MediaPathsStep
             override={status.draft.mediaPathsOverride}
-            provider={emby.provider}
+            provider={provider}
             options={options}
             saved={mediaPaths}
             serverId={serverId}

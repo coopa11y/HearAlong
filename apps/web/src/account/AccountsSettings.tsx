@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   mediaProviderName,
+  providerCapabilities,
   type ManagedAccount,
   type MediaProvider,
   type SetupDraft,
@@ -25,6 +26,7 @@ export function AccountsSettings({
   server: string;
 }) {
   const providerName = mediaProviderName(provider);
+  const linkedAccount = providerCapabilities[provider ?? "emby"].listenerProfile === "linked-account";
   const serverLabel = `${server || "Current server"} (${providerName})`;
   const { rows, error, options, profilesFailed, saveRow, grantLabel, reloadAccounts, reloadProfiles } =
     useAccountDirectory(policy);
@@ -98,7 +100,7 @@ export function AccountsSettings({
                 providerName={providerName}
                 serverLabel={serverLabel}
                 options={options}
-                plex={provider === "plex"}
+                plex={linkedAccount}
                 onCreated={value => {
                   save(value, `Created account for ${value.username}.`);
                   setCreating(false);
@@ -133,13 +135,13 @@ export function AccountsSettings({
                     <h3>Playback access: {serverLabel}</h3>
                     <p>{grantLabel(selected)}</p>
                     {profileStatus}
-                    {options || provider === "plex" ? (
+                    {options || linkedAccount ? (
                       <RelinkListener
                         account={selected}
                         options={options}
                         providerName={providerName}
                         onChanged={save}
-                        plex={provider === "plex"}
+                        plex={linkedAccount}
                       />
                     ) : null}
                     <RemovePlaybackAccess listener={selected} providerName={serverLabel} onChanged={save} />

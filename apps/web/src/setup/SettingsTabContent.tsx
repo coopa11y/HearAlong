@@ -26,6 +26,7 @@ export function SettingsTabContent({
   onTabChange: (tab: SettingsTab) => void;
 }) {
   const draft = status.draft;
+  const provider = status.readiness?.provider ?? draft.emby.provider;
   switch (tab) {
     case "security":
       return (
@@ -57,9 +58,9 @@ export function SettingsTabContent({
     case "accounts":
       return (
         <AccountsSettings
-          key={JSON.stringify([draft.emby.provider, draft.emby.url, draft.emby.serverIdentity, draft.access])}
+          key={JSON.stringify([provider, draft.emby.url, draft.emby.serverIdentity, draft.access])}
           policy={draft.access}
-          provider={draft.emby.provider}
+          provider={provider}
           server={draft.emby.serverName}
           account={status.account}
         />
