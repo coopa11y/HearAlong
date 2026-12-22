@@ -1,3 +1,6 @@
+x-preparation-mappings: &preparation-mappings >-
+  [{"overlayPath":"/overlay","normalPath":"/media","canonicalPath":"${PROVIDER_MEDIA_PATH:-/media}","companionCanonicalPath":"/media-companion","companionPath":"/media-companion","outputGroup":"Media","mediaType":"movie"}]
+
 services:
   hearalong:
     build:
@@ -12,6 +15,7 @@ services:
       - ${HEARALONG_ENV_FILE:-${HEARALONG_SELECTED_ENV_FILE:-.env}}
     environment:
       HEARALONG_PREPARATION_STATE_PATH: /preparation-state/remediation.json
+      HEARALONG_PREPARATION_MAPPINGS: *preparation-mappings
       HEARALONG_PREPARATION_CONTROL_PATH: /preparation-control
       HEARALONG_WORKER_POLICY_FILE: /worker-policy/policy.json
       HEARALONG_PLUGIN_POLICY_PATH: /worker-policy/plugins.json
@@ -24,6 +28,7 @@ services:
       HEARALONG_COMPANION_SEARCH_REQUEST_DB: /search-requests/requests.sqlite
       HEARALONG_INVENTORY_POLICY_FILE: /worker-policy/companion-inventory.json
       HEARALONG_INVENTORY_DB: /arr-state/companion-inventory.sqlite
+      HEARALONG_COMPANION_SYNC: "${HEARALONG_COMPANION_SYNC:-0}"
       HEARALONG_COMPANION_BACKFILL: "${HEARALONG_COMPANION_BACKFILL:-0}"
       HEARALONG_COMPANION_MONITOR: "${HEARALONG_COMPANION_MONITOR:-0}"
       HEARALONG_DECODER_SOCKET: /decoder/hearalong.sock
@@ -92,6 +97,7 @@ services:
         VERSION: ${HEARALONG_VERSION:-1.1.0}
     image: hearalong-worker:${HEARALONG_VERSION:-1.1.0}
     user: "${HEARALONG_WORKER_UID:-1000}:${HEARALONG_WORKER_GID:-1000}"
+    group_add: ["1000"] # preserve the shared output group on nested directories
     network_mode: none
     cap_drop: [ALL]
     pids_limit: 96
@@ -106,7 +112,9 @@ services:
       NUMBA_CACHE_DIR: /state/numba
       XDG_CACHE_HOME: /state/cache
       MPLCONFIGDIR: /state/matplotlib
-      HEARALONG_PREPARATION_MAPPINGS: '[{"overlayPath":"/overlay","normalPath":"/media","canonicalPath":"/media","companionCanonicalPath":"/media-companion","companionPath":"/media-companion","outputGroup":"Media","mediaType":"movie"}]'
+      HEARALONG_PREPARATION_MAPPINGS: *preparation-mappings
+      HEARALONG_PREPARATION_MIN_FREE_BYTES: "${HEARALONG_PREPARATION_MIN_FREE_BYTES:-536870912}"
+      HEARALONG_ALIGNED_AUDIO_MAX_BYTES: "${HEARALONG_ALIGNED_AUDIO_MAX_BYTES:-34359738368}"
     volumes:
       - ${MEDIA_PATH:-./data/media}:/media:ro
       - ${COMPANION_MEDIA_PATH:-${AD_MEDIA_PATH:-./data/media-companion}}:/media-companion:ro
@@ -155,7 +163,9 @@ services:
       HEARALONG_PREPARATION_CONTROL_PATH: /control
       HEARALONG_WORKER_POLICY_FILE: /worker-policy/policy.json
       HEARALONG_ENDING_POLICY_PATH: /worker-policy/endings.json
-      HEARALONG_PREPARATION_MAPPINGS: '[{"overlayPath":"/overlay","normalPath":"/media","canonicalPath":"/media","companionCanonicalPath":"/media-companion","companionPath":"/media-companion","outputGroup":"Media","mediaType":"movie"}]'
+      HEARALONG_PREPARATION_MAPPINGS: *preparation-mappings
+      HEARALONG_PREPARATION_MIN_FREE_BYTES: "${HEARALONG_PREPARATION_MIN_FREE_BYTES:-536870912}"
+      HEARALONG_ALIGNED_AUDIO_MAX_BYTES: "${HEARALONG_ALIGNED_AUDIO_MAX_BYTES:-34359738368}"
     volumes:
       - ${MEDIA_PATH:-./data/media}:/media:ro
       - ${COMPANION_MEDIA_PATH:-${AD_MEDIA_PATH:-./data/media-companion}}:/media-companion:ro
@@ -187,6 +197,7 @@ services:
       HEARALONG_COMPANION_SEARCH: "${HEARALONG_COMPANION_SEARCH:-0}"
       HEARALONG_ARR_SETTINGS_DIR: /arr-settings
       HEARALONG_ARR_ACTIVE_DIR: /arr-active
+      HEARALONG_COMPANION_SYNC: "${HEARALONG_COMPANION_SYNC:-0}"
       HEARALONG_UI_COMPANION_SEARCH: "${HEARALONG_UI_COMPANION_SEARCH:-0}"
       HEARALONG_COMPANION_SEARCH_REQUEST_DB: /search-requests/requests.sqlite
       HEARALONG_COMPANION_BACKFILL: "${HEARALONG_COMPANION_BACKFILL:-0}"
@@ -196,7 +207,7 @@ services:
       HEARALONG_TRUSTED_HTTP_ARR_ORIGINS: "${HEARALONG_TRUSTED_HTTP_ARR_ORIGINS:-}"
       HEARALONG_DECODER_SOCKET: /decoder/hearalong.sock
       HEARALONG_DECODER_PATHS: '{"/media":"/media","/media-companion":"/media-companion","/output":"/mnt/Aligned_Audio"}'
-      HEARALONG_PREPARATION_MAPPINGS: '[{"overlayPath":"/overlay","normalPath":"/media","canonicalPath":"/media","companionCanonicalPath":"/media-companion","companionPath":"/media-companion","outputGroup":"Media","mediaType":"movie"}]'
+      HEARALONG_PREPARATION_MAPPINGS: *preparation-mappings
       PRIMARY_RADARR_URL: "${PRIMARY_RADARR_URL:-http://radarr:7878}"
       COMPANION_RADARR_URL: "${COMPANION_RADARR_URL:-${AD_RADARR_URL:-http://radarr-ad:7878}}"
       PRIMARY_SONARR_URL: "${PRIMARY_SONARR_URL:-http://sonarr:8989}"
