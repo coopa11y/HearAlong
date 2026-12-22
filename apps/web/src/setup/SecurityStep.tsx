@@ -4,7 +4,52 @@ import { setupApi } from "../api/setupApi.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 import { SettingsFormContext } from "./SettingsFormContext.js";
 
-export function SecurityStep({ locked, initialOwnerName, ownerPasswordConfigured = false, onUnlocked, onComplete }: {
+function UnlockSettings({
+  code,
+  setCode,
+  busy,
+  error,
+  unlock,
+}: {
+  code: string;
+  setCode: (value: string) => void;
+  busy: boolean;
+  error: string | null;
+  unlock: (event: FormEvent) => Promise<void>;
+}) {
+  return (
+    <form onSubmit={unlock}>
+      <h2>Unlock Settings</h2>
+      <p className="setup-intro">
+        On the server, open the private setup-code file in the HearAlong configuration directory.
+      </p>
+      <label className="setup-field">
+        <span>Setup code</span>
+        <input
+          readOnly={busy}
+          aria-describedby="claim-code-expiry"
+          autoComplete="one-time-code"
+          value={code}
+          onChange={event => setCode(event.target.value)}
+          required
+        />
+      </label>
+      <p id="claim-code-expiry">
+        The code lasts 30 minutes. If it expires, restart HearAlong and reopen the setup-code file for the new code.
+      </p>
+      <StepError message={error} />
+      <SetupActions primaryLabel="Unlock setup" busy={busy} pendingLabel="Unlocking settings…" />
+    </form>
+  );
+}
+
+export function SecurityStep({
+  locked,
+  initialOwnerName,
+  ownerPasswordConfigured = false,
+  onUnlocked,
+  onComplete,
+}: {
   locked: boolean;
   initialOwnerName: string;
   ownerPasswordConfigured?: boolean;
@@ -66,35 +111,89 @@ export function SecurityStep({ locked, initialOwnerName, ownerPasswordConfigured
     }
   }
 
-  if (locked) {
-    return (
-      <form onSubmit={unlock}>
-        <h2>Unlock Settings</h2>
-        <p className="setup-intro">On the server, open the private setup-code file in the HearAlong configuration directory.</p>
-        <label className="setup-field"><span>Setup code</span><input readOnly={busy} aria-describedby="claim-code-expiry" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} required /></label>
-        <p id="claim-code-expiry">The code lasts 30 minutes. If it expires, restart HearAlong and reopen the setup-code file for the new code.</p>
-        <StepError message={error} />
-        <SetupActions primaryLabel="Unlock setup" busy={busy} pendingLabel="Unlocking settings…" />
-      </form>
-    );
-  }
+  if (locked) return <UnlockSettings code={code} setCode={setCode} busy={busy} error={error} unlock={unlock} />;
 
   return (
-    <form onSubmit={save} onChange={() => { setSaved(false); setError(null); }}>
+    <form
+      onSubmit={save}
+      onChange={() => {
+        setSaved(false);
+        setError(null);
+      }}
+    >
       {!settings ? <h2>Secure owner access</h2> : null}
-      <p className="setup-intro">{ownerPasswordConfigured
-        ? "Set the owner account used to change HearAlong’s server configuration. Password fields are cleared when you leave this section."
-        : "Create the owner account used to change HearAlong’s server configuration."}</p>
-      <label className="setup-field"><span>Owner name</span><input readOnly={busy} autoComplete="username" value={ownerName} onChange={(event) => setOwnerName(event.target.value)} required /></label>
-      {ownerPasswordConfigured ? <label className="setup-field"><span>Current owner password</span><input readOnly={busy} type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label> : null}
-      <div className="setup-field"><label htmlFor={`${fields}-password`}>Owner password</label><input readOnly={busy} id={`${fields}-password`} type="password" autoComplete="new-password"
-        minLength={12} aria-describedby={`${fields}-password-hint`} value={password} onChange={(event) => setPassword(event.target.value)} required />
-        <small id={`${fields}-password-hint`}>Use at least 12 characters.</small></div>
-      <div className="setup-field"><label htmlFor={`${fields}-confirmation`}>Confirm password</label><input readOnly={busy} id={`${fields}-confirmation`} type="password" autoComplete="new-password" minLength={12} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required /></div>
+      <p className="setup-intro">
+        {ownerPasswordConfigured
+          ? "Set the owner account used to change HearAlong’s server configuration. Password fields are cleared when you leave this section."
+          : "Create the owner account used to change HearAlong’s server configuration."}
+      </p>
+      <label className="setup-field">
+        <span>Owner name</span>
+        <input
+          readOnly={busy}
+          autoComplete="username"
+          value={ownerName}
+          onChange={event => setOwnerName(event.target.value)}
+          required
+        />
+      </label>
+      {ownerPasswordConfigured ? (
+        <label className="setup-field">
+          <span>Current owner password</span>
+          <input
+            readOnly={busy}
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={event => setCurrentPassword(event.target.value)}
+            required
+          />
+        </label>
+      ) : null}
+      <div className="setup-field">
+        <label htmlFor={`${fields}-password`}>Owner password</label>
+        <input
+          readOnly={busy}
+          id={`${fields}-password`}
+          type="password"
+          autoComplete="new-password"
+          minLength={12}
+          aria-describedby={`${fields}-password-hint`}
+          value={password}
+          onChange={event => setPassword(event.target.value)}
+          required
+        />
+        <small id={`${fields}-password-hint`}>Use at least 12 characters.</small>
+      </div>
+      <div className="setup-field">
+        <label htmlFor={`${fields}-confirmation`}>Confirm password</label>
+        <input
+          readOnly={busy}
+          id={`${fields}-confirmation`}
+          type="password"
+          autoComplete="new-password"
+          minLength={12}
+          value={confirmation}
+          onChange={event => setConfirmation(event.target.value)}
+          required
+        />
+      </div>
       <StepError message={error} />
-      <SetupActions busy={busy} saved={saved} reset={{ section: "owner security", restore: () => {
-        setOwnerName(initialOwnerName); setCurrentPassword(""); setPassword(""); setConfirmation(""); setError(null); setSaved(false);
-      } }} />
+      <SetupActions
+        busy={busy}
+        saved={saved}
+        reset={{
+          section: "owner security",
+          restore: () => {
+            setOwnerName(initialOwnerName);
+            setCurrentPassword("");
+            setPassword("");
+            setConfirmation("");
+            setError(null);
+            setSaved(false);
+          },
+        }}
+      />
     </form>
   );
 }

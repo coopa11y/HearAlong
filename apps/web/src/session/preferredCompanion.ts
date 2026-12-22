@@ -12,8 +12,12 @@ export function preferredCompanionIndex(audio: CompanionAudio, preferences?: Com
   for (const track of audio.streams) {
     const language = languageKey(track.language);
     const exactLanguage = preferredLanguage !== "und" && language === preferredLanguage;
-    if (preferredLanguage !== "und" && !exactLanguage
-      && (preferredLanguage.includes("-") || languageBase(language) !== preferredLanguage)) continue;
+    if (
+      preferredLanguage !== "und" &&
+      !exactLanguage &&
+      (preferredLanguage.includes("-") || languageBase(language) !== preferredLanguage)
+    )
+      continue;
     const typeMatches = kind === "any" || track.audioDescription === (kind === "description");
     if (preferredLanguage === "und" && !typeMatches) continue;
     // Within a generic language, match the requested track type before preferring an exact tag.

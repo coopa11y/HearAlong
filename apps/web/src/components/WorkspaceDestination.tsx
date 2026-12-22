@@ -8,7 +8,18 @@ const ServerActivity = lazyPage(async () => (await import("../activity/ServerAct
 
 type Route = ReturnType<typeof readRoute>;
 
-export function WorkspaceDestination({ page, status, route, navigation, preparation, retry, selectServer, onStatus, updateAccount, onSignOut }: {
+export function WorkspaceDestination({
+  page,
+  status,
+  route,
+  navigation,
+  preparation,
+  retry,
+  selectServer,
+  onStatus,
+  updateAccount,
+  onSignOut,
+}: {
   page: ExtraView;
   status: SetupStatus;
   route: Route;
@@ -20,8 +31,26 @@ export function WorkspaceDestination({ page, status, route, navigation, preparat
   updateAccount: (change: (current: SetupStatus) => SetupStatus) => void;
   onSignOut: () => Promise<void>;
 }) {
-  if (page === "activity") return <ServerActivity selectServer={selectServer} status={status} navigation={navigation}
-    serverId={"activityServer" in route ? route.activityServer : undefined} preparation={preparation} retry={retry} />;
-  return <AccountPage key={status.account?.id} updateAccount={updateAccount} status={status} navigation={navigation} onStatus={onStatus} onSignOut={onSignOut}
-    showSecurity={route.view === "settings" && route.tab === "security"} />;
+  if (page === "activity")
+    return (
+      <ServerActivity
+        selectServer={selectServer}
+        status={status}
+        navigation={navigation}
+        serverId={"activityServer" in route ? route.activityServer : undefined}
+        preparation={preparation}
+        retry={retry}
+      />
+    );
+  return (
+    <AccountPage
+      key={status.account?.id}
+      updateAccount={updateAccount}
+      status={status}
+      navigation={navigation}
+      onStatus={onStatus}
+      onSignOut={onSignOut}
+      showSecurity={route.view === "settings" && route.tab === "security"}
+    />
+  );
 }

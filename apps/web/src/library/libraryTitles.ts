@@ -12,5 +12,8 @@ export function focusLibraryTitle(results: HTMLElement | null, id: string) {
   const card = cards && Array.from(cards).find(element => element.dataset.libraryItemId === id);
   const series = card?.closest<HTMLDetailsElement>(".series-group");
   if (series) series.open = true;
-  (card?.querySelector<HTMLElement>("[data-library-title]") ?? results?.querySelector<HTMLElement>("#library-results-heading"))?.focus();
+  (
+    card?.querySelector<HTMLElement>("[data-library-title]") ??
+    results?.querySelector<HTMLElement>("#library-results-heading")
+  )?.focus();
 }

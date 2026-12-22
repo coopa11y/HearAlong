@@ -1,4 +1,9 @@
-import { isSyncReduction, type CompanionSyncChoice, type CompanionSyncPair, type CompanionSyncPage } from "@hearalong/shared";
+import {
+  isSyncReduction,
+  type CompanionSyncChoice,
+  type CompanionSyncPair,
+  type CompanionSyncPage,
+} from "@hearalong/shared";
 import type { ArrIntegration } from "./arrConnectionLabels.js";
 
 export function sameChoice(a?: CompanionSyncChoice, b?: CompanionSyncChoice) {
@@ -17,7 +22,12 @@ export function needsSyncProfile(page: CompanionSyncPage, kind: ArrIntegration["
 
 export function syncSummary(pair: CompanionSyncPair | undefined, choice?: CompanionSyncChoice) {
   if (!choice) return "turn off sync.";
-  const scope = choice.ongoing && choice.backfill ? "new and existing titles" : choice.ongoing ? "new titles only" : "existing titles only";
+  const scope =
+    choice.ongoing && choice.backfill
+      ? "new and existing titles"
+      : choice.ongoing
+        ? "new titles only"
+        : "existing titles only";
   const name = syncProfile(pair, choice)?.name;
   return name ? `${scope} using ${name}.` : `${scope}, keeping the saved profile.`;
 }

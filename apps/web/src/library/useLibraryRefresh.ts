@@ -21,10 +21,13 @@ export function useLibraryRefresh(server?: string, name?: string) {
   const current = useRef<AbortController | null>(null);
   const target = name ? ` for ${name}` : "";
 
-  useEffect(() => () => {
-    current.current?.abort();
-    current.current = null;
-  }, [server]);
+  useEffect(
+    () => () => {
+      current.current?.abort();
+      current.current = null;
+    },
+    [server],
+  );
 
   async function start(): Promise<LibraryScanStatus | undefined> {
     if (current.current) return;
@@ -47,16 +50,26 @@ export function useLibraryRefresh(server?: string, name?: string) {
         const status = await libraryApi.scanStatus(signal, server);
         if (signal.aborted) return;
         if (!status.scanning) {
-          setMessage(status.lastFailureAt ? `Library refresh failed${target}. Try again.`
-            : status.lastScanAt ? `Library refresh completed${target}.` : "Library refresh stopped without a recorded result.");
+          setMessage(
+            status.lastFailureAt
+              ? `Library refresh failed${target}. Try again.`
+              : status.lastScanAt
+                ? `Library refresh completed${target}.`
+                : "Library refresh stopped without a recorded result.",
+          );
           return status;
         }
         interval = 3000;
       }
     } catch (error) {
-      if (!signal.aborted) setMessage(accepted
-        ? `Could not check whether the library refresh finished${target}.`
-        : error instanceof Error ? error.message : `Could not start the library refresh${target}.`);
+      if (!signal.aborted)
+        setMessage(
+          accepted
+            ? `Could not check whether the library refresh finished${target}.`
+            : error instanceof Error
+              ? error.message
+              : `Could not start the library refresh${target}.`,
+        );
     } finally {
       if (current.current === request) {
         current.current = null;

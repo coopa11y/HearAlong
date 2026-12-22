@@ -22,18 +22,46 @@ export function RootApp() {
     setStatus(null);
     await refreshStatus();
   }
-  if (status?.mode === "setup" && status.account?.role === "listener" && !status.locked && !status.passwordResetRequired) {
+  if (
+    status?.mode === "setup" &&
+    status.account?.role === "listener" &&
+    !status.locked &&
+    !status.passwordResetRequired
+  ) {
     return <ListenerSetupPending status={status} error={error} onRefresh={refreshStatus} onSignedOut={signedOut} />;
   }
-  if (error) return <main className="startup-state"><h1>HearAlong</h1><div role="alert">{error}</div>
-    <button type="button" onClick={() => void refreshStatus()}>Retry connection</button>
-    {selectedMediaServer() !== "default" ? <a href={mediaServerPageUrl("default")}>Open the default media server</a> : null}
-  </main>;
-  if (!status) return <main className="startup-state"><h1>HearAlong</h1><p role="status">Loading configuration…</p></main>;
+  if (error)
+    return (
+      <main className="startup-state">
+        <h1>HearAlong</h1>
+        <div role="alert">{error}</div>
+        <button type="button" onClick={() => void refreshStatus()}>
+          Retry connection
+        </button>
+        {selectedMediaServer() !== "default" ? (
+          <a href={mediaServerPageUrl("default")}>Open the default media server</a>
+        ) : null}
+      </main>
+    );
+  if (!status)
+    return (
+      <main className="startup-state">
+        <h1>HearAlong</h1>
+        <p role="status">Loading configuration…</p>
+      </main>
+    );
   if (status.passwordResetRequired) return <CompletePasswordReset onFinished={signedOut} />;
-  if (status.locked && status.ownerPasswordConfigured) return <OwnerLogin status={status} standalone onAuthenticated={setStatus} />;
-  return <Workspace status={status} updateAccount={updateAccount} onStatus={(next) => {
-    setStatus(next);
-    if (status.mode === "setup" && next.mode === "ready" && !next.account) void refreshStatus();
-  }} onSignedOut={signedOut} />;
+  if (status.locked && status.ownerPasswordConfigured)
+    return <OwnerLogin status={status} standalone onAuthenticated={setStatus} />;
+  return (
+    <Workspace
+      status={status}
+      updateAccount={updateAccount}
+      onStatus={next => {
+        setStatus(next);
+        if (status.mode === "setup" && next.mode === "ready" && !next.account) void refreshStatus();
+      }}
+      onSignedOut={signedOut}
+    />
+  );
 }

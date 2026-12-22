@@ -6,8 +6,11 @@ afterEach(cleanup);
 
 it("keeps focus and the action name while work is pending, and blocks duplicate activation", () => {
   const click = vi.fn();
-  const view = (pending: boolean, blocked = false) =>
-    <PendingButton blocked={blocked} pending={pending} pendingLabel="Testing connections…" onClick={click}>Test all</PendingButton>;
+  const view = (pending: boolean, blocked = false) => (
+    <PendingButton blocked={blocked} pending={pending} pendingLabel="Testing connections…" onClick={click}>
+      Test all
+    </PendingButton>
+  );
   const { rerender } = render(view(false, true));
   const button = screen.getByRole("button", { name: "Test all" });
   button.focus();

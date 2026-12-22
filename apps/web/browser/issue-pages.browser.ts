@@ -7,14 +7,27 @@ for (const colorScheme of ["dark", "light"] as const) {
     const path = "/api/setup/companion-audio/status";
     const status = await (await page.request.get(path)).json();
     const issues = Array.from({ length: 127 }, (_, index) => ({
-      ...status.issues[0], id: String(index + 1).padStart(64, "0"), title: "Edition" + (index + 1) + " " + "Long".repeat(60),
+      ...status.issues[0],
+      id: String(index + 1).padStart(64, "0"),
+      title: "Edition" + (index + 1) + " " + "Long".repeat(60),
       retryable: index % 25 !== 0,
     }));
-    await page.route(url => url.pathname === path, async route => {
-      const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
-      await route.fulfill({ json: { ...status, reviewRequired: issues.length, issueRevision: "queue-one",
-        issueOffset: offset, issues: issues.slice(offset, offset + 25), message: "127 items need preparation review." } });
-    });
+    await page.route(
+      url => url.pathname === path,
+      async route => {
+        const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
+        await route.fulfill({
+          json: {
+            ...status,
+            reviewRequired: issues.length,
+            issueRevision: "queue-one",
+            issueOffset: offset,
+            issues: issues.slice(offset, offset + 25),
+            message: "127 items need preparation review.",
+          },
+        });
+      },
+    );
     await page.goto("/#activity");
     const open = page.getByRole("button", { name: "View preparation issues" });
     await open.press("Enter");
@@ -32,9 +45,14 @@ for (const colorScheme of ["dark", "light"] as const) {
     await expect(pageNumber).toBeFocused();
     await expect(dialog.getByRole("button", { name: /Retry preparation: Edition127 / })).toBeVisible();
     for (const percent of [100, 200]) {
-      await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, percent);
-      const overflow = await dialog.evaluate(element => [element, ...element.querySelectorAll(".dialog-content, .issue-pager, li")]
-        .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+      await page.evaluate(size => {
+        document.documentElement.style.fontSize = size + "%";
+      }, percent);
+      const overflow = await dialog.evaluate(element =>
+        [element, ...element.querySelectorAll(".dialog-content, .issue-pager, li")]
+          .filter(el => el.scrollWidth > el.clientWidth + 1)
+          .map(el => el.className),
+      );
       expect(overflow).toEqual([]);
     }
     await page.keyboard.press("Escape");

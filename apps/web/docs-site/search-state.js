@@ -19,11 +19,18 @@ export function writeSearchState(source, { category }) {
 }
 
 export function rememberSearch(state) {
-  try { sessionStorage.setItem(key, JSON.stringify(state)); return true; }
-  catch { return false; }
+  try {
+    sessionStorage.setItem(key, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function previousSearch() {
-  try { return JSON.parse(sessionStorage.getItem(key)); }
-  catch { return null; }
+  try {
+    return JSON.parse(sessionStorage.getItem(key));
+  } catch {
+    return null;
+  }
 }

@@ -10,12 +10,22 @@ function sample(item = "first", session = "tv") {
   return status;
 }
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function fixture() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  return { joined: true, status: sample(), reconnecting: false, joining: { current: false },
-    hold: vi.fn(), leave: vi.fn(), repair: vi.fn(async () => undefined) };
+  return {
+    joined: true,
+    status: sample(),
+    reconnecting: false,
+    joining: { current: false },
+    hold: vi.fn(),
+    leave: vi.fn(),
+    repair: vi.fn(async () => undefined),
+  };
 }
 
 describe("TV status continuity", () => {
@@ -30,13 +40,19 @@ describe("TV status continuity", () => {
     expect(props.hold).not.toHaveBeenCalled();
   });
 
-  it.each(["same", "item changed", "session changed"])("holds stale audio and rechecks the target: %s", (scenario) => {
+  it.each(["same", "item changed", "session changed"])("holds stale audio and rechecks the target: %s", scenario => {
     const props = fixture();
     const { result, rerender } = renderHook(useStatusContinuity, { initialProps: props });
     act(() => vi.advanceTimersByTime(4_000));
     expect(result.current).toBe(true);
     expect(props.hold).toHaveBeenCalledOnce();
-    rerender({ ...props, status: sample(scenario === "item changed" ? "second" : "first", scenario === "session changed" ? "other-tv" : "tv") });
+    rerender({
+      ...props,
+      status: sample(
+        scenario === "item changed" ? "second" : "first",
+        scenario === "session changed" ? "other-tv" : "tv",
+      ),
+    });
     expect(result.current).toBe(false);
     expect(props.repair).toHaveBeenCalledTimes(scenario === "same" ? 1 : 0);
     expect(props.leave).toHaveBeenCalledTimes(scenario === "session changed" ? 1 : 0);

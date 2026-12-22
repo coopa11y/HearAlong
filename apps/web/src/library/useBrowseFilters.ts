@@ -8,7 +8,11 @@ const mediaTypes = new Set(["all", "movie", "series"]);
 export type FilterControl = "primary" | "companion" | "trackType" | "media" | "search";
 
 function initialFilters(listenerId?: string) {
-  const query = new URLSearchParams(listenerId ? readDeviceValue(mediaServerStorageKey(`hearalong:browse:${listenerId}`)) ?? "" : window.location.search);
+  const query = new URLSearchParams(
+    listenerId
+      ? (readDeviceValue(mediaServerStorageKey(`hearalong:browse:${listenerId}`)) ?? "")
+      : window.location.search,
+  );
   const mediaType = query.get("media") ?? "all";
   const kind = query.get("trackType");
   return {
@@ -20,9 +24,15 @@ function initialFilters(listenerId?: string) {
   };
 }
 
-function saveFilters(filters: {
-  primaryLanguage: string | undefined; companion: string | undefined; trackType: string | undefined; mediaType: string;
-}, listenerId?: string) {
+function saveFilters(
+  filters: {
+    primaryLanguage: string | undefined;
+    companion: string | undefined;
+    trackType: string | undefined;
+    mediaType: string;
+  },
+  listenerId?: string,
+) {
   const url = new URL(window.location.href);
   const values = [
     ["primary", filters.primaryLanguage, ""],
@@ -52,7 +62,8 @@ export function useBrowseFilters(preferences: PlaybackPreferences, listenerId?: 
   const [companionOverride, setCompanion] = useState(initial.companion);
   const [typeOverride, setTrackType] = useState<string | undefined>(initial.trackType);
   const primaryLanguage = primaryOverride ?? languageKey(preferences.primaryLanguage);
-  const companion = companionOverride ?? (preferences.companionLanguage ? languageKey(preferences.companionLanguage) : "any");
+  const companion =
+    companionOverride ?? (preferences.companionLanguage ? languageKey(preferences.companionLanguage) : "any");
   const trackType = typeOverride ?? preferences.companionTrackType ?? "any";
   const [mediaType, setMediaType] = useState(initial.mediaType);
   const [search, setSearch] = useState(() => initial.search || memory?.query() || "");
@@ -66,19 +77,42 @@ export function useBrowseFilters(preferences: PlaybackPreferences, listenerId?: 
   }, [search, memory]);
 
   useEffect(() => {
-    saveFilters({ primaryLanguage: primaryOverride, companion: companionOverride, trackType: typeOverride, mediaType }, listenerId);
+    saveFilters(
+      { primaryLanguage: primaryOverride, companion: companionOverride, trackType: typeOverride, mediaType },
+      listenerId,
+    );
   }, [companionOverride, typeOverride, listenerId, mediaType, primaryOverride]);
 
   return {
-    primaryLanguage, companion, trackType, mediaType, search, query, searchDraft,
+    primaryLanguage,
+    companion,
+    trackType,
+    mediaType,
+    search,
+    query,
+    searchDraft,
     hasOverrides: Boolean(primaryOverride || companionOverride || typeOverride || mediaType !== "all" || search.trim()),
     choosePrimary: (value: string) => setPrimaryLanguage(value || undefined),
-    chooseCompanion: setCompanion, chooseTrackType: setTrackType, chooseMediaType: setMediaType,
-    editSearch(value: string) { searchDraft.current = value.trim(); setSearch(value); },
-    showAllLanguages() { setPrimaryLanguage(ALL_BROWSE_LANGUAGES); setCompanion("any"); setTrackType("any"); },
+    chooseCompanion: setCompanion,
+    chooseTrackType: setTrackType,
+    chooseMediaType: setMediaType,
+    editSearch(value: string) {
+      searchDraft.current = value.trim();
+      setSearch(value);
+    },
+    showAllLanguages() {
+      setPrimaryLanguage(ALL_BROWSE_LANGUAGES);
+      setCompanion("any");
+      setTrackType("any");
+    },
     clearFilters() {
       searchDraft.current = "";
-      setSearch(""); setQuery(""); setPrimaryLanguage(undefined); setCompanion(undefined); setTrackType(undefined); setMediaType("all");
+      setSearch("");
+      setQuery("");
+      setPrimaryLanguage(undefined);
+      setCompanion(undefined);
+      setTrackType(undefined);
+      setMediaType("all");
     },
   };
 }

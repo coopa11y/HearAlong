@@ -5,7 +5,15 @@ import { samePlaybackTarget } from "./playbackCommand.js";
 
 const MAX_SAMPLE_AGE_MS = 4_000;
 
-export function useStatusContinuity({ joined, status, reconnecting, joining, hold, repair, leave }: {
+export function useStatusContinuity({
+  joined,
+  status,
+  reconnecting,
+  joining,
+  hold,
+  repair,
+  leave,
+}: {
   joined: boolean;
   status: SessionStatus;
   reconnecting: boolean;
@@ -18,19 +26,29 @@ export function useStatusContinuity({ joined, status, reconnecting, joining, hol
   const interrupted = useRef<SessionStatus | null>(null);
 
   useEffect(() => {
-    if (!joined) { interrupted.current = null; setExpired(false); return; }
+    if (!joined) {
+      interrupted.current = null;
+      setExpired(false);
+      return;
+    }
     if (!status.sessionId || !status.nowPlaying) return;
     if (!reconnecting && sampleAge(status) < MAX_SAMPLE_AGE_MS) {
       setExpired(false);
       const previous = interrupted.current;
       interrupted.current = null;
-      if (previous && previous.sessionId !== status.sessionId) { leave(); return; }
+      if (previous && previous.sessionId !== status.sessionId) {
+        leave();
+        return;
+      }
       if (samePlaybackTarget(previous, status)) void repair("reconnecting to the TV");
     }
     const expire = () => {
       if (interrupted.current) return;
       interrupted.current = status;
-      if (joining.current) { leave(); return; }
+      if (joining.current) {
+        leave();
+        return;
+      }
       hold();
       setExpired(true);
     };

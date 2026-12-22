@@ -10,7 +10,13 @@ import { ListeningHistory } from "./ListeningHistory.js";
 
 const button = (name: string) => screen.getByRole("button", { name });
 const listener = (username: string): ManagedAccount => ({
-  id: username, username, enabled: true, role: "listener", owner: false, embyUserId: null, embyDeviceId: "private-a",
+  id: username,
+  username,
+  enabled: true,
+  role: "listener",
+  owner: false,
+  embyUserId: null,
+  embyDeviceId: "private-a",
 });
 const duplicateDevices = {
   ...connection,
@@ -20,12 +26,23 @@ const duplicateDevices = {
     { id: "private-c", name: "Den", shareable: true },
   ],
 };
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("never substitutes a missing profile or drops unknown devices until explicitly removed", async () => {
   const save = vi.spyOn(setupApi, "access").mockResolvedValue(status);
-  render(<AccessStep options={duplicateDevices} initialUserId="missing" initialAllowAll={false}
-    initialDevices={["private-a", "no-longer-reported"]} onComplete={vi.fn()} />);
+  render(
+    <AccessStep
+      options={duplicateDevices}
+      initialUserId="missing"
+      initialAllowAll={false}
+      initialDevices={["private-a", "no-longer-reported"]}
+      onComplete={vi.fn()}
+    />,
+  );
   const submit = button("Save changes");
   expect(screen.getByText(/selected profile is unavailable/)).toBeVisible();
   const owner = screen.getByRole("radio", { name: "Owner" });
@@ -51,8 +68,13 @@ it("retries profiles from a new listener draft and blocks excluded devices witho
   vi.spyOn(setupApi, "accounts").mockResolvedValue([listener("Alex")]);
   vi.spyOn(setupApi, "options").mockRejectedValueOnce(new Error("network")).mockResolvedValue(duplicateDevices);
   const create = vi.spyOn(setupApi, "createAccount").mockResolvedValue(listener("Taylor"));
-  renderSettings("accounts", vi.fn(), { ...status, draft: { ...status.draft,
-    access: { ...status.draft.access, allowAllDevices: false, allowedDevices: ["private-a", "private-b"] } } });
+  renderSettings("accounts", vi.fn(), {
+    ...status,
+    draft: {
+      ...status.draft,
+      access: { ...status.draft.access, allowAllDevices: false, allowedDevices: ["private-a", "private-b"] },
+    },
+  });
   await screen.findByText("Alex");
   fireEvent.click(button("Add account"));
   const username = screen.getByLabelText("New username");
@@ -74,7 +96,9 @@ it("retries profiles from a new listener draft and blocks excluded devices witho
 });
 
 it("does not replay a previous account's success after closing or changing records", async () => {
-  vi.spyOn(setupApi, "accounts").mockRejectedValueOnce(new Error("network")).mockResolvedValue([listener("Alex"), listener("Sam")]);
+  vi.spyOn(setupApi, "accounts")
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValue([listener("Alex"), listener("Sam")]);
   vi.spyOn(setupApi, "options").mockResolvedValue(duplicateDevices);
   vi.spyOn(setupApi, "changeAccount").mockResolvedValue({ ...listener("Alex"), enabled: false });
   renderSettings("accounts");
@@ -93,10 +117,21 @@ it("does not replay a previous account's success after closing or changing recor
 
 it("retries history and inventory independently, distinguishing errors from empty results", async () => {
   vi.spyOn(setupApi, "listeningHistory").mockRejectedValueOnce(new Error("network")).mockResolvedValue([]);
-  vi.spyOn(setupApi, "companionInventory").mockRejectedValueOnce(new Error("network")).mockResolvedValue({
-    configured: true, available: true, options: { ongoing: true, backfill: false }, findings: [], next: null,
-  });
-  render(<><ListeningHistory /><ArrIntegrationSettings /></>);
+  vi.spyOn(setupApi, "companionInventory")
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValue({
+      configured: true,
+      available: true,
+      options: { ongoing: true, backfill: false },
+      findings: [],
+      next: null,
+    });
+  render(
+    <>
+      <ListeningHistory />
+      <ArrIntegrationSettings />
+    </>,
+  );
   const history = await screen.findByRole("button", { name: "Retry listening history" });
   expect(screen.queryByText("No listening history yet.")).toBeNull();
   const retry = await screen.findByRole("button", { name: "Retry inventory" });
@@ -113,10 +148,15 @@ it("retries history and inventory independently, distinguishing errors from empt
 
 it("retries ending rules and protects a newer edit on save, Escape and Done", async () => {
   vi.spyOn(setupApi, "endingRules").mockRejectedValueOnce(new Error("network")).mockResolvedValue({
-    defaultPercentage: 92, titles: [],
+    defaultPercentage: 92,
+    titles: [],
   });
   let finish!: () => void;
-  vi.spyOn(setupApi, "saveEndingRule").mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+  vi.spyOn(setupApi, "saveEndingRule").mockReturnValue(
+    new Promise<void>(resolve => {
+      finish = resolve;
+    }),
+  );
   render(<EndingRuleSettings />);
   fireEvent.click(await screen.findByRole("button", { name: "Retry ending rules" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit global ending rule" }));
@@ -169,7 +209,10 @@ it("retains related drafts on a credential refresh and asks before changing the 
   fireEvent.click(submit);
   fireEvent.click(await screen.findByRole("button", { name: "Replace connection" }));
   expect(await screen.findByText(/Connection replaced\./)).toBeVisible();
-  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ replacementConfirmation: "replacement-id" }), undefined);
+  expect(save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ replacementConfirmation: "replacement-id" }),
+    undefined,
+  );
 });
 
 it("does not move the user away from another control when a history clear finishes", async () => {
@@ -177,8 +220,17 @@ it("does not move the user away from another control when a history clear finish
   vi.spyOn(setupApi, "listeningHistory").mockResolvedValue([
     { itemId: "one", title: "Example", subtitle: null, listenedAt: "2026-01-01T12:00:00Z" },
   ]);
-  vi.spyOn(setupApi, "clearListeningHistory").mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-  render(<><ListeningHistory /><button type="button">Other settings</button></>);
+  vi.spyOn(setupApi, "clearListeningHistory").mockReturnValue(
+    new Promise<void>(resolve => {
+      finish = resolve;
+    }),
+  );
+  render(
+    <>
+      <ListeningHistory />
+      <button type="button">Other settings</button>
+    </>,
+  );
   fireEvent.click(await screen.findByRole("button", { name: "Clear listening history" }));
   fireEvent.click(screen.getByRole("button", { name: "Clear all entries" }));
   const other = screen.getByRole("button", { name: "Other settings" });

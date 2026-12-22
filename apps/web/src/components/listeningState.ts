@@ -15,5 +15,6 @@ export const listeningLabels = {
 
 export type ListeningState = keyof typeof listeningLabels;
 export const ListeningContext = createContext<{ state: ListeningState; onNowPlaying: () => void }>({
-  state: "idle", onNowPlaying: () => undefined,
+  state: "idle",
+  onNowPlaying: () => undefined,
 });

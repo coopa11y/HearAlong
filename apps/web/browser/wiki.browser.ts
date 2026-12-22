@@ -18,7 +18,10 @@ test("Wiki jumps to a heading, restores the query privately, and searches from a
   await search.fill("audio descriptons");
   await search.press("Enter");
   await expect(page.locator("#results-heading")).toBeFocused();
-  await expect(page.locator("#results-list a").first()).toHaveAttribute("href", /#play-audio-description-through-headphones$/);
+  await expect(page.locator("#results-list a").first()).toHaveAttribute(
+    "href",
+    /#play-audio-description-through-headphones$/,
+  );
   expect(page.url()).not.toContain("descriptons");
 });
 
@@ -30,13 +33,19 @@ test("no-script Wiki still has navigable topics and no leaking form", async ({ b
     await expect(page.locator(".doc-search")).toBeHidden();
     await page.locator(".topic-group a").first().click();
     await expect(page.locator(".reader h1")).toBeVisible();
-  } finally { await page.close(); }
+  } finally {
+    await page.close();
+  }
 });
 
 test("the appearance preference survives blocked storage for this document", async ({ page }) => {
-  await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
-    get() { throw new DOMException("Blocked", "SecurityError"); },
-  }));
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    }),
+  );
   await page.goto("/");
   await page.getByRole("button", { name: "Account and settings" }).click();
   await page.getByLabel("Appearance on this device").selectOption("dark");

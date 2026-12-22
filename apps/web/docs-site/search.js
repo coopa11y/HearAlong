@@ -24,7 +24,11 @@ let epoch = 0;
 function focusArticleAnchor() {
   if (!location.hash) return;
   let id;
-  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+  try {
+    id = decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return;
+  }
   const heading = document.getElementById(id);
   if (!heading?.matches(".reader :is(h1, h2, h3, h4, h5, h6)")) return;
   heading.tabIndex = -1;
@@ -46,8 +50,12 @@ function loadSearch() {
       if (!response.ok) throw new Error("Search index unavailable.");
       return response.json();
     }),
-  ]).then(([engine, ranking, rows]) => ranking.createDocSearch(rows, engine.default))
-    .catch(error => { search = undefined; throw error; });
+  ])
+    .then(([engine, ranking, rows]) => ranking.createDocSearch(rows, engine.default))
+    .catch(error => {
+      search = undefined;
+      throw error;
+    });
   return search;
 }
 
@@ -80,14 +88,21 @@ function renderResults(results, category) {
 
 function showResults({ results, approximate }, category) {
   if (section) renderResults(results, category);
-  suggestions.replaceOptions(results.slice(0, 5).map(row => ({
-    value: row.href, label: row.heading || row.title, detail: row.heading ? row.title : row.group,
-  })));
+  suggestions.replaceOptions(
+    results.slice(0, 5).map(row => ({
+      value: row.href,
+      label: row.heading || row.title,
+      detail: row.heading ? row.title : row.group,
+    })),
+  );
   const label = categories.get(category);
   const count = results.length;
   const place = category ? ` in ${label}` : "";
-  const feedback = count ? `${counted(count, "guide")} found${place}.`
-    : category ? `No guides found${place}. Try searching all docs.` : "No guides found. Try a different search.";
+  const feedback = count
+    ? `${counted(count, "guide")} found${place}.`
+    : category
+      ? `No guides found${place}. Try searching all docs.`
+      : "No guides found. Try a different search.";
   status.textContent = `${approximate ? "Showing close matches. " : ""}${feedback}`;
 }
 
@@ -119,7 +134,12 @@ async function refresh({ push = false, focusResults = false } = {}) {
     const find = await loadSearch();
     if (request !== epoch) return;
     showResults(find(query, category, { prefix: true }), category);
-    if (focusResults && (form.contains(document.activeElement) || document.activeElement === document.body || document.activeElement === resultsHeading)) {
+    if (
+      focusResults &&
+      (form.contains(document.activeElement) ||
+        document.activeElement === document.body ||
+        document.activeElement === resultsHeading)
+    ) {
       suggestions.dismiss();
       resultsHeading.focus();
       resultsHeading.scrollIntoView({ block: "start" });

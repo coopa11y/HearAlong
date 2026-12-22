@@ -5,14 +5,25 @@ import { IssuePages } from "./IssuePages.js";
 afterEach(cleanup);
 
 function pages(revision: string, load: (offset: number) => Promise<number[]>, refreshKey?: string) {
-  return <IssuePages name="preparation issues" revision={revision} refreshKey={refreshKey} total={2001} initial={[1, 2]} load={load}>
-    {rows => <p>Issues: {rows.join(", ")}</p>}
-  </IssuePages>;
+  return (
+    <IssuePages
+      name="preparation issues"
+      revision={revision}
+      refreshKey={refreshKey}
+      total={2001}
+      initial={[1, 2]}
+      load={load}
+    >
+      {rows => <p>Issues: {rows.join(", ")}</p>}
+    </IssuePages>
+  );
 }
 
 it("keeps the current list during failure, supports a direct jump, and preserves button focus", async () => {
-  const load = vi.fn(async (start: number) => [start + 1, start + 2])
-    .mockRejectedValueOnce(Error("Report unavailable")).mockResolvedValueOnce([2001]);
+  const load = vi
+    .fn(async (start: number) => [start + 1, start + 2])
+    .mockRejectedValueOnce(Error("Report unavailable"))
+    .mockResolvedValueOnce([2001]);
   render(pages("one", load));
   const next = screen.getByRole("button", { name: "Next page of preparation issues" });
   next.focus();
@@ -55,7 +66,12 @@ it("refreshes the same page when the queue changes", async () => {
 
 it("does not mix a delayed page with a refreshed report", async () => {
   let complete!: (rows: number[]) => void;
-  const load = vi.fn(() => new Promise<number[]>(resolve => { complete = resolve; }));
+  const load = vi.fn(
+    () =>
+      new Promise<number[]>(resolve => {
+        complete = resolve;
+      }),
+  );
   const { rerender } = render(pages("one", load));
   const next = screen.getByRole("button", { name: "Next page of preparation issues" });
   fireEvent.click(next);

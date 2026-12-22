@@ -27,20 +27,50 @@ export function useBrowseLibrary(preferences: PlaybackPreferences, listenerId?: 
     setAnnouncement("");
   }
   return {
-    ...catalog, announcement, skipAfter,
-    primaryLanguage: filters.primaryLanguage, companion: filters.companion, trackType: filters.trackType, mediaType: filters.mediaType,
-    search: filters.search, hasOverrides: filters.hasOverrides,
-    retrySearch() { beginUserUpdate("search"); catalog.reloadResults(); },
+    ...catalog,
+    announcement,
+    skipAfter,
+    primaryLanguage: filters.primaryLanguage,
+    companion: filters.companion,
+    trackType: filters.trackType,
+    mediaType: filters.mediaType,
+    search: filters.search,
+    hasOverrides: filters.hasOverrides,
+    retrySearch() {
+      beginUserUpdate("search");
+      catalog.reloadResults();
+    },
     quietResults() {
       pendingAnnouncement.current = false;
       setAnnouncement("");
     },
-    choosePrimaryLanguage(value: string) { beginUserUpdate("primary"); filters.choosePrimary(value); },
-    chooseCompanion(value: string) { beginUserUpdate("companion"); filters.chooseCompanion(value); },
-    chooseTrackType(value: string) { beginUserUpdate("trackType"); filters.chooseTrackType(value); },
-    chooseMediaType(value: string) { beginUserUpdate("media"); filters.chooseMediaType(value); },
-    editSearch(value: string) { beginUserUpdate("search"); filters.editSearch(value); },
-    showAllLanguages() { beginUserUpdate("primary"); filters.showAllLanguages(); },
-    clearFilters() { beginUserUpdate("search"); filters.clearFilters(); },
+    choosePrimaryLanguage(value: string) {
+      beginUserUpdate("primary");
+      filters.choosePrimary(value);
+    },
+    chooseCompanion(value: string) {
+      beginUserUpdate("companion");
+      filters.chooseCompanion(value);
+    },
+    chooseTrackType(value: string) {
+      beginUserUpdate("trackType");
+      filters.chooseTrackType(value);
+    },
+    chooseMediaType(value: string) {
+      beginUserUpdate("media");
+      filters.chooseMediaType(value);
+    },
+    editSearch(value: string) {
+      beginUserUpdate("search");
+      filters.editSearch(value);
+    },
+    showAllLanguages() {
+      beginUserUpdate("primary");
+      filters.showAllLanguages();
+    },
+    clearFilters() {
+      beginUserUpdate("search");
+      filters.clearFilters();
+    },
   };
 }

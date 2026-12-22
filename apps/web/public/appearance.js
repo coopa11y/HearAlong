@@ -11,16 +11,25 @@
     for (const control of globalThis.document.querySelectorAll("select[data-appearance]")) control.value = choice;
   }
   function restore() {
-    try { apply(globalThis.localStorage.getItem(key)); }
-    catch { apply(choice); }
+    try {
+      apply(globalThis.localStorage.getItem(key));
+    } catch {
+      apply(choice);
+    }
   }
   restore();
   system.addEventListener("change", () => apply(choice));
   globalThis.window.addEventListener("pageshow", restore);
-  globalThis.window.addEventListener("storage", event => { if (!event.key || event.key === key) restore(); });
+  globalThis.window.addEventListener("storage", event => {
+    if (!event.key || event.key === key) restore();
+  });
   globalThis.document.addEventListener("change", ({ target }) => {
     if (!(target instanceof globalThis.HTMLSelectElement) || !target.hasAttribute("data-appearance")) return;
     apply(target.value);
-    try { globalThis.localStorage.setItem(key, choice); } catch { /* Keep this document usable. */ }
+    try {
+      globalThis.localStorage.setItem(key, choice);
+    } catch {
+      /* Keep this document usable. */
+    }
   });
 })();

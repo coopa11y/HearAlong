@@ -4,11 +4,22 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PreparationIssuesNotice } from "./PreparationIssuesNotice.js";
 
 const healthy: AudioPreparationStatus = {
-  available: true, configuredPairs: 1, ready: 2, reviewRequired: 0, errors: 0, lastCycle: null, message: "Preparation is healthy.", issues: [],
+  available: true,
+  configuredPairs: 1,
+  ready: 2,
+  reviewRequired: 0,
+  errors: 0,
+  lastCycle: null,
+  message: "Preparation is healthy.",
+  issues: [],
 };
 const attention: AudioPreparationStatus = {
-  ...healthy, reviewRequired: 1, message: "One preparation issue.",
-  issues: [{ id: "fixture", title: "Example movie", reason: "Needs review.", error: false, attempts: 1, actionPending: false }],
+  ...healthy,
+  reviewRequired: 1,
+  message: "One preparation issue.",
+  issues: [
+    { id: "fixture", title: "Example movie", reason: "Needs review.", error: false, attempts: 1, actionPending: false },
+  ],
 };
 
 afterEach(cleanup);
@@ -37,10 +48,14 @@ it("only puts the preparation action up front when there are issues, and returns
 
 it("keeps the dialog open after the last issue clears and returns focus to the page title", async () => {
   const onRetry = vi.fn(async () => undefined);
-  const view = (status: AudioPreparationStatus) => <>
-    <h2 tabIndex={-1} data-product-view-title>Server activity</h2>
-    <PreparationIssuesNotice status={status} onRetry={onRetry} />
-  </>;
+  const view = (status: AudioPreparationStatus) => (
+    <>
+      <h2 tabIndex={-1} data-product-view-title>
+        Server activity
+      </h2>
+      <PreparationIssuesNotice status={status} onRetry={onRetry} />
+    </>
+  );
   const { rerender } = render(view(attention));
   fireEvent.click(screen.getByRole("button", { name: "View preparation issues" }));
   rerender(view(healthy));

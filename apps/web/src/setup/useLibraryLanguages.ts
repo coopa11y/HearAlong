@@ -17,10 +17,11 @@ export function useLibraryLanguages(enabled: boolean) {
       let delay = 60_000;
       try {
         const options = await libraryApi.languageOptions(controller.signal);
-        if (!controller.signal.aborted) setLanguages({
-          primary: (options.primaryLanguages ?? []).map(option => option.value),
-          companion: (options.companionLanguages ?? []).map(option => option.value),
-        });
+        if (!controller.signal.aborted)
+          setLanguages({
+            primary: (options.primaryLanguages ?? []).map(option => option.value),
+            companion: (options.companionLanguages ?? []).map(option => option.value),
+          });
         if (options.scanning) delay = 10_000;
       } catch {
         // An empty or temporarily unavailable catalog must not block saving a preference.
@@ -29,7 +30,9 @@ export function useLibraryLanguages(enabled: boolean) {
         if (!controller.signal.aborted) timer = window.setTimeout(() => void refresh(), delay);
       }
     }
-    function onVisible() { if (!document.hidden) void refresh(); }
+    function onVisible() {
+      if (!document.hidden) void refresh();
+    }
     void refresh();
     document.addEventListener("visibilitychange", onVisible);
     return () => {

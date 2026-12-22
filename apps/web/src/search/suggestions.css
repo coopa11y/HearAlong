@@ -1,18 +1,50 @@
-.suggestion-anchor { position: relative; min-width: 0; }
-.search-suggestions[hidden] { display: none; }
+.suggestion-anchor {
+  position: relative;
+  min-width: 0;
+}
+.search-suggestions[hidden] {
+  display: none;
+}
 .search-suggestions {
-  position: absolute; z-index: 4; inset: calc(100% + .3rem) 0 auto; margin: 0; padding: .25rem;
-  max-block-size: min(19rem, 42dvh); overflow: auto; overscroll-behavior: contain; list-style: none;
-  color: var(--text); background: var(--surface-strong, var(--panel)); border: 1px solid var(--border, var(--line));
-  border-radius: .55rem; box-shadow: 0 .6rem 1.3rem #0008;
+  position: absolute;
+  z-index: 4;
+  inset: calc(100% + 0.3rem) 0 auto;
+  margin: 0;
+  padding: 0.25rem;
+  max-block-size: min(19rem, 42dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  color: var(--text);
+  background: var(--surface-strong, var(--panel));
+  border: 1px solid var(--border, var(--line));
+  border-radius: 0.55rem;
+  box-shadow: 0 0.6rem 1.3rem #0008;
 }
 .search-suggestions [role="option"] {
-  min-block-size: 2.75rem; padding: .5rem .65rem; border-radius: .35rem;
-  overflow-wrap: anywhere; cursor: pointer; font-weight: 700;
+  min-block-size: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.35rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font-weight: 700;
 }
-.search-suggestions [role="option"]:hover { background: var(--surface); }
-.search-suggestions [aria-selected="true"] { background: var(--background); outline: 2px solid var(--link); outline-offset: -2px; }
-.search-suggestions small { display: block; color: var(--muted); font-size: .875rem; font-weight: 550; }
+.search-suggestions [role="option"]:hover {
+  background: var(--surface);
+}
+.search-suggestions [aria-selected="true"] {
+  background: var(--background);
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+.search-suggestions small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
 @media (forced-colors: active) {
-  .search-suggestions [aria-selected="true"] { outline-color: Highlight; }
+  .search-suggestions [aria-selected="true"] {
+    outline-color: Highlight;
+  }
 }

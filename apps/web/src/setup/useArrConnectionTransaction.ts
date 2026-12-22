@@ -4,7 +4,7 @@ import { setupApi } from "../api/setupApi.js";
 import { initialConnectionState, reconcileConnectionStatus, type ConnectionState } from "./arrConnectionState.js";
 
 type Operation = "save" | "refresh" | "cancel";
-const errorText = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
+const errorText = (failure: unknown, fallback: string) => (failure instanceof Error ? failure.message : fallback);
 
 export function useArrConnectionTransaction() {
   const [state, setState] = useState<ConnectionState>(initialConnectionState);
@@ -38,7 +38,8 @@ export function useArrConnectionTransaction() {
   const revision = state.pending?.revision;
   useEffect(() => {
     if (!revision) return;
-    let active = true, count = 0;
+    let active = true,
+      count = 0;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       if (!foreground.current) {
@@ -47,11 +48,21 @@ export function useArrConnectionTransaction() {
       }
       if (!active) return;
       if (count < 45) timer = setTimeout(() => void poll(), 3000);
-      else setState(current => current.pending?.revision === revision
-        ? { ...current, notice: "Connection verification is still pending. Refresh connection status to check again." } : current);
+      else
+        setState(current =>
+          current.pending?.revision === revision
+            ? {
+                ...current,
+                notice: "Connection verification is still pending. Refresh connection status to check again.",
+              }
+            : current,
+        );
     }
     timer = setTimeout(() => void poll(), 2000);
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [readStatus, revision]);
 
   function begin(next: Operation) {
@@ -71,15 +82,21 @@ export function useArrConnectionTransaction() {
     setState(current => ({ ...current, notice: "", error: "" }));
     try {
       const { revision } = await setupApi.saveArrConnections(update);
-      setState(current => ({ ...current, pending: { revision, stage: "staged", editor },
-        notice: editor.removing ? "Connection removal queued for verification." : "Arr connections queued for verification. No searches were started.",
+      setState(current => ({
+        ...current,
+        pending: { revision, stage: "staged", editor },
+        notice: editor.removing
+          ? "Connection removal queued for verification."
+          : "Arr connections queued for verification. No searches were started.",
       }));
       return true;
     } catch (failure) {
       if (editor.removing) throw failure;
       setState(current => ({ ...current, error: errorText(failure, "Could not save the Arr connection request.") }));
       return false;
-    } finally { finish(); }
+    } finally {
+      finish();
+    }
   }
 
   async function refresh() {
@@ -88,11 +105,17 @@ export function useArrConnectionTransaction() {
     try {
       const result = await readStatus();
       if (!result) return;
-      const detail = result.pendingRevision ? "Verification is still pending."
-        : result.editable ? "The Arr controller is online." : "The Arr controller is offline or editing is not configured.";
+      const detail = result.pendingRevision
+        ? "Verification is still pending."
+        : result.editable
+          ? "The Arr controller is online."
+          : "The Arr controller is offline or editing is not configured.";
       setFeedback(`Connection status refreshed. ${detail}`);
-    } catch { setFeedback("Could not refresh connection status. Try again."); }
-    finally { finish(); }
+    } catch {
+      setFeedback("Could not refresh connection status. Try again.");
+    } finally {
+      finish();
+    }
   }
 
   async function cancel() {
@@ -103,10 +126,18 @@ export function useArrConnectionTransaction() {
       await readStatus();
     } catch (failure) {
       setState(current => ({ ...current, error: errorText(failure, "Could not cancel the edit.") }));
-    } finally { finish(); }
+    } finally {
+      finish();
+    }
   }
 
-  return { ...state, operation, feedback, save, refresh, cancel,
+  return {
+    ...state,
+    operation,
+    feedback,
+    save,
+    refresh,
+    cancel,
     clearMessages: () => setState(current => ({ ...current, notice: "", error: "" })),
   };
 }

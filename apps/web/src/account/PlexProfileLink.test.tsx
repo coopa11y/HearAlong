@@ -4,12 +4,20 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setupApi } from "../api/setupApi.js";
 import { PlexProfileLink } from "./PlexProfileLink.js";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("discards a late verification after the profile fields are removed", async () => {
-  vi.spyOn(setupApi, "startPlexLink").mockResolvedValue({ challenge: "fixture", url: "https://app.plex.tv/auth#?code=demo" });
+  vi.spyOn(setupApi, "startPlexLink").mockResolvedValue({
+    challenge: "fixture",
+    url: "https://app.plex.tv/auth#?code=demo",
+  });
   let resolve!: (status: PlexLinkStatus) => void;
-  const result = new Promise<PlexLinkStatus>(done => { resolve = done; });
+  const result = new Promise<PlexLinkStatus>(done => {
+    resolve = done;
+  });
   const check = vi.spyOn(setupApi, "checkPlexLink").mockReturnValue(result);
   const verified = vi.fn();
   const view = render(<PlexProfileLink listenerId="fixture-listener" onVerified={verified} />);
