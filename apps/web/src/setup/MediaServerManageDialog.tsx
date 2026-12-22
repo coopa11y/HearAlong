@@ -83,7 +83,7 @@ export function MediaServerManageDialog({
   }, [serverId, attempt]);
 
   const status = current ?? snapshot.status;
-  const provider = status?.draft.emby.provider ?? row.provider;
+  const provider = status?.readiness?.provider ?? status?.draft.emby.provider ?? row.provider;
   const name = status?.draft.emby.serverName || row.name;
   const url = status?.draft.emby.url || row.url || "";
   function saved(next: SetupStatus) {
@@ -120,7 +120,7 @@ export function MediaServerManageDialog({
       {!status && !snapshot.error ? <p role="status">Loading this media server's settings…</p> : null}
       {status ? (
         <>
-          <SettingsDisclosure title="Connection" description="Edit the server type, URL, or API key.">
+          <SettingsDisclosure title="Connection" description="Edit the server type, URL, or credential.">
             <EmbyStep
               initialProvider={provider}
               initialUrl={url}

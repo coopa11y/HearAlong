@@ -1,22 +1,10 @@
-import { isDescribedTrack, mediaProviderName, type AudioStreamOption, type ManagedAccount } from "@hearalong/shared";
+import { isDescribedTrack, type AudioStreamOption, type ManagedAccount } from "@hearalong/shared";
 import { config } from "./config.js";
 export { libraryItems, primaryImage, type EmbyImage } from "./provider-library.js";
-import { DisabledProfileError, linkedProfilePolicy } from "./linked-profile.js";
-import {
-  embyConnection,
-  providerItemsPath,
-  providerRequest,
-  verifyProviderIdentity,
-  type EmbyConnection,
-} from "./emby-connection.js";
+import { DisabledProfileError } from "./linked-profile.js";
+import { embyConnection, verifyProviderIdentity, type EmbyConnection } from "./emby-connection.js";
 import { deviceAllowed, matchesPlaybackPattern } from "./playback-devices.js";
-import { plexItemDetails, plexLibraryProfile, plexSessions } from "./plex.js";
-import {
-  plexProfile,
-  plexProfileConnection,
-  verifyPlexProfileConnection,
-  visiblePlexSessions,
-} from "./plex-profile.js";
+import { playbackProviders } from "./playback-providers.js";
 
 export interface EmbyItem {
   Id: string;
@@ -106,7 +94,7 @@ const sessionRequests = new Map<string, Promise<EmbySession[]>>();
 export function hasProviderGrant(account: ManagedAccount, connection = embyConnection()): boolean {
   if (!connection.serverId || account.grantSource !== connection.grantSource) return false;
   if (account.embyUserId && !account.embyDeviceId) {
-    return connection.provider !== "plex" || plexProfile(account)?.userId === account.embyUserId;
+    return playbackProviders[connection.provider].profileLinked(account);
   }
   return Boolean(!account.embyUserId && account.embyDeviceId);
 }
@@ -157,24 +145,12 @@ async function allowedSessions(
 ): Promise<EmbySession[]> {
   const key = connection.source;
   if (account?.role === "listener" && !hasPlaybackGrant(account, connection)) return [];
-  const profile = account?.role === "listener" && connection.provider === "plex" ? plexProfile(account) : undefined;
-  const scoped = profile ? plexProfileConnection(connection, profile) : undefined;
-  if (connection.serverId)
-    await Promise.all([verifyProviderIdentity(connection), scoped && verifyPlexProfileConnection(scoped)]);
-  if (connection.provider !== "plex" && account?.role === "listener" && account.embyUserId) {
-    const user = await providerRequest<EmbyUser>(connection, `/Users/${encodeURIComponent(account.embyUserId)}`);
-    if (!linkedProfilePolicy(user, account.embyUserId, connection.provider)) return [];
-  }
+  const provider = playbackProviders[connection.provider];
+  const scope = await provider.authorize(connection, account?.role === "listener" ? account : undefined);
+  if (!scope) return [];
   let pending = sessionRequests.get(key);
   if (!pending) {
-    pending = (
-      connection.provider === "plex"
-        ? plexSessions(connection)
-        : providerRequest<EmbySession[]>(connection, "/Sessions").then(rows => {
-            const sampledAt = performance.now();
-            return rows.map(row => ({ ...row, sampledAt }));
-          })
-    ).finally(() => sessionRequests.delete(key));
+    pending = provider.sessions(connection).finally(() => sessionRequests.delete(key));
     sessionRequests.set(key, pending);
   }
   const sessions = await pending;
@@ -186,21 +162,15 @@ async function allowedSessions(
       Boolean(session.NowPlayingItem) &&
       (!account || sessionAllowedFor(account, session, connection)),
   );
-  if (!scoped) return allowed;
-  const visible = await visiblePlexSessions(scoped, allowed);
+  if (!scope.visible) return allowed;
+  const visible = await scope.visible(allowed);
   return connection.source === embyConnection().source ? visible : [];
 }
 
 export async function verifiedEmbyUser(): Promise<EmbyUser> {
   const connection = embyConnection();
   if (connection.serverId) await verifyProviderIdentity(connection);
-  const userId = config.embyUserId;
-  if (connection.provider === "plex") return plexLibraryProfile(connection, userId);
-  const user = await providerRequest<EmbyUser>(connection, `/Users/${encodeURIComponent(userId)}`);
-  if (user.Id !== userId || user.Policy?.IsDisabled) {
-    throw new Error(`The configured ${mediaProviderName(connection.provider)} user is unavailable.`);
-  }
-  return user;
+  return playbackProviders[connection.provider].catalogProfile(connection, config.embyUserId);
 }
 
 export async function itemDetails(
@@ -208,10 +178,7 @@ export async function itemDetails(
   userId = config.embyUserId,
   connection = embyConnection(),
 ): Promise<EmbyItem> {
-  if (connection.provider === "plex") return plexItemDetails(connection, id);
-  const query = new URLSearchParams({ Fields: "Path,ProviderIds,MediaSources" });
-  const pathname = providerItemsPath(connection, userId, query, id).replaceAll("%2C", ",");
-  return providerRequest<EmbyItem>(connection, pathname);
+  return playbackProviders[connection.provider].item(connection, id, userId);
 }
 
 function isAudioDescription(stream: EmbyMediaStream): boolean {

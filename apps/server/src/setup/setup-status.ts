@@ -1,4 +1,4 @@
-import { setupSteps, type SetupStatus } from "@hearalong/shared";
+import { providerReadiness, setupSteps, type SetupStatus } from "@hearalong/shared";
 import { config } from "../config.js";
 import { scopedMediaServer } from "../media-server-scope.js";
 import { companionPathsOverride, primaryPathsOverride } from "../path-overrides.js";
@@ -44,6 +44,8 @@ export function setupStatus(store: SetupStore, locked: boolean): SetupStatus {
     step === "media" && mediaOverride ? mediaOverride.status === "managed" : value.setup.completedSteps.includes(step),
   );
   const { url, serverName, provider } = scoped ?? value.emby;
+  const mediaServers = mediaServerSummaries(store);
+  const selected = mediaServers.find(server => server.id === (scoped?.id ?? "default"));
   return {
     mode,
     locked,
@@ -51,7 +53,8 @@ export function setupStatus(store: SetupStore, locked: boolean): SetupStatus {
     currentStep: value.setup.currentStep,
     completedSteps,
     workerPolicyPending: store.workerPolicyPending,
-    mediaServers: mediaServerSummaries(store),
+    mediaServers,
+    ...(store.secrets.ownerPasswordHash ? { readiness: providerReadiness(mode, completedSteps, selected) } : {}),
     draft: {
       ownerName: value.owner.name,
       emby: {

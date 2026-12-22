@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { isMediaProvider, mediaProviderName, mediaProviders } from "@hearalong/shared";
+import { isMediaProvider, mediaProviderName, mediaProviders, providerCapabilities } from "@hearalong/shared";
 import { useMediaServerConnection, type MediaConnectionProps } from "./useMediaServerConnection.js";
 import { DraftPrompt, SettingsDialog } from "./SettingsDialog.js";
 import { SetupActions, StepError } from "./SetupShell.js";
@@ -13,6 +13,8 @@ function MediaServerFields({
   initialServerName: string;
 }) {
   const { provider, providerName, setProvider, url, setUrl, apiKey, setApiKey, connectionChanged, operation } = editor;
+  const { credential, defaultHttpPort } = providerCapabilities[provider];
+  const token = credential === "server-token";
   const urlHelpId = useId();
   const keyHelpId = useId();
   return (
@@ -58,12 +60,12 @@ function MediaServerFields({
       <p id={urlHelpId} className="field-hint">
         Use the URL HearAlong can reach, such as{" "}
         <code>
-          http://{provider}:{provider === "plex" ? 32400 : 8096}
+          http://{provider}:{defaultHttpPort}
         </code>{" "}
         on a shared Docker network. Allow the exact origin for private HTTP.
       </p>
       <label className="setup-field">
-        <span>{provider === "plex" ? "Plex server token" : "API key"}</span>
+        <span>{token ? `${providerName} server token` : "API key"}</span>
         <input
           aria-describedby={keyHelpId}
           type="password"
@@ -75,7 +77,7 @@ function MediaServerFields({
         />
       </label>
       <p id={keyHelpId} className="field-hint">
-        {provider === "plex"
+        {token
           ? "Use a token for this Plex Media Server, not your Plex password or a claim code."
           : `Use a dedicated ${providerName} API key.`}{" "}
         Leave blank only to keep the credential for an unchanged server.
@@ -126,8 +128,8 @@ export function EmbyStep(props: MediaConnectionProps) {
       ) : null}
       {!settings ? <h2>Connect {providerName}</h2> : null}
       <p className="setup-intro">
-        HearAlong uses a dedicated API key to find and control playback.
-        {settings ? " The key field is cleared when you leave this tab." : ""}
+        HearAlong uses this server credential to find and control playback.
+        {settings ? " The credential field is cleared when you leave this tab." : ""}
       </p>
       <MediaServerFields editor={editor} initialServerName={props.initialServerName} />
       <div className="connection-check">

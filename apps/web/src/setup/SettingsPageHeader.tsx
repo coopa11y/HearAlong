@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { setupSteps, type SetupStatus } from "@hearalong/shared";
+import { setupAction, type SetupStatus } from "@hearalong/shared";
 import { setupApi } from "../api/setupApi.js";
 import { selectedMediaServer } from "../api/mediaServerUrl.js";
 import { SaveInitialConfiguration } from "./SaveInitialConfiguration.js";
@@ -8,7 +8,7 @@ import { PendingButton } from "../components/PendingButton.js";
 import type { SettingsTab } from "./settingsTabs.js";
 
 const nextSteps = {
-  emby: {
+  connection: {
     tab: "emby",
     destination: "Media servers",
     hint: "Select Add media server and enter its address and credential.",
@@ -18,12 +18,12 @@ const nextSteps = {
     destination: "Media servers",
     hint: "Select Manage beside your media server, then choose the playback profile and devices.",
   },
-  media: {
+  folders: {
     tab: "emby",
     destination: "Media servers",
     hint: "Select Manage beside your media server and map its primary media folders.",
   },
-  "companion-audio": {
+  "audio-sources": {
     tab: "companion-audio",
     destination: "Companion audio",
     hint: "Open Audio sources and save where HearAlong should look for companion audio.",
@@ -48,10 +48,13 @@ export function SettingsPageHeader({
   onSignedOut: () => Promise<void>;
 }) {
   const initialConfiguration = status.mode === "setup";
-  const selected = status.mediaServers?.find(server => server.id === selectedMediaServer());
+  const selectedId = selectedMediaServer();
+  const selected = status.mediaServers?.find(server => server.id === selectedId);
   const unfinished = !initialConfiguration && selected && !selected.ready && selected.id !== "default";
-  const incomplete = setupSteps.find(step => step !== "review" && !status.completedSteps.includes(step));
-  const next = incomplete && incomplete !== "review" && incomplete !== "security" ? nextSteps[incomplete] : null;
+  const action = setupAction(status, selectedId);
+  const tokenLibrary =
+    status.readiness?.serverId === selectedId && status.readiness.capabilities?.libraryAccess === "token";
+  const next = action && action !== "finish" && action !== "owner" ? nextSteps[action] : null;
   const setupUnlocked = initialConfiguration && !status.locked && status.ownerPasswordConfigured;
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -94,7 +97,7 @@ export function SettingsPageHeader({
               Close settings
             </button>
           ) : null}
-          {setupUnlocked && !incomplete ? <SaveInitialConfiguration status={status} onSaved={onStatus} /> : null}
+          {setupUnlocked && action === "finish" ? <SaveInitialConfiguration onSaved={onStatus} /> : null}
         </div>
       </header>
       {unfinished ? (
@@ -113,7 +116,10 @@ export function SettingsPageHeader({
       {setupUnlocked && next ? (
         <div className="setup-next-step">
           <p role="status">
-            <strong>Next:</strong> {next.hint}
+            <strong>Next:</strong>{" "}
+            {action === "access" && tokenLibrary
+              ? "Select Manage beside your media server, then confirm library access and choose playback devices."
+              : next.hint}
           </p>
           {selectedTab !== next.tab ? (
             <button type="button" className="setup-secondary" onClick={() => onTabChange(next.tab)}>
