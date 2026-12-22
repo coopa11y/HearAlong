@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 
 from schedule_policy import DAY, load_policy
-from ui_search_requests import meta
+from ui_search_requests import dispatch_due, meta
 
 
 @dataclass
@@ -67,7 +67,7 @@ def capacity(db, policy, now, downloads):
     if pending >= 4 or pending + downloads >= policy.options["maxDownloads"]:
         return "capacity"
     if (
-        now - meta(db, "lastDispatch") < 60
+        not dispatch_due(db, now)
         or db.execute("SELECT 1 FROM search_requests WHERE phase IN ('queued','dispatching') LIMIT 1").fetchone()
     ):
         return "busy"

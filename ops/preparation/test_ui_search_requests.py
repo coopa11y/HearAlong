@@ -32,10 +32,11 @@ class UiSearchTests(unittest.TestCase):
                 ui.schema(db)
                 db.execute("INSERT INTO search_requests VALUES ('tmdb:42','queued',?,?,'fixture-pin')", (now, now))
 
-            def submit(_manifest, filename, kind, external_id, *, expected_pin):
+            def submit(_manifest, filename, kind, external_id, *, expected_pin, authorize):
                 self.assertEqual((kind, external_id), ("movie", 42))
                 self.assertEqual(expected_pin, "fixture-pin")
                 journal.reserve(filename, "tmdb:42", "fixture-pin", 17)
+                self.assertTrue(authorize())
                 journal.mark_dispatching(filename, "tmdb:42")
                 raise RuntimeError("Simulated unconfirmed Arr response")
 
@@ -68,6 +69,56 @@ class UiSearchTests(unittest.TestCase):
                 clock.return_value += 62
                 ui.tick(lambda _: None)
                 self.assertEqual(phase(), "ready")
+
+    def test_manual_interval_starts_after_slow_preflight_and_survives_restart(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        queue, private = root / "queue.sqlite", root / "journal.sqlite"
+        env = {
+            "HEARALONG_UI_COMPANION_SEARCH": "1",
+            "HEARALONG_COMPANION_SEARCH_REQUEST_DB": str(queue),
+            "HEARALONG_ARR_PAIR_DB": str(private),
+        }
+        sent = []
+
+        def enqueue(identity, now):
+            with closing(sqlite3.connect(queue)) as db, db:
+                ui.schema(db)
+                db.execute("INSERT INTO search_requests VALUES (?, 'queued', ?, ?, 'pin')", (identity, now, now))
+
+        def verify(_bindings, _kind, movie, *_):
+            if movie == 1:
+                clock.return_value += 20.25
+            return "ad_radarr", movie
+
+        def post(*_):
+            sent.append(clock.return_value)
+            return {"id": len(sent)}
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(ui.time, "time", return_value=4000) as clock,
+            patch.object(ui.search, "JOURNAL_PATH", private),
+            patch.object(ui.search, "companion_search_enabled", return_value=True),
+            patch.object(ui.search, "load_manifest", return_value={"fixture": True}),
+            patch.object(ui.search, "read_manifest_bindings", return_value={"ad_radarr": ()}),
+            patch.object(ui, "published_bindings", return_value={"movie": "pin"}),
+            patch.object(journal, "binding_pin", return_value="pin"),
+            patch.object(ui.search, "verify_target", side_effect=verify),
+            patch.object(ui.search, "_search_request"),
+            patch.object(ui.search, "_json_response", side_effect=post),
+            patch.object(ui.search, "resume_pending"),
+        ):
+            enqueue("tmdb:1", 4000)
+            ui.tick(None)
+            self.assertEqual(sent, [4020.25])
+            enqueue("tmdb:2", 4021)
+            for now in (4060, 4080):
+                clock.return_value = now
+                ui.tick(None)  # Reopens both SQLite databases on every pass.
+                self.assertEqual(sent, [4020.25])
+            clock.return_value = 4081
+            ui.tick(None)
+            self.assertEqual(sent, [4020.25, 4081])
 
     def test_late_repair_only_accepts_verified_audio_and_does_not_hold_up_new_work(self):
         with closing(sqlite3.connect(":memory:")) as db:
@@ -159,6 +210,7 @@ class UiSearchTests(unittest.TestCase):
                 submit.assert_called_once()
             with closing(sqlite3.connect(queue)) as db:
                 self.assertEqual(db.execute("SELECT phase FROM search_requests").fetchone(), ("unsent",))
+                self.assertEqual(ui.meta(db, "lastDispatch"), 0)
 
     def test_interruption_before_schedule_admission_records_hold_without_charging(self):
         with TemporaryDirectory() as folder, closing(sqlite3.connect(":memory:")) as db:

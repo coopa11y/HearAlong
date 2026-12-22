@@ -39,6 +39,7 @@ PINS = {"movie": "a" * 64, "episode": "b" * 64}
 class SchedulerTests(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("schedule_dispatch.time.monotonic", return_value=1))
         self.enterContext(patch.object(inventory, "STATE", self.path / "inventory.sqlite"))
         self.enterContext(patch.object(ui.search, "JOURNAL_PATH", self.path / "private.sqlite"))
         self.options = self.enterContext(patch.object(inventory, "inventory_options", return_value=(True, True)))
@@ -172,6 +173,28 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.step(NOW + 120)["reason"], "waiting")
         self.assertEqual(self.step(NOW + 6 * 3600)["submitted"], 1)
         self.assertEqual(self.calls[-1], "tmdb:1")
+
+    def test_manual_and_scheduled_dispatches_share_one_durable_interval(self):
+        def queue(identity, now):
+            with self.db:
+                self.db.execute(
+                    "INSERT INTO search_requests VALUES(?, 'queued', ?, ?, ?)", (identity, now, now, PINS["movie"])
+                )
+
+        queue("tmdb:20", NOW)
+        identity, pin = ui.claim(self.db, NOW, PINS)
+        with patch.object(ui.time, "time", return_value=NOW + 20):
+            self.assertTrue(ui.authorize_manual(self.db, identity, pin))
+        ui.set_phase(self.db, identity, "waiting-import", NOW + 20)
+        self.restart()
+        self.assertEqual(self.step(NOW + 60)["reason"], "busy")
+        self.assertEqual(self.calls, [])
+        self.step(NOW + 120.5)
+        self.assertEqual(self.calls, ["tmdb:1"])
+        self.restart()
+        queue("tmdb:21", NOW + 121)
+        self.assertIsNone(ui.claim(self.db, NOW + 180, PINS))
+        self.assertEqual(ui.claim(self.db, NOW + 181, PINS), ("tmdb:21", pin))
 
     def test_overnight_window_inclusive_start_exclusive_end(self):
         self.configure(startHour=22, endHour=4)

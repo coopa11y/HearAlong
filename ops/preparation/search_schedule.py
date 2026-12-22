@@ -50,7 +50,7 @@ def finish(db, policy, now):
             run.save(db)
 
 
-def step(db, policy, manifest, bindings, now, started):
+def step(db, policy, manifest, bindings, now, clock_offset):
     selection = select_candidates(db, policy, now)
     if selection is None:
         return publish(db, policy, now, "inventory")
@@ -72,7 +72,7 @@ def step(db, policy, manifest, bindings, now, started):
     if not choices:
         finish(db, policy, now)
         return publish(db, policy, now, "empty", selection, downloads)
-    dispatch = Dispatch(db, policy, now, bindings, choices[0], started)
+    dispatch = Dispatch(db, policy, now, bindings, choices[0], clock_offset)
     dispatch.submit(manifest)
     selection = select_candidates(db, policy, now)
     reason = dispatch.reason
@@ -83,7 +83,10 @@ def step(db, policy, manifest, bindings, now, started):
 
 
 def run_schedule(db, manifest, pins, now):
-    started = time.monotonic()
+    # Preserve the fractional start time through preflight. Policy and status
+    # timestamps still use whole seconds.
+    clock_offset = now - time.monotonic()
+    now = int(now)
     policy = None
     try:
         policy = current_policy(db, now)
@@ -97,7 +100,7 @@ def run_schedule(db, manifest, pins, now):
         confirm_misses(db, bindings, policy.pins, now)
         if policy.paused:
             return publish(db, policy, now, "paused", select_candidates(db, policy, now))
-        step(db, policy, manifest, bindings, now, started)
+        step(db, policy, manifest, bindings, now, clock_offset)
     except FAILURES:
         # The manual queue must continue even if schedule records or live reads fail.
         if policy:
