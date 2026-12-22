@@ -105,6 +105,20 @@ def target_roles(kind):
     return f"primary_{label}", f"ad_{label}"
 
 
+def refresh_imports(bindings):
+    if not JOURNAL_PATH.is_file():
+        return
+    scopes = {}
+    for kind in ("movie", "episode"):
+        roles = target_roles(kind)
+        if all(role in bindings for role in roles):
+            try:
+                scopes[kind] = journal.import_binding(bindings, roles)[0]
+            except OSError, ValueError:
+                continue  # Missing or replaced storage suspends this pair only.
+    journal.refresh_import_bindings(JOURNAL_PATH, scopes)
+
+
 def bound_titles(bindings, kind, external_id, season, episode):
     primary_role, companion_role = target_roles(kind)
     if primary_role not in bindings or companion_role not in bindings:
@@ -268,9 +282,10 @@ def collect(manifest, state_path, kind, external_id, season=None, episode=None):
     right = imported_relative(companion, bindings[companion], *companion_item, kind)
     if (bindings[primary][3] / left).samefile(bindings[companion][3] / right):
         raise RuntimeError("Both Arr roles point to the same physical file.")
+    binding = journal.import_binding(bindings, roles)
     if journal.binding_pin(read_manifest_bindings(manifest), roles) != pin:
         raise journal.SearchHeld("The Arr binding changed during collection. No pair was published.")
-    journal.complete(state_path, identity, kind, left, right)
+    journal.complete(state_path, identity, kind, left, right, pin=pin, binding=binding)
     return {"role": companion, "identity": identity, "pairPublished": True}
 
 

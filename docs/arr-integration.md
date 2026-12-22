@@ -68,6 +68,8 @@ To reconnect, use **Add Arr integration**. If the verified pair does not match i
 
 Starting fresh clears only that app's findings and scan progress. The next [enabled inventory cycle](#5-opt-in-to-companion-inventory) starts a new baseline. Media files, search history and protection against duplicate searches stay intact. Reconnecting does not authorize searches. Review [catalog sync](#6-sync-a-companion-catalog) and [scheduled searches](#7-scheduled-searches) separately after a connection change.
 
+An imported pair is valid only for its original Arr endpoints, library roots and storage markers. Rotating an API key on that pair does not disqualify the files. Disconnecting a pair suspends its handoffs. A replacement library cannot reuse old imports just because the filenames match. Older handoffs without storage proof stay on hold. Restore the original bindings and use the collection command below to recheck the import without submitting a search. Do not clear the search journal.
+
 To check the effective bindings from a terminal, execute the read-only preflight:
 
 ```sh

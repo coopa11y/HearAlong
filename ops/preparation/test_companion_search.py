@@ -142,7 +142,15 @@ class CompanionSearchTests(unittest.TestCase):
                     raise search.ImportPending("not ready")
                 if number == 12:
                     raise search.journal.SearchHeld("different binding")
-                search.journal.complete(state, f"tmdb:{number}", kind, "one.mkv", "two.mkv")
+                search.journal.complete(
+                    state,
+                    f"tmdb:{number}",
+                    kind,
+                    "one.mkv",
+                    "two.mkv",
+                    pin="pinned",
+                    binding=("v1:" + "a" * 64, "one", "two"),
+                )
 
             with (
                 patch.object(search, "collect", side_effect=collect) as checked,
@@ -272,18 +280,36 @@ class CompanionSearchTests(unittest.TestCase):
             right.touch()
             database = folder / "handoff.sqlite"
             with closing(sqlite3.connect(database)) as db, db:
-                db.execute("CREATE TABLE imported (kind TEXT, primary_rel TEXT, companion_rel TEXT)")
-                db.executemany(
-                    "INSERT INTO imported VALUES ('episode',?,?)", ((left.name, right.name) for _ in range(10_001))
+                db.execute("CREATE TABLE import_bindings (kind TEXT PRIMARY KEY, scope TEXT)")
+                scope = "v1:" + "a" * 64
+                db.executemany("INSERT INTO import_bindings VALUES (?, ?)", [("movie", scope), ("episode", scope)])
+                db.execute(
+                    "CREATE TABLE imported (kind TEXT, primary_rel TEXT, companion_rel TEXT, "
+                    "scope TEXT, primary_root TEXT, companion_root TEXT)"
                 )
                 db.executemany(
-                    "INSERT INTO imported VALUES (?, ?, ?)",
+                    "INSERT INTO imported(kind,primary_rel,companion_rel) VALUES ('episode',?,?)",
+                    ((left.name, right.name) for _ in range(10_001)),
+                )
+                db.executemany(
+                    "INSERT INTO imported(kind,primary_rel,companion_rel) VALUES (?, ?, ?)",
                     [
                         ("movie", left.name, right.name),
                         ("movie", "../two/companion.mkv", right.name),
                         ("movie", left.name, "/unmapped/companion.mkv"),
                         ("episode", left.name, right.name),
                     ],
+                )
+                db.execute("UPDATE imported SET scope=?", (scope,))
+                markers = [f"hearalong-identity-{i:032x}" for i in (1, 2)]
+                (primary / markers[0]).mkdir()
+                (companion / markers[1]).mkdir()
+                db.execute(
+                    "UPDATE imported SET primary_root=?,companion_root=? WHERE kind='movie'",
+                    (
+                        search.journal.mount_identity(primary, markers[0]),
+                        search.journal.mount_identity(companion, markers[1]),
+                    ),
                 )
             mappings = [(None, primary, None, None, companion, None, "movie")]
             self.assertEqual(imported_pairs(database, mappings, {".mkv"}), [(left, right)])

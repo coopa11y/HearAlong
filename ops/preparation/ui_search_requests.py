@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 import companion_search as search
-from imported_pairs import mounted_file
+from imported_pairs import ACTIVE_IMPORTS, mapped_roots, resolve_pair
 from preparation_config import minimum_confidence
 from preparation_track import read_preparation_policy
 from prepare import MAPPINGS, MEDIA_EXTENSIONS, attempt_path, output_paths, pair_generation
@@ -141,14 +141,10 @@ def claim(db, now, pins):
 
 
 def preparation_phase(pair, read_receipt):
-    kind, primary_rel, companion_rel = pair
-    roots = [(row[1], row[4]) for row in MAPPINGS if row[-1] == {"movie": "movie", "episode": "series"}.get(kind)]
-    if len(roots) != 1:
+    files = resolve_pair(pair, mapped_roots(MAPPINGS), MEDIA_EXTENSIONS)
+    if not files:
         return "review"
-    primary = mounted_file(roots[0][0], primary_rel, MEDIA_EXTENSIONS)
-    companion = mounted_file(roots[0][1], companion_rel, MEDIA_EXTENSIONS)
-    if not primary or not companion:
-        return "review"
+    primary, companion = files
     _, receipt_path, _, source = output_paths(primary)
     primary_stat = primary.stat()
     generation = pair_generation(primary_stat, companion.stat())
@@ -196,10 +192,10 @@ def journal_phase(identity, pin, read_receipt):
             return "no-match"
         if row[0] != "collected":
             return "review"
-        pair = db.execute(
-            "SELECT kind, primary_rel, companion_rel FROM imported WHERE identity=?", (identity,)
-        ).fetchone()
-        return preparation_phase(pair, read_receipt) if pair else "review"
+        if not any(col[1] == "scope" for col in db.execute("PRAGMA table_info(imported)")):
+            return "review"
+        pair = db.execute(ACTIVE_IMPORTS + " AND i.identity=?", (identity,)).fetchone()
+        return preparation_phase(pair[1:], read_receipt) if pair else "review"
 
 
 def record_interruptions(db, now):
