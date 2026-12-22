@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ManagedAccount } from "@hearalong/shared";
+import type { EmbySession } from "./emby.js";
 import { embyConnection, providerFetch, verifyProviderIdentity, type EmbyConnection } from "./emby-connection.js";
 import { plexItemDetails } from "./plex.js";
 
@@ -47,11 +48,34 @@ async function ensurePlexRequiresCredentials(connection: EmbyConnection) {
   }
 }
 
-export async function plexProfileCanSeeItem(connection: EmbyConnection, id: string): Promise<boolean> {
+export async function plexProfileCanSeeItem(
+  connection: EmbyConnection,
+  id: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   try {
-    await plexItemDetails(connection, id);
+    await plexItemDetails(connection, id, signal);
     return true;
   } catch {
     return false;
   }
+}
+
+/** Limit concurrent permission probes, not the number of sessions a listener can see. */
+export async function visiblePlexSessions(scoped: EmbyConnection, sessions: EmbySession[]) {
+  const ids = [...new Set(sessions.flatMap(session => session.NowPlayingItem?.Id ?? []))];
+  const visible = new Set<string>();
+  const batchSize = 4;
+  // Bound the entire sweep even when Plex is unavailable. Never publish a partial timeout as a complete list.
+  const deadline = AbortSignal.timeout(3500);
+  for (let start = 0; start < ids.length; start += batchSize) {
+    const batch = ids.slice(start, start + batchSize);
+    await Promise.all(
+      batch.map(async id => {
+        if (await plexProfileCanSeeItem(scoped, id, deadline)) visible.add(id);
+      }),
+    );
+    deadline.throwIfAborted();
+  }
+  return sessions.filter(session => visible.has(session.NowPlayingItem?.Id ?? ""));
 }

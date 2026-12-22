@@ -13,9 +13,9 @@ import { deviceAllowed, matchesPlaybackPattern } from "./playback-devices.js";
 import { plexItemDetails, plexLibraryProfile, plexSessions } from "./plex.js";
 import {
   plexProfile,
-  plexProfileCanSeeItem,
   plexProfileConnection,
   verifyPlexProfileConnection,
+  visiblePlexSessions,
 } from "./plex-profile.js";
 
 export interface EmbyItem {
@@ -187,14 +187,8 @@ async function allowedSessions(
       (!account || sessionAllowedFor(account, session, connection)),
   );
   if (!scoped) return allowed;
-  // Check item permissions as this Plex user before returning a session or serving audio.
-  const itemIds = [...new Set(allowed.flatMap(session => session.NowPlayingItem?.Id ?? []))].slice(0, 12);
-  const visible = new Set(
-    await Promise.all(itemIds.map(async id => ((await plexProfileCanSeeItem(scoped, id)) ? id : null))),
-  );
-  return connection.source === embyConnection().source
-    ? allowed.filter(session => visible.has(session.NowPlayingItem?.Id ?? null))
-    : [];
+  const visible = await visiblePlexSessions(scoped, allowed);
+  return connection.source === embyConnection().source ? visible : [];
 }
 
 export async function verifiedEmbyUser(): Promise<EmbyUser> {
