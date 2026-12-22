@@ -166,7 +166,12 @@ export const setupApi = {
       "/api/setup/companion-audio/status" + (offset ? `?offset=${offset}` : ""),
       signal ? { signal } : undefined,
     ),
-  endingRules: () => request<EndingRuleSettingsState>("/api/setup/companion-audio/endings"),
+  endingRules: (filter = "", offset = 0, signal?: AbortSignal) =>
+    request<EndingRuleSettingsState>("/api/setup/companion-audio/endings/search", {
+      method: "POST",
+      body: body({ filter, offset }),
+      ...(signal ? { signal } : {}),
+    }),
   saveEndingRule: (id: string, rule: EndingRule | null) =>
     request<void>(`/api/setup/companion-audio/endings/${encodeURIComponent(id)}`, {
       method: "PUT",

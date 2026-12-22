@@ -76,7 +76,9 @@ def ready_receipt_sources(minimum_confidence: float = 0.9, invalid=None) -> set[
     return recover_ready_sources(OUTPUT_ROOT, MAPPINGS, minimum_confidence, invalid)
 
 
-def rebuild_ready_index(state: dict, minimum_confidence: float, discovered: set[str] | None = None) -> int:
+def rebuild_ready_index(
+    state: dict, minimum_confidence: float, discovered: set[str] | None = None, *, publish: bool = False
+) -> int:
     invalid: set[str] = set()
     sources = ready_receipt_sources(minimum_confidence, invalid)
     if discovered is not None:
@@ -99,6 +101,16 @@ def rebuild_ready_index(state: dict, minimum_confidence: float, discovered: set[
     # A retired companion can still have a usable prepared track, but it
     # cannot supply a current pair signature or authorize an automatic retry.
     state["readyCount"] = len(sources)
+    if publish:
+        # Only the preparation image owns this read-only view. Never let a cache
+        # write failure prevent a checkpoint of reservations or retry outcomes.
+        from ending_titles import publish_titles
+
+        try:
+            state["endingTitles"] = publish_titles(STATE_PATH, sources, state.get("endingTitles"))
+        except OSError, ValueError, sqlite3.Error:
+            state["endingTitles"] = {"unavailable": True}
+            print(json.dumps({"error": "Cannot publish ending titles. Check space and state permissions."}), flush=True)
     return len(sources)
 
 
@@ -446,7 +458,7 @@ def start_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> Cycle:
     automatic = prepare_only and not controller and os.environ.get("HEARALONG_AUTO_RETRY_PREPARATION") == "1"
     confidence = preparation_confidence() if prepare_only else 0.9
     if not controller and not dry_run and "readyCount" not in state:
-        rebuild_ready_index(state, confidence)
+        rebuild_ready_index(state, confidence, publish=True)
         checkpoint_state(state)
     return Cycle(
         state, counts, records, signatures, retries, confidence, automatic, controller, dry_run, MAX_PREPARATIONS
@@ -493,7 +505,9 @@ def process_cycle(cycle: Cycle, prepare_only: bool) -> dict[str, int]:
         # Prune only after a complete scan, never when the plugin pauses midway.
         for key in cycle.stale_holds:
             cycle.state["storageHolds"].pop(key, None)
-        cycle.counts["ready"] = rebuild_ready_index(cycle.state, cycle.confidence, discovered)
+        cycle.counts["ready"] = rebuild_ready_index(
+            cycle.state, cycle.confidence, discovered, publish=not cycle.dry_run
+        )
     cycle.retries.finish_missing()
     cycle.save()
     return cycle.counts
@@ -528,7 +542,8 @@ def main() -> int:
         if os.environ.get("HEARALONG_CONTROLLER_ONLY") == "1":
             parser.error("rebuild the index in the preparation worker, not the Arr controller")
         state = load_state()
-        print(json.dumps({"ready": rebuild_ready_index(state, preparation_confidence())}), flush=True)
+        ready = rebuild_ready_index(state, preparation_confidence(), publish=not args.dry_run)
+        print(json.dumps({"ready": ready}), flush=True)
         if not args.dry_run:
             checkpoint_state(state, heartbeat=False)
         return 0

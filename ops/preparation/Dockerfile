@@ -71,6 +71,7 @@ COPY ops/preparation/path_safety.py /opt/hearalong/path_safety.py
 COPY ops/preparation/decoder_client.py /opt/hearalong/decoder_client.py
 COPY ops/preparation/job_staging.py /opt/hearalong/job_staging.py
 COPY ops/preparation/ending_policy.py /opt/hearalong/ending_policy.py
+COPY ops/preparation/ending_titles.py /opt/hearalong/
 COPY ops/preparation/preparation_track.py /opt/hearalong/
 COPY packages/shared/src/language-aliases.json /opt/hearalong/
 COPY ops/preparation/preparation_config.py /opt/hearalong/

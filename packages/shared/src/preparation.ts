@@ -36,6 +36,8 @@ export interface EndingRuleTitle {
 export interface EndingRuleSettingsState {
   defaultPercentage: number | null;
   titles: EndingRuleTitle[];
+  more?: boolean;
+  indexUnavailable?: boolean;
 }
 
 export interface AudioPreparationIssue {

@@ -77,3 +77,51 @@ export function fixturePreparationRetry(preparationStatus, url, response, json) 
 export function fixturePreparationOutcome(url, response, json) {
   return json(response, { outcome: outcomes.get(url.pathname.split("/").at(-1)) ?? "queued" });
 }
+
+const endingRules = preparationStatus.issues.map(({ id, title }) => ({
+  id,
+  title,
+  rule: id.startsWith("a") ? { mode: "percentage", value: 92 } : null,
+}));
+if (endingRules.length < 25) {
+  for (let i = 1; i <= 28; i++) {
+    endingRules.push({ id: i.toString(16).padStart(64, "0"), title: "Ready film " + i, rule: null });
+  }
+}
+let globalEndingPercentage = null;
+
+export async function fixtureEndingRoute(request, response, url, json) {
+  if (url.pathname === "/api/setup/companion-audio/endings/search" && request.method === "POST") {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { filter, offset } = JSON.parse(Buffer.concat(chunks).toString());
+      const titles = endingRules.filter(row => row.title.toLowerCase().includes(filter.toLowerCase()));
+      return json(response, {
+        defaultPercentage: globalEndingPercentage,
+        titles: titles.slice(offset, offset + 25),
+        more: offset + 25 < titles.length,
+      });
+    } catch {
+      return json(response, { error: "Expected a fixture title query." }, 400);
+    }
+  }
+  if (url.pathname === "/api/setup/companion-audio/endings" && request.method === "GET")
+    return json(response, { defaultPercentage: globalEndingPercentage, titles: endingRules });
+  if (url.pathname.startsWith("/api/setup/companion-audio/endings/") && request.method === "PUT") {
+    const title = endingRules.find(({ id }) => url.pathname.endsWith(`/${id}`));
+    const isDefault = url.pathname.endsWith("/default");
+    if (!title && !isDefault) return json(response, { error: "Unknown fixture title." }, 404);
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { rule } = JSON.parse(Buffer.concat(chunks).toString());
+      if (isDefault) globalEndingPercentage = rule?.value ?? null;
+      else title.rule = rule;
+      return response.writeHead(204).end();
+    } catch {
+      return json(response, { error: "Expected a fixture ending rule." }, 400);
+    }
+  }
+  return json(response, { error: "Unsupported fixture ending route." }, 404);
+}

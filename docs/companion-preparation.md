@@ -8,7 +8,9 @@ Preparation accepts any three-letter language code, provided the source track is
 
 Under **Admin settings → Plugins → Manage Companion Preparation → Preparation settings**, **Minimum confidence** sets the alignment score required to accept a prepared track (0.70–1.00, default 0.90). Raising it may keep more prepared tracks out of playback; lowering it allows weaker matches but does not bypass the other sync checks. The bundled worker uses CPU, independently of your media server's hardware transcoding settings.
 
-Under **Companion Preparation → Advanced ending rules**, the summary shows the saved global rule and the selected title's override. Use **Edit global ending rule** or **Edit title ending rule** to change them.
+Under **Companion Preparation → Advanced ending rules**, the owner can use **Edit global ending rule** or set a per-title override. Type part of the name in **Search prepared titles** to filter verified tracks, review items and existing overrides. Use **Previous titles** and **Next titles** to move through 25 results at a time. Choose a **Media title**, then **Edit title ending rule**. To remove the override, choose **Use the global default** and save.
+
+The worker rebuilds the title list from verified receipts after each complete scan. Keep the entire preparation state folder shared read-only with the app, including `ending-titles.sqlite`. If the list is incomplete after an upgrade, check the state mount and permissions, wait for the next scan, then reopen the section. Existing overrides are stored separately from this index.
 
 HearAlong can use embedded tracks without the preparation worker. [Install and enable the plugin](plugins.md) when you want scheduled preparation. The optional `media-preparation` profile also adds manual commands through `preparation-tools`.
 

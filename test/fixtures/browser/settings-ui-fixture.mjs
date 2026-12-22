@@ -72,7 +72,7 @@ export function createSettingsFixture({ setupStatus, json }) {
     {
       capability: "preparation",
       name: "Companion Preparation",
-      enabled: false,
+      enabled: process.env.HEARALONG_FIXTURE_LARGE_QUEUE === "1",
       connection: "ready",
       pluginId: "hearalong.preparation",
       support: "official",
@@ -111,11 +111,6 @@ export function createSettingsFixture({ setupStatus, json }) {
       if (request.method === "POST") setupStatus.draft.companionAudio = await readBody(request);
       return json(response, setupStatus);
     },
-    "/api/setup/companion-audio/endings": (_request, response) =>
-      json(response, {
-        defaultPercentage: 92,
-        titles: [{ id: "fixture-ending-title", title: "Fixture film", rule: { mode: "timestamp", value: 6120 } }],
-      }),
     ...arr.handlers,
   };
   return async function settingsFixture(request, response, url) {

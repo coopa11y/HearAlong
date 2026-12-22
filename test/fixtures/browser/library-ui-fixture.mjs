@@ -6,6 +6,7 @@ import { createSettingsFixture, fixturePlaybackPreferences } from "./settings-ui
 import {
   preparationStatus,
   preparationPage,
+  fixtureEndingRoute,
   fixturePreparationOutcome,
   fixturePreparationRetry,
 } from "./preparation-ui-fixture.mjs";
@@ -67,13 +68,6 @@ const setupStatus = {
   },
 };
 
-const endingRules = preparationStatus.issues.map(({ id, title }) => ({
-  id,
-  title,
-  rule: id.startsWith("a") ? { mode: "percentage", value: 92 } : null,
-}));
-let globalEndingPercentage = null;
-
 const contentTypes = new Map([
   [".html", "text/html; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"],
@@ -99,27 +93,6 @@ const fixturePlayback = createSyntheticPlayback({
   failStream: ownerMode ? 4 : undefined,
   televisionTrackControl: !ownerMode || process.env.HEARALONG_FIXTURE_TV_AUDIO === "1",
 });
-
-async function fixtureEndingRoute(request, response, url) {
-  if (url.pathname === "/api/setup/companion-audio/endings" && request.method === "GET")
-    return json(response, { defaultPercentage: globalEndingPercentage, titles: endingRules });
-  if (url.pathname.startsWith("/api/setup/companion-audio/endings/") && request.method === "PUT") {
-    const title = endingRules.find(({ id }) => url.pathname.endsWith(`/${id}`));
-    const isDefault = url.pathname.endsWith("/default");
-    if (!title && !isDefault) return json(response, { error: "Unknown fixture title." }, 404);
-    try {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const { rule } = JSON.parse(Buffer.concat(chunks).toString());
-      if (isDefault) globalEndingPercentage = rule?.value ?? null;
-      else title.rule = rule;
-      return response.writeHead(204).end();
-    } catch {
-      return json(response, { error: "Expected a fixture ending rule." }, 400);
-    }
-  }
-  return json(response, { error: "Unsupported fixture ending route." }, 404);
-}
 
 const settingsFixture = createSettingsFixture({ setupStatus, json });
 let failMediaOptionsOnce = process.env.HEARALONG_FIXTURE_MEDIA_OPTIONS_FAIL_ONCE === "1";
@@ -191,7 +164,7 @@ async function setupFixture(request, response, url) {
     url.pathname === "/api/setup/companion-audio/endings" ||
     url.pathname.startsWith("/api/setup/companion-audio/endings/")
   )
-    return fixtureEndingRoute(request, response, url);
+    return fixtureEndingRoute(request, response, url, json);
   if (request.method === "POST" && /^\/api\/setup\/companion-audio\/issues\/[a-f0-9]{64}\/retry$/.test(url.pathname)) {
     return fixturePreparationRetry(preparationStatus, url, response, json);
   }

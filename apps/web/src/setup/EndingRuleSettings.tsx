@@ -1,34 +1,16 @@
-import { useEffect, useState } from "react";
-import type { EndingRuleSettingsState } from "@hearalong/shared";
+import { useState } from "react";
+import { EndingTitleSearch } from "./EndingTitleSearch.js";
+import { useEndingPages } from "./useEndingPages.js";
 import { EndingRuleForm, GlobalEndingRuleForm } from "./EndingRuleForms.js";
 import { formatEndingTime } from "./endingTime.js";
 import { StepError } from "./SetupShell.js";
-import { setupApi } from "../api/setupApi.js";
 import { RetryRead } from "./RetryRead.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 
 export function EndingRuleSettings() {
-  const [settings, setSettings] = useState<EndingRuleSettingsState | null>(null);
-  const [selectedId, setSelectedId] = useState("");
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const pages = useEndingPages();
+  const { settings, setSettings, selectedId, setSelectedId, failed, stale, retry } = pages;
   const [editor, setEditor] = useState<"global" | "title">();
-  useEffect(() => {
-    let active = true;
-    void setupApi
-      .endingRules()
-      .then(result => {
-        if (!active) return;
-        setSettings(result);
-        setSelectedId(result.titles[0]?.id ?? "");
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
   const selected = settings?.titles.find(({ id }) => id === selectedId);
 
   return (
@@ -41,15 +23,12 @@ export function EndingRuleSettings() {
       <RetryRead
         subject="ending rules"
         failed={failed}
-        loaded={Boolean(settings)}
+        loaded={!stale}
         destination="[data-ending-start]"
-        retry={() => {
-          setFailed(false);
-          setAttempt(n => n + 1);
-        }}
+        retry={retry}
       />
       {failed ? (
-        <StepError message="Ending rules are currently unavailable." />
+        <StepError message="Unable to load ending rules. Check that Companion Preparation is running and retry." />
       ) : !settings ? (
         <p role="status">Loading titles…</p>
       ) : null}
@@ -66,6 +45,7 @@ export function EndingRuleSettings() {
             data-ending-start
             type="button"
             className="setup-secondary"
+            disabled={stale}
             onClick={event => {
               event.currentTarget.focus();
               setEditor("global");
@@ -87,13 +67,14 @@ export function EndingRuleSettings() {
             </SettingsDialog>
           ) : null}
           <h4>Per-title overrides</h4>
+          <EndingTitleSearch pages={pages} />
         </>
       ) : null}
       {selected && settings ? (
         <>
           <label className="setup-field">
             <span>Media title</span>
-            <select value={selectedId} onChange={event => setSelectedId(event.target.value)}>
+            <select value={selectedId} disabled={stale} onChange={event => setSelectedId(event.target.value)}>
               {settings.titles.map(({ id, title }) => (
                 <option key={id} value={id}>
                   {title}
@@ -122,6 +103,7 @@ export function EndingRuleSettings() {
           <button
             type="button"
             className="setup-secondary"
+            disabled={stale}
             onClick={event => {
               event.currentTarget.focus();
               setEditor("title");
@@ -152,8 +134,6 @@ export function EndingRuleSettings() {
             </SettingsDialog>
           ) : null}
         </>
-      ) : settings ? (
-        <p>No titles have been prepared, flagged for review, or given an override yet.</p>
       ) : null}
     </section>
   );
