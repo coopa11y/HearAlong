@@ -4,7 +4,7 @@ FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445
 
 FROM wolfi-base AS python-runtime
 RUN apk upgrade --no-cache \
-    && apk add --no-cache 'glibc-2.44>=2.44-r34' python-3.15=3.15.2_git20261204-r0 libgomp libstdc++ libflac libogg libvorbis opus \
+    && apk add --no-cache 'glibc-2.44>=2.44-r34' python-3.15=3.15.3_git20261218-r0 libgomp libstdc++ libflac libogg libvorbis opus \
     && install -d /usr/local/bin \
     && ln -sf /usr/bin/python3.15 /usr/local/bin/python \
     && python -c 'import ssl; v = tuple(map(int, ssl.OPENSSL_VERSION.split()[1].split("."))); assert v >= (4, 0, 4) and v != (4, 1, 0), ssl.OPENSSL_VERSION'
