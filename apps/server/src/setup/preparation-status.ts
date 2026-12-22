@@ -3,24 +3,12 @@ import path from "node:path";
 import type { AudioPreparationIssue, AudioPreparationRetryOutcome, AudioPreparationStatus } from "@hearalong/shared";
 import type { SetupStore } from "./store.js";
 import { companionPathsOverride } from "../path-overrides.js";
-import { preparationStateFile } from "../preparation-config.js";
-import { pendingIssueIds, readRegularJson, retryRevisionPattern } from "./preparation-control.js";
+import { type MonitorState, readState, UnsupportedWorkerState } from "./preparation-state.js";
+import { pendingIssueIds, retryRevisionPattern } from "./preparation-control.js";
 export { queueAudioPreparationRetry } from "./preparation-control.js";
 
-const maxStateBytes = 8 * 1024 * 1024;
 const maxIssues = 25;
 const statusOperations = new WeakMap<SetupStore, Promise<AudioPreparationStatus>>();
-
-interface MonitorState {
-  lastCycle?: unknown;
-  readySignatures?: unknown;
-  readyCount?: unknown;
-  records?: unknown;
-  retryOutcomes?: unknown;
-  healthError?: unknown;
-  storage?: unknown;
-  mappingError?: unknown;
-}
 
 const mappingFields = new Set([
   "canonicalPath",
@@ -65,7 +53,6 @@ interface MonitorRecord {
   reviewRequired?: unknown;
   lastAttempt?: unknown;
 }
-const readState = () => readRegularJson<MonitorState>(preparationStateFile(), maxStateBytes);
 const isoTime = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e12
     ? new Date(value * 1000).toISOString()
@@ -134,13 +121,10 @@ export async function audioPreparationRetryOutcome(
   if (!retryRevisionPattern.test(revision)) throw new Error("Invalid audio preparation retry revision.");
   try {
     const state = await readState();
-    const lastCycle = isoTime(state?.lastCycle);
-    if (!lastCycle || Date.now() - Date.parse(lastCycle) > heartbeatBudget()) return "unavailable";
-    const value =
-      state.retryOutcomes && typeof state.retryOutcomes === "object"
-        ? (state.retryOutcomes as Record<string, unknown>)[revision]
-        : null;
-    return value === "verified" || value === "needs-review" || value === "source-unavailable" ? value : "queued";
+    if (staleHeartbeat(state)) return "unavailable";
+    const value = (state.retryOutcomes as Record<string, unknown> | undefined)?.[revision];
+    if (value === undefined) return "queued";
+    return value === "verified" || value === "needs-review" || value === "source-unavailable" ? value : "unavailable";
   } catch {
     return "unavailable";
   }
@@ -159,6 +143,13 @@ export function audioPreparationStatus(store: SetupStore, offset = 0): Promise<A
   return result;
 }
 
+function staleHeartbeat(value: MonitorState) {
+  const lastCycle = isoTime(value.lastCycle);
+  if (value.healthError === "policy-permissions" || !lastCycle) return true;
+  const age = Date.now() - Date.parse(lastCycle);
+  return age > heartbeatBudget() || age < -60_000;
+}
+
 function workerHealth(value: MonitorState, reviewCount: number) {
   const lastCycle = isoTime(value.lastCycle);
   const storage = storageStatus(value.storage);
@@ -167,11 +158,7 @@ function workerHealth(value: MonitorState, reviewCount: number) {
       ? `Preparation paused: check ${value.mappingError} in HEARALONG_PREPARATION_MAPPINGS against Media servers → Primary media folders and the worker mounts.`
       : undefined;
   const policyUnreadable = value.healthError === "policy-permissions";
-  const stale =
-    policyUnreadable ||
-    !lastCycle ||
-    Date.now() - Date.parse(lastCycle) > heartbeatBudget() ||
-    Date.parse(lastCycle) > Date.now() + 60_000;
+  const stale = staleHeartbeat(value);
   const message = policyUnreadable
     ? "The preparation worker cannot read the shared policy. Check the read-only mount and group 1000."
     : stale
@@ -198,8 +185,7 @@ async function loadStatus(store: SetupStore, offset = 0): Promise<AudioPreparati
   let value: MonitorState;
   try {
     value = await readState();
-    if (!value || typeof value !== "object") throw new Error("Invalid monitor state.");
-  } catch {
+  } catch (error) {
     return {
       available: false,
       configuredPairs,
@@ -207,7 +193,10 @@ async function loadStatus(store: SetupStore, offset = 0): Promise<AudioPreparati
       reviewRequired: 0,
       errors: 0,
       lastCycle: null,
-      message: "The preparation worker has not published readable status within the size limit.",
+      message:
+        error instanceof UnsupportedWorkerState
+          ? error.message
+          : "The preparation worker has not published readable status within the size limit.",
       issues: [],
     };
   }

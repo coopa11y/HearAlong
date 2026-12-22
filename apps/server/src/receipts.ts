@@ -122,6 +122,16 @@ const validReceiptHashes = (receipt: Record<string, unknown>): boolean =>
     return typeof digest === "string" && sha256Pattern.test(digest);
   });
 
+const receiptTime =
+  /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+function validReceiptTime(value: unknown) {
+  if (typeof value !== "string" || !receiptTime.test(value) || value.startsWith("0000-")) return false;
+  // Date.parse normalizes some impossible dates. Check the calendar day before applying the offset.
+  const day = value.slice(0, 10);
+  return Number.isFinite(Date.parse(value)) && new Date(day).toISOString().startsWith(day);
+}
+
 export function validateReceipt(
   value: unknown,
   expectedSourcePath: string,
@@ -151,8 +161,7 @@ export function validateReceipt(
     typeof receipt.adsyncRevision !== "string" ||
     !supportedPlaybackRevisions.has(receipt.adsyncRevision) ||
     !validReceiptHashes(receipt) ||
-    typeof receipt.generatedAt !== "string" ||
-    Number.isNaN(Date.parse(receipt.generatedAt)) ||
+    !validReceiptTime(receipt.generatedAt) ||
     !validSourceStats(receipt)
   )
     return null;

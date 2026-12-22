@@ -4,7 +4,7 @@ import path from "node:path";
 import type { EndingRule, EndingRuleSettingsState, MediaPathMapping } from "@hearalong/shared";
 import { issueId, issueTitle } from "./preparation-status.js";
 import { readRegularJson } from "./preparation-control.js";
-import { preparationStateFile } from "../preparation-config.js";
+import { readState } from "./preparation-state.js";
 import { endingSource, titlePage, type TitleQuery } from "./ending-titles.js";
 
 let pendingWrite = Promise.resolve();
@@ -36,7 +36,7 @@ function normalize(value: unknown): EndingRule | null {
 export async function readEndingSettings(
   query: TitleQuery = { filter: "", offset: 0 },
 ): Promise<EndingRuleSettingsState> {
-  const [rules, state] = await Promise.all([readObject(filePath()), readObject(preparationStateFile())]);
+  const [rules, state] = await Promise.all([readObject(filePath()), readState(true)]);
   const { sources, more, indexUnavailable } = await titlePage(state, rules, query);
   const fallback = normalize(rules[defaultKey]);
   return {
@@ -77,9 +77,7 @@ async function writeRule(id: string, value: unknown, guard: () => void, paths: M
     throw new Error("Ending policies need an app-owned directory that is not writable by workers.");
   }
   const rules = await readObject(filename);
-  const source = isDefault
-    ? defaultKey
-    : await endingSource(id, await readObject(preparationStateFile()), rules, paths);
+  const source = isDefault ? defaultKey : await endingSource(id, await readState(true), rules, paths);
   if (!source) throw new Error("This title is no longer verified. Refresh after the next preparation scan.");
   if (rule === null) delete rules[source];
   else rules[source] = rule;

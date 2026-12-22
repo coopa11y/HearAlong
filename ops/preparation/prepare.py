@@ -49,7 +49,7 @@ from preparation_mappings import source_details as mapped_details
 from preparation_retry import retryable_failure
 from preparation_track import Track, requested_track, select_track
 from probe_contract import verify_full_timeline
-from ready_index import read_bounded_receipt, receipt_for, verified_ready_audio
+from ready_index import read_bounded_receipt, receipt_for, supported_receipt_version, verified_ready_audio
 
 __all__ = ["MEDIA_EXTENSIONS", "MediaMapping", "review_assessment"]
 
@@ -415,6 +415,8 @@ def render_verified_track(
 def skip_published_pair(
     existing, receipt_path, source_path, proof, source_stat, minimum_confidence, force
 ) -> str | None:
+    if existing and "version" in existing and not supported_receipt_version(existing):
+        raise PreparationError("Unsupported receipt version. Use a matching preparation worker before retrying.")
     if existing and existing.get("sourcePath") != source_path:
         raise PreparationError("The receipt belongs to another primary file. Check the prepared audio output group.")
     if existing and not force:
@@ -570,7 +572,7 @@ def audit_ready_receipts(minimum_confidence: float) -> tuple[int, int]:
             continue
     for receipt_path in OUTPUT_ROOT.rglob("*.hearalong.json"):
         receipt = read_bounded_receipt(receipt_path)
-        if not receipt or receipt.get("state") != "ready":
+        if not receipt or not supported_receipt_version(receipt) or receipt.get("state") != "ready":
             continue
         checked += 1
         report_path = receipt_asset(receipt_path, receipt.get("reportFile")) or receipt_path.with_name(

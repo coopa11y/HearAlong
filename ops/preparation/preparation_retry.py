@@ -77,6 +77,24 @@ def retry_fields(previous, review, enabled, now):
     )
 
 
+def retry_request(value, filename_issue: str | None) -> tuple[str, str | None] | None:
+    if not isinstance(value, dict) or value.get("action") != "retry":
+        return None
+    version = value.get("version", 1)
+    if type(version) is not int or version != 1:
+        return None
+    issue, revision = value.get("issueId"), value.get("revision")
+    if not isinstance(issue, str) or not re.fullmatch(r"[a-f0-9]{64}", issue):
+        return None
+    if filename_issue and issue != filename_issue:
+        return None
+    if "revision" in value and (
+        not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", revision)
+    ):
+        return None
+    return issue, revision
+
+
 def read_retry_requests(control_path: Path) -> dict[str, list[tuple[Path, str | None]]]:
     requests: dict[str, list[tuple[Path, str | None]]] = {}
     if control_path.is_symlink() or not control_path.is_dir():
@@ -102,18 +120,8 @@ def read_retry_requests(control_path: Path) -> dict[str, list[tuple[Path, str | 
                     payload = handle.read(513)
                 if len(payload) > 512:
                     continue
-                value = json.loads(payload)
-                issue = value.get("issueId") if isinstance(value, dict) and value.get("action") == "retry" else None
-                if (
-                    isinstance(issue, str)
-                    and re.fullmatch(r"[a-f0-9]{64}", issue)
-                    and (not modern or modern[1] == issue)
-                ):
-                    revision = value.get("revision")
-                    if not isinstance(revision, str) or not re.fullmatch(
-                        r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", revision
-                    ):
-                        revision = None
+                if request := retry_request(json.loads(payload), modern[1] if modern else None):
+                    issue, revision = request
                     requests.setdefault(issue, []).append((Path(entry.path), revision))
             except OSError, ValueError:
                 continue
