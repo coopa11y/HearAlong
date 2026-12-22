@@ -11,7 +11,7 @@ import schedule_arr
 from schedule_candidates import Candidate, select_candidates
 from schedule_policy import DAY, PROVIDERS, Policy, load_policy
 from schedule_state import capacity, progress, usage
-from ui_search_requests import mark, meta, target
+from ui_search_requests import mark, meta, record_dispatch, target
 
 
 def available(bindings, policy):
@@ -19,7 +19,8 @@ def available(bindings, policy):
     return all(shutil.disk_usage(bindings["ad_" + PROVIDERS[kind]][3]).free >= minimum for kind in policy.pins)
 
 
-def account(db, item, policy, run, now, attempt_id):
+def account(db, item, policy, run, sent_at, attempt_id):
+    now = int(sent_at)
     pin = policy.pins[item.kind]
     db.execute(
         "INSERT OR REPLACE INTO search_requests VALUES(?, 'dispatching', ?, ?, ?)", (item.identity, now, now, pin)
@@ -34,7 +35,7 @@ def account(db, item, policy, run, now, attempt_id):
     run.save(db)
     mark(db, "scheduleUsed", usage(db, now) + 1)
     mark(db, "scheduleDay", max(now // DAY, meta(db, "scheduleDay", -1)))
-    mark(db, "lastDispatch", now)
+    record_dispatch(db, sent_at)
 
 
 @dataclass
@@ -44,7 +45,7 @@ class Dispatch:
     now: int
     bindings: dict
     item: Candidate
-    started: float
+    clock_offset: float
     reason: str = "running"
     reserved: bool = False
     attempt_id: str = field(default_factory=lambda: uuid4().hex)
@@ -59,7 +60,8 @@ class Dispatch:
             db.execute("BEGIN IMMEDIATE")
             if load_policy(db) != self.policy or not search.companion_search_enabled():
                 return False
-            sent = self.now + int(time.monotonic() - self.started)
+            sent_at = self.clock_offset + time.monotonic()
+            sent = int(sent_at)
             if self.policy.window(sent) != sent:
                 self.reason = "window"
                 return False
@@ -72,7 +74,7 @@ class Dispatch:
             if not selection or self.item not in selection.ordered(run, self.policy):
                 self.reason = "inventory"
                 return False
-            account(db, self.item, self.policy, run, sent, self.attempt_id)
+            account(db, self.item, self.policy, run, sent_at, self.attempt_id)
             self.now = sent
         self.reserved = True
         return True

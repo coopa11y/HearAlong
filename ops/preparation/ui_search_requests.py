@@ -1,5 +1,6 @@
 """Bridge confirmed administrator requests to the existing Arr search workflow."""
 
+import math
 import os
 import sqlite3
 import time
@@ -72,6 +73,31 @@ def mark(db, key, value):
     db.execute("INSERT OR REPLACE INTO search_meta VALUES (?,?)", (key, value))
 
 
+def dispatch_due(db, now):
+    return now - meta(db, "lastDispatch") >= 60
+
+
+def record_dispatch(db, sent_at):
+    # The queue stores whole seconds. Never shorten the interval by rounding down.
+    mark(db, "lastDispatch", math.ceil(sent_at))
+
+
+def authorize_manual(db, identity, pin):
+    # Claiming the queue item only reserves it. Charge the shared interval after
+    # provider checks, in the same pre-transport hook used by scheduled commands.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        claimed = db.execute(
+            "SELECT created FROM search_requests WHERE identity=? AND binding_pin=? AND phase='dispatching'",
+            (identity, pin),
+        ).fetchone()
+        now = time.time()
+        if not claimed or now - claimed[0] > REQUEST_EXPIRY or not dispatch_due(db, now):
+            return False
+        record_dispatch(db, now)
+        return True
+
+
 def set_phase(db, identity, phase, now):
     with db:
         db.execute("UPDATE search_requests SET phase=?, updated=? WHERE identity=?", (phase, now, identity))
@@ -97,7 +123,7 @@ def claim(db, now, pins):
             "UPDATE search_requests SET phase='unsent', updated=? WHERE phase='queued' AND created<?",
             (now, now - REQUEST_EXPIRY),
         )
-        if now - meta(db, "lastDispatch") < 60:
+        if not dispatch_due(db, now):
             return None
         if (
             db.execute(
@@ -111,7 +137,6 @@ def claim(db, now, pins):
         if row is None:
             return None
         db.execute("UPDATE search_requests SET phase='dispatching', updated=? WHERE identity=?", (now, row[0]))
-        mark(db, "lastDispatch", now)
         return row
 
 
@@ -304,7 +329,14 @@ def tick(read_receipt):
             try:
                 kind, values = target(identity)
                 if pins.get(kind) == pin and manifest:
-                    search.submit(manifest, search.JOURNAL_PATH, kind, *values, expected_pin=pin)
+                    search.submit(
+                        manifest,
+                        search.JOURNAL_PATH,
+                        kind,
+                        *values,
+                        expected_pin=pin,
+                        authorize=lambda: authorize_manual(db, identity, pin),
+                    )
                 else:
                     set_phase(db, identity, "unsent", now)
             except search.NotSubmitted:
@@ -325,4 +357,4 @@ def tick(read_receipt):
                 update_status(db, read_receipt, int(time.time()), pins)
         from search_schedule import run_schedule
 
-        run_schedule(db, manifest, pins, int(time.time()))
+        run_schedule(db, manifest, pins, time.time())
