@@ -55,6 +55,7 @@ function inventoryScans(db: DatabaseSync): InventoryScan[] {
         state !== "complete" &&
         state !== "changed" &&
         state !== "invalid-path" &&
+        state !== "unknown" &&
         state !== "rate-limited" &&
         state !== "unavailable") ||
       typeof checked !== "number" ||

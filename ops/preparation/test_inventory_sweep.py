@@ -35,6 +35,7 @@ class SweepTests(unittest.TestCase):
         self.bindings, self.cache = {}, {}
         self.movie_count, self.series_count = 3, 1
         self.moved, self.limited, self.omit = False, False, False
+        self.ambiguous = set()
         for n, role in enumerate(("primary_radarr", "ad_radarr", "primary_sonarr", "ad_sonarr")):
             local = root / role
             marker = f"hearalong-identity-{n:032x}"
@@ -61,7 +62,7 @@ class SweepTests(unittest.TestCase):
                 "title": f"Title {key}",
                 "path": f"/outside/{key}" if moved else f"/media/{key}",
                 "monitored": True,
-                "hasFile": primary,
+                "hasFile": None if (role, key) in self.ambiguous else primary,
             }
 
     def request(self, role, endpoint, resource, method, *, query=None, **_kwargs):
@@ -133,6 +134,47 @@ class SweepTests(unittest.TestCase):
             self.query("SELECT identity,state FROM inventory WHERE kind='movie' ORDER BY identity"),
             [(f"tmdb:{key}", "missing") for key in (2, 3, 4)],
         )
+
+    def test_uncertain_file_flags_do_not_stall_later_movies_or_retire_older_rows(self):
+        self.scan()
+        self.omit = True
+        self.movie_count = 130
+        self.ambiguous = {("primary_radarr", 2), ("ad_radarr", 3)}
+        self.assertEqual(self.scan()["inventory_movie_pass_complete"], 0)
+        self.cache.clear()
+        self.assertEqual(self.scan(True)["inventory_movie_pass_complete"], 0)
+        self.assertEqual(
+            self.query(
+                "SELECT identity,state FROM inventory WHERE identity IN ('tmdb:1','tmdb:2','tmdb:3','tmdb:130')"
+                " ORDER BY identity"
+            ),
+            [("tmdb:1", "missing"), ("tmdb:130", "missing"), ("tmdb:2", "unknown"), ("tmdb:3", "unknown")],
+        )
+        self.assertEqual(
+            self.query("SELECT state,digest FROM inventory_progress WHERE kind='movie'"), [("unknown", None)]
+        )
+        self.assertEqual(self.query("SELECT count(*) FROM inventory_view WHERE kind='movie'"), [(0,)])
+        reads = self.requests["movie"]
+        self.ambiguous.clear()
+        self.cache.clear()
+        self.assertEqual(self.scan(True), {})
+        self.now += 60
+        self.assertEqual(self.scan(True)["inventory_movie_pass_complete"], 0)
+        self.assertGreater(self.requests["movie"], reads)
+        self.assertEqual(self.scan(True)["inventory_movie_pass_complete"], 1)
+        self.assertEqual(self.query("SELECT count(*) FROM inventory WHERE kind='movie' AND state='missing'"), [(129,)])
+        self.assertEqual(self.query("SELECT state FROM inventory WHERE identity='tmdb:1'"), [])
+
+    def test_unknown_episode_file_only_holds_that_episode(self):
+        catalog = arr_catalog.Catalog(self.bindings, "series")
+        ready = {"monitored": True, "episodeFileId": 1}
+        invalid = {**ready, "episodeFileId": None}
+        missing = {**ready, "episodeFileId": 0}
+        left = {(1, 1): invalid, (1, 2): ready, (1, 3): ready}
+        right = {(1, 1): missing, (1, 2): invalid, (1, 3): missing}
+        with patch.object(catalog, "episodes", side_effect=[left, right]):
+            states = [state for _, state, _ in catalog.observed_media(1, ready, ready)]
+        self.assertEqual(states, ["unknown", "unknown", "missing"])
 
     def test_edit_mid_pass_keeps_previous_rows_until_next_stable_snapshot(self):
         self.scan()
