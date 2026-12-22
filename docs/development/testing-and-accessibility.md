@@ -56,7 +56,7 @@ Prettier covers JavaScript, TypeScript and CSS. Ruff covers the worker, Companio
 
 `scripts/release/style-debt.json` records exact LF-normalized fingerprints of pre-existing formatting or lint debt. An edit or rename automatically puts that file under the full checks. Never refresh a fingerprint to hide a violation. Remove resolved entries when cleaning up a module. Keep unrelated reformatting separate from behavior changes.
 
-For separate JS and Python environments use `pnpm run prettier:baseline --check` and `python -m ruff format --check --no-cache --config scripts/release/schedule-ruff.toml ops/preparation scripts test`. To apply just one formatter, replace Prettier's `--check` with `--write` or remove Ruff's `--check`.
+If Node and Python use different environments, set `RUFF_BIN` to the absolute path of the pinned Ruff executable before running `pnpm format:check` or `pnpm format:write`. This keeps the file selection and formatter options identical to CI.
 
 ### Startup performance
 
