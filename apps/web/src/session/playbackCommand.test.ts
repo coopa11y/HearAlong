@@ -13,14 +13,25 @@ describe("playback command confirmation", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])("checks the reported television track, including ignored commands (ignored=%s)", async ignored => {
-    const target = status("tv", "episode", false);
-    const fetch = vi.fn(async () => ({ ...target, televisionAudio: { streams: [], selectedIndex: ignored ? 1 : 3 } }));
-    const result = await waitForPlaybackState(target, next => next.televisionAudio.selectedIndex === 3,
-      fetch, () => true, async () => undefined);
-    expect(result?.televisionAudio.selectedIndex).toBe(ignored ? undefined : 3);
-    expect(fetch).toHaveBeenCalledTimes(ignored ? 12 : 1);
-  });
+  it.each([true, false])(
+    "checks the reported television track, including ignored commands (ignored=%s)",
+    async ignored => {
+      const target = status("tv", "episode", false);
+      const fetch = vi.fn(async () => ({
+        ...target,
+        televisionAudio: { streams: [], selectedIndex: ignored ? 1 : 3 },
+      }));
+      const result = await waitForPlaybackState(
+        target,
+        next => next.televisionAudio.selectedIndex === 3,
+        fetch,
+        () => true,
+        async () => undefined,
+      );
+      expect(result?.televisionAudio.selectedIndex).toBe(ignored ? undefined : 3);
+      expect(fetch).toHaveBeenCalledTimes(ignored ? 12 : 1);
+    },
+  );
 
   it("rejects another session even when the title and pause state match", async () => {
     const fetch = vi.fn().mockResolvedValue(status("other", "same-title", true));

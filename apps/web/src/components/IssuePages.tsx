@@ -33,7 +33,9 @@ export function IssuePages<T>({ name, initial, total, revision, refreshKey, load
     setPending(undefined);
     restorePage();
     const sequence = request.current;
-    return () => { sequence.ticket++; };
+    return () => {
+      sequence.ticket++;
+    };
   }, [revision, refreshKey]);
 
   async function go(target: number, refresh = false) {
@@ -56,31 +58,66 @@ export function IssuePages<T>({ name, initial, total, revision, refreshKey, load
         if (field.current) field.current.value = "";
       }
     } catch (reason) {
-      if (ticket === request.current.ticket) setError(reason instanceof Error ? reason.message : "Refresh and try again.");
+      if (ticket === request.current.ticket)
+        setError(reason instanceof Error ? reason.message : "Refresh and try again.");
     } finally {
       if (ticket === request.current.ticket) setPending(undefined);
     }
   }
 
-  return <>
-    {count > 1 ? <div className="issue-pager" role="group" aria-label={`${name} pages`}>
-      <p role="status" aria-atomic="true">{pending !== undefined ? `Loading page ${pending}…` :
-        `${name}: ${offset + 1} to ${offset + rows.length} of ${total}. Page ${number} of ${count}.`}</p>
-      {([-1, 1] as const).map(step => <PendingButton key={step} className="setup-secondary"
-        blocked={pending !== undefined || number + step < 1 || number + step > count}
-        pending={pending === number + step} pendingLabel="Loading…"
-        aria-label={`${step < 0 ? "Previous" : "Next"} page of ${name}`}
-        onClick={() => void go(number + step)}>{step < 0 ? "Previous" : "Next"}</PendingButton>)}
-      {count > 3 ? <>
-        <label>Page <input type="text" ref={field} inputMode="numeric" maxLength={8}
-          onKeyDown={event => {
-            if (event.key === "Enter") { event.preventDefault(); void go(Number(event.currentTarget.value)); }
-          }} /></label>
-        <button type="button" className="setup-secondary" aria-disabled={pending !== undefined}
-          onClick={() => void go(Number(field.current?.value))}>Go to page</button>
-      </> : null}
-      {error ? <p role="alert">{error}</p> : null}
-    </div> : null}
-    {children(rows)}
-  </>;
+  return (
+    <>
+      {count > 1 ? (
+        <div className="issue-pager" role="group" aria-label={`${name} pages`}>
+          <p role="status" aria-atomic="true">
+            {pending !== undefined
+              ? `Loading page ${pending}…`
+              : `${name}: ${offset + 1} to ${offset + rows.length} of ${total}. Page ${number} of ${count}.`}
+          </p>
+          {([-1, 1] as const).map(step => (
+            <PendingButton
+              key={step}
+              className="setup-secondary"
+              blocked={pending !== undefined || number + step < 1 || number + step > count}
+              pending={pending === number + step}
+              pendingLabel="Loading…"
+              aria-label={`${step < 0 ? "Previous" : "Next"} page of ${name}`}
+              onClick={() => void go(number + step)}
+            >
+              {step < 0 ? "Previous" : "Next"}
+            </PendingButton>
+          ))}
+          {count > 3 ? (
+            <>
+              <label>
+                Page{" "}
+                <input
+                  type="text"
+                  ref={field}
+                  inputMode="numeric"
+                  maxLength={8}
+                  onKeyDown={event => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void go(Number(event.currentTarget.value));
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="setup-secondary"
+                aria-disabled={pending !== undefined}
+                onClick={() => void go(Number(field.current?.value))}
+              >
+                Go to page
+              </button>
+            </>
+          ) : null}
+          {error ? <p role="alert">{error}</p> : null}
+        </div>
+      ) : null}
+      {children(rows)}
+    </>
+  );
 }

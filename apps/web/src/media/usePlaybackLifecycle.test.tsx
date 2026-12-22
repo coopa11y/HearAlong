@@ -43,13 +43,15 @@ describe("playback lifecycle", () => {
     const recoverPlayback = vi.fn(async () => undefined);
     const requireUserResume = vi.fn();
     const audio = new TestAudio() as unknown as HTMLAudioElement;
-    renderHook(() => usePlaybackWatchdog({
-      joined: true,
-      audioRef: { current: audio },
-      statusRef: { current: playingStatus },
-      recoverPlayback,
-      requireUserResume,
-    }));
+    renderHook(() =>
+      usePlaybackWatchdog({
+        joined: true,
+        audioRef: { current: audio },
+        statusRef: { current: playingStatus },
+        recoverPlayback,
+        requireUserResume,
+      }),
+    );
 
     await act(async () => vi.advanceTimersByTimeAsync(3_100));
 
@@ -61,13 +63,15 @@ describe("playback lifecycle", () => {
     vi.useFakeTimers();
     const recoverPlayback = vi.fn(async () => undefined);
     const audio = new TestAudio() as unknown as HTMLAudioElement;
-    renderHook(() => usePlaybackWatchdog({
-      joined: true,
-      audioRef: { current: audio },
-      statusRef: { current: playingStatus },
-      recoverPlayback,
-      requireUserResume: vi.fn(),
-    }));
+    renderHook(() =>
+      usePlaybackWatchdog({
+        joined: true,
+        audioRef: { current: audio },
+        statusRef: { current: playingStatus },
+        recoverPlayback,
+        requireUserResume: vi.fn(),
+      }),
+    );
 
     for (let tick = 0; tick < 5; tick += 1) {
       audio.currentTime += 1;
@@ -82,13 +86,15 @@ describe("playback lifecycle", () => {
     const recoverPlayback = vi.fn(async () => undefined);
     const requireUserResume = vi.fn();
     const audio = new TestAudio() as unknown as HTMLAudioElement;
-    renderHook(() => usePlaybackWatchdog({
-      joined: true,
-      audioRef: { current: audio },
-      statusRef: { current: playingStatus },
-      recoverPlayback,
-      requireUserResume,
-    }));
+    renderHook(() =>
+      usePlaybackWatchdog({
+        joined: true,
+        audioRef: { current: audio },
+        statusRef: { current: playingStatus },
+        recoverPlayback,
+        requireUserResume,
+      }),
+    );
 
     await act(async () => vi.advanceTimersByTimeAsync(9_500));
 
@@ -104,7 +110,9 @@ describe("playback lifecycle", () => {
     const audio = new TestAudio() as unknown as HTMLAudioElement;
     const audioRef = { current: audio };
     const statusRef = { current: playingStatus };
-    const { result } = renderHook(() => usePlaybackWatchdog({ joined: true, audioRef, statusRef, recoverPlayback, requireUserResume, onProgress }));
+    const { result } = renderHook(() =>
+      usePlaybackWatchdog({ joined: true, audioRef, statusRef, recoverPlayback, requireUserResume, onProgress }),
+    );
     await act(async () => {
       audio.dispatchEvent(new Event("stalled"));
       audio.dispatchEvent(new Event("error"));
@@ -113,7 +121,10 @@ describe("playback lifecycle", () => {
     audio.dispatchEvent(new Event("playing"));
     await act(async () => vi.advanceTimersByTimeAsync(3_200));
     expect(recoverPlayback).toHaveBeenCalledTimes(2);
-    await act(async () => { audio.dispatchEvent(new Event("error")); audio.dispatchEvent(new Event("playing")); });
+    await act(async () => {
+      audio.dispatchEvent(new Event("error"));
+      audio.dispatchEvent(new Event("playing"));
+    });
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(recoverPlayback).toHaveBeenCalledTimes(2);
     expect(requireUserResume).toHaveBeenCalledOnce();
@@ -131,14 +142,16 @@ describe("playback lifecycle", () => {
     const audioSession = Object.assign(new EventTarget(), { type: "auto", state: "active" as const });
     Object.defineProperty(navigator, "audioSession", { configurable: true, value: audioSession });
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-    renderHook(() => useVisibilityPlaybackRecovery({
-      joined: true,
-      audioRef: { current: audio },
-      statusRef: { current: playingStatus },
-      timingObjectRef: { current: timingObject as never },
-      detachSynchronization,
-      recoverPlayback,
-    }));
+    renderHook(() =>
+      useVisibilityPlaybackRecovery({
+        joined: true,
+        audioRef: { current: audio },
+        statusRef: { current: playingStatus },
+        timingObjectRef: { current: timingObject as never },
+        detachSynchronization,
+        recoverPlayback,
+      }),
+    );
 
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     expect(detachSynchronization).toHaveBeenCalledOnce();

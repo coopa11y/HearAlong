@@ -35,51 +35,71 @@ export interface EpisodeFollowingState {
 }
 
 function useEpisodeTransition(options: EpisodeFollowingOptions) {
-  const { recordHistory = false, offsetMs, companionStreamIndexRef, joiningRef, fetchStatus,
-    startAudio, suspendPlayback, synchronizePhonePlayback, leave, setError } = options;
+  const {
+    recordHistory = false,
+    offsetMs,
+    companionStreamIndexRef,
+    joiningRef,
+    fetchStatus,
+    startAudio,
+    suspendPlayback,
+    synchronizePhonePlayback,
+    leave,
+    setError,
+  } = options;
   const transitionRef = useRef<SessionStatus | null>(null);
   const [transitioning, setTransitioning] = useState(false);
 
-  const follow = useCallback((next: SessionStatus, restarting = false) => {
-    if (!next.nowPlaying || !next.sessionId || transitionRef.current) return;
-    const itemId = next.nowPlaying.id;
-    transitionRef.current = next;
-    const active = () => transitionRef.current === next && joiningRef.current;
-    joiningRef.current = true;
-    setTransitioning(true);
-    const transition = async () => {
-      try {
-        await startAudio(
-          next,
-          offsetMs,
-          companionStreamIndexRef.current,
-          true,
-        );
-        if (!active()) return;
-        const confirmed = await fetchStatus();
-        if (!active()) return;
-        if (!confirmed?.companionAudio.available || !samePlaybackTarget(confirmed, next)) {
-          throw new Error("Primary playback changed items before companion audio was ready.");
+  const follow = useCallback(
+    (next: SessionStatus, restarting = false) => {
+      if (!next.nowPlaying || !next.sessionId || transitionRef.current) return;
+      const itemId = next.nowPlaying.id;
+      transitionRef.current = next;
+      const active = () => transitionRef.current === next && joiningRef.current;
+      joiningRef.current = true;
+      setTransitioning(true);
+      const transition = async () => {
+        try {
+          await startAudio(next, offsetMs, companionStreamIndexRef.current, true);
+          if (!active()) return;
+          const confirmed = await fetchStatus();
+          if (!active()) return;
+          if (!confirmed?.companionAudio.available || !samePlaybackTarget(confirmed, next)) {
+            throw new Error("Primary playback changed items before companion audio was ready.");
+          }
+          await synchronizePhonePlayback(confirmed, true);
+          if (!active()) return;
+          if (!restarting && recordHistory && confirmed.sessionId)
+            void setupApi.recordListening(confirmed.sessionId, itemId).catch(() => undefined);
+          setError(null);
+        } catch (reason) {
+          if (!active()) return;
+          suspendPlayback();
+          setError(reason instanceof Error ? reason.message : "HearAlong could not follow the next item.");
+          leave();
+        } finally {
+          if (transitionRef.current === next) {
+            joiningRef.current = false;
+            transitionRef.current = null;
+            setTransitioning(false);
+          }
         }
-        await synchronizePhonePlayback(confirmed, true);
-        if (!active()) return;
-        if (!restarting && recordHistory && confirmed.sessionId) void setupApi.recordListening(confirmed.sessionId, itemId).catch(() => undefined);
-        setError(null);
-      } catch (reason) {
-        if (!active()) return;
-        suspendPlayback();
-        setError(reason instanceof Error ? reason.message : "HearAlong could not follow the next item.");
-        leave();
-      } finally {
-        if (transitionRef.current === next) {
-          joiningRef.current = false;
-          transitionRef.current = null;
-          setTransitioning(false);
-        }
-      }
-    };
-    void transition();
-  }, [companionStreamIndexRef, fetchStatus, joiningRef, leave, offsetMs, recordHistory, setError, startAudio, suspendPlayback, synchronizePhonePlayback]);
+      };
+      void transition();
+    },
+    [
+      companionStreamIndexRef,
+      fetchStatus,
+      joiningRef,
+      leave,
+      offsetMs,
+      recordHistory,
+      setError,
+      startAudio,
+      suspendPlayback,
+      synchronizePhonePlayback,
+    ],
+  );
 
   return { transitionRef, transitioning, setTransitioning, follow };
 }
@@ -145,11 +165,18 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
       return;
     }
     if (joiningRef.current) {
-      if (transitionRef.current && (!samePlaybackTarget(status, transitionRef.current) || !status.companionAudio.available)) leave();
+      if (
+        transitionRef.current &&
+        (!samePlaybackTarget(status, transitionRef.current) || !status.companionAudio.available)
+      )
+        leave();
       return;
     }
 
-    if (!status.nowPlaying) { waitForReceiver(); return; }
+    if (!status.nowPlaying) {
+      waitForReceiver();
+      return;
+    }
 
     clearGapTimer();
     const suspended = waitingForNextRef.current;
@@ -179,21 +206,35 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     if (behavior === "ask") {
       if (!suspended) suspendPlayback();
       waitingForNextRef.current = true;
-      setPendingStatus((current) => samePlaybackTarget(current, status) ? current : status);
+      setPendingStatus(current => (samePlaybackTarget(current, status) ? current : status));
       return;
     }
 
     // The primary player owns watch progress. Confirm its position again after loading.
     follow(status);
   }, [
-    behavior, clearGapTimer, follow, joined, joinedTargetRef, joiningRef, leave,
-    setError, setTransitioning, status, suspendPlayback, transitionRef, waitForReceiver,
+    behavior,
+    clearGapTimer,
+    follow,
+    joined,
+    joinedTargetRef,
+    joiningRef,
+    leave,
+    setError,
+    setTransitioning,
+    status,
+    suspendPlayback,
+    transitionRef,
+    waitForReceiver,
   ]);
 
-  useEffect(() => () => {
-    transitionRef.current = null;
-    clearGapTimer();
-  }, [clearGapTimer, transitionRef]);
+  useEffect(
+    () => () => {
+      transitionRef.current = null;
+      clearGapTimer();
+    },
+    [clearGapTimer, transitionRef],
+  );
 
   return { pendingStatus, transitioning, continueFollowing, stopFollowing };
 }

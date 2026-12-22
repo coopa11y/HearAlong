@@ -10,7 +10,7 @@ export class PlaybackAccessError extends Error {}
 export class TelevisionCommandError extends Error {}
 
 async function errorMessage(response: Response, fallback: string): Promise<string> {
-  const body = await response.json().catch(() => null) as ApiErrorBody | null;
+  const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
   return body?.error ?? fallback;
 }
 
@@ -18,10 +18,14 @@ export async function fetchSessionStatus(sessionId: string | null, signal?: Abor
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
   const requestedAt = performance.now();
   const timeout = AbortSignal.timeout(4_000);
-  const response = await hearAlongFetch(`/api/session${query}`, { cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (response.status === 401 || response.status === 403) throw new PlaybackAccessError("Playback access ended. Sign in or ask an administrator for access.");
+  const response = await hearAlongFetch(`/api/session${query}`, {
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (response.status === 401 || response.status === 403)
+    throw new PlaybackAccessError("Playback access ended. Sign in or ask an administrator for access.");
   if (!response.ok) throw new Error("HearAlong could not read the media server session.");
-  const status = await response.json() as SessionStatus;
+  const status = (await response.json()) as SessionStatus;
   observePosition(status, requestedAt, performance.now());
   return status;
 }
@@ -47,11 +51,17 @@ export async function controlSession(sessionId: string, command: ControlRequest[
   });
   if (response.ok) return;
   if (response.status === 401 || response.status === 403) {
-    throw new TelevisionCommandError("TV control access ended. Sign in again or ask an administrator to check playback access.");
+    throw new TelevisionCommandError(
+      "TV control access ended. Sign in again or ask an administrator to check playback access.",
+    );
   }
   const action = command === "pause" ? "pause" : "resume";
   if (response.status === 404 || response.status === 409) {
-    throw new TelevisionCommandError(`The player did not accept the ${action} request. Check the selected playback device and use its remote.`);
+    throw new TelevisionCommandError(
+      `The player did not accept the ${action} request. Check the selected playback device and use its remote.`,
+    );
   }
-  throw new TelevisionCommandError(`The server could not confirm the ${action} request. Check the TV before using its remote.`);
+  throw new TelevisionCommandError(
+    `The server could not confirm the ${action} request. Check the TV before using its remote.`,
+  );
 }

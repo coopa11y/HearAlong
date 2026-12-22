@@ -39,44 +39,64 @@ export function useCompanionAudioResources(offsetMs: number) {
     deleteTimingsrcRef.current = setTimingsrcWithCustomUpdateFunction(audio, timingObject, gentleSyncUpdate);
   }, [audioRef, deleteTimingsrcRef, timingObjectRef]);
 
-  const resetPlayback = useCallback((clearSource: boolean) => {
-    progressSampleRef.current = null;
-    sourceIndexRef.current = null;
-    setDriftMs(Number.POSITIVE_INFINITY);
-    setResumeRequired(false);
-    setAnnouncement("");
-    audioGenerationRef.current += 1;
-    preparationRef.current?.abort();
-    preparationRef.current = null;
-    disposeSourceRef.current?.();
-    disposeSourceRef.current = null;
-    failedSegmentRef.current = false;
-    detachSynchronization();
-    if (recoveryTimerRef.current !== null) {
-      window.clearTimeout(recoveryTimerRef.current);
-      recoveryTimerRef.current = null;
-    }
-    interruptedRef.current = false;
-    timingObjectRef.current = null;
-    const audio = audioRef.current;
-    audio?.pause();
-    if (audio && clearSource) {
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    if (clearSource) {
-      joinedTargetRef.current = null;
-      clearMediaSession();
-    } else if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-  }, [audioGenerationRef, audioRef, detachSynchronization, disposeSourceRef, failedSegmentRef, interruptedRef, joinedTargetRef, preparationRef, recoveryTimerRef, timingObjectRef]);
+  const resetPlayback = useCallback(
+    (clearSource: boolean) => {
+      progressSampleRef.current = null;
+      sourceIndexRef.current = null;
+      setDriftMs(Number.POSITIVE_INFINITY);
+      setResumeRequired(false);
+      setAnnouncement("");
+      audioGenerationRef.current += 1;
+      preparationRef.current?.abort();
+      preparationRef.current = null;
+      disposeSourceRef.current?.();
+      disposeSourceRef.current = null;
+      failedSegmentRef.current = false;
+      detachSynchronization();
+      if (recoveryTimerRef.current !== null) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+      interruptedRef.current = false;
+      timingObjectRef.current = null;
+      const audio = audioRef.current;
+      audio?.pause();
+      if (audio && clearSource) {
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      if (clearSource) {
+        joinedTargetRef.current = null;
+        clearMediaSession();
+      } else if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+    },
+    [
+      audioGenerationRef,
+      audioRef,
+      detachSynchronization,
+      disposeSourceRef,
+      failedSegmentRef,
+      interruptedRef,
+      joinedTargetRef,
+      preparationRef,
+      recoveryTimerRef,
+      timingObjectRef,
+    ],
+  );
 
   const cancelRecovery = useCallback(() => {
     recoveryInFlightRef.current?.abort();
     recoveryInFlightRef.current = null;
     setRecovering(false);
   }, []);
-  const prepareForSourceChange = useCallback(() => { cancelRecovery(); resetPlayback(false); }, [cancelRecovery, resetPlayback]);
-  const releasePlayback = useCallback(() => { cancelRecovery(); resetPlayback(true); }, [cancelRecovery, resetPlayback]);
+  const prepareForSourceChange = useCallback(() => {
+    cancelRecovery();
+    resetPlayback(false);
+  }, [cancelRecovery, resetPlayback]);
+  const releasePlayback = useCallback(() => {
+    cancelRecovery();
+    resetPlayback(true);
+  }, [cancelRecovery, resetPlayback]);
   const holdPlayback = useCallback(() => {
     progressSampleRef.current = null;
     setDriftMs(Number.POSITIVE_INFINITY);
@@ -88,12 +108,36 @@ export function useCompanionAudioResources(offsetMs: number) {
   }, [audioGenerationRef, audioRef, detachSynchronization, preparationRef]);
 
   return {
-    audioRef, timingObjectRef, audioGenerationRef, preparationRef,
-    disposeSourceRef, failedSegmentRef, recoverSourceRef,
-    joinedTargetRef, lastPausedRef, lastOffsetRef, interruptedRef,
-    recoveryTimerRef, joiningRef,
-    driftMs, setDriftMs, progressSampleRef, sourceIndexRef, recoveryInFlightRef,
-    resumeRequired, setResumeRequired, announcement, setAnnouncement, recovering, setRecovering,
-    detachSynchronization, attachSynchronization, resetPlayback, cancelRecovery, prepareForSourceChange, releasePlayback, holdPlayback,
+    audioRef,
+    timingObjectRef,
+    audioGenerationRef,
+    preparationRef,
+    disposeSourceRef,
+    failedSegmentRef,
+    recoverSourceRef,
+    joinedTargetRef,
+    lastPausedRef,
+    lastOffsetRef,
+    interruptedRef,
+    recoveryTimerRef,
+    joiningRef,
+    driftMs,
+    setDriftMs,
+    progressSampleRef,
+    sourceIndexRef,
+    recoveryInFlightRef,
+    resumeRequired,
+    setResumeRequired,
+    announcement,
+    setAnnouncement,
+    recovering,
+    setRecovering,
+    detachSynchronization,
+    attachSynchronization,
+    resetPlayback,
+    cancelRecovery,
+    prepareForSourceChange,
+    releasePlayback,
+    holdPlayback,
   };
 }

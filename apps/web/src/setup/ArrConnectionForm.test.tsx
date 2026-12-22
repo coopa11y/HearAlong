@@ -7,13 +7,17 @@ import { initialConnectionState, reconcileConnectionStatus } from "./arrConnecti
 afterEach(cleanup);
 
 it("announces the conflicting inventory and offers a way to keep it", () => {
-  const state = reconcileConnectionStatus({
-    ...initialConnectionState,
-    pending: { revision: "verified", stage: "claimed", editor: { id: 1, removing: false } },
-  }, {
-    editable: true, connections: [],
-    lastResult: { revision: "verified", result: "rejected", inventoryConflict: "sonarr" },
-  });
+  const state = reconcileConnectionStatus(
+    {
+      ...initialConnectionState,
+      pending: { revision: "verified", stage: "claimed", editor: { id: 1, removing: false } },
+    },
+    {
+      editable: true,
+      connections: [],
+      lastResult: { revision: "verified", result: "rejected", inventoryConflict: "sonarr" },
+    },
+  );
   expect(state.error).toContain("Sonarr");
   expect(state.error).toContain("restore the original pair");
   expect(state.completion?.expectedRevision).toBe("verified");
@@ -21,10 +25,23 @@ it("announces the conflicting inventory and offers a way to keep it", () => {
 
 it("requires a new decision when the pair or verified revision changes", async () => {
   const integration = arrIntegrations[0];
-  const connections = integration.roles.map(role => ({ role, endpoint: `https://${role}.invalid`, libraryRoot: "/movies" }));
+  const connections = integration.roles.map(role => ({
+    role,
+    endpoint: `https://${role}.invalid`,
+    libraryRoot: "/movies",
+  }));
   const save = vi.fn(async () => true);
-  const form = (revision: string | null) => <ArrConnectionForm connections={connections} integration={integration}
-    busy={false} canTest={true} inventoryConflict={revision} onSave={save} onReset={() => {}} />;
+  const form = (revision: string | null) => (
+    <ArrConnectionForm
+      connections={connections}
+      integration={integration}
+      busy={false}
+      canTest={true}
+      inventoryConflict={revision}
+      onSave={save}
+      onReset={() => {}}
+    />
+  );
   const view = render(form(null));
   expect(screen.queryByRole("checkbox")).toBeNull();
   view.rerender(form("conflict"));
@@ -35,10 +52,17 @@ it("requires a new decision when the pair or verified revision changes", async (
   view.rerender(form("replacement"));
   expect(decision).not.toBeChecked();
   fireEvent.click(decision);
-  fireEvent.change(screen.getByLabelText("Primary Radarr library root inside this instance"), { target: { value: "/new" } });
+  fireEvent.change(screen.getByLabelText("Primary Radarr library root inside this instance"), {
+    target: { value: "/new" },
+  });
   expect(decision).not.toBeChecked();
   fireEvent.click(decision);
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save changes" })); });
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ primary_radarr: expect.objectContaining({ libraryRoot: "/new" }) }), true);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  });
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ primary_radarr: expect.objectContaining({ libraryRoot: "/new" }) }),
+    true,
+  );
   expect(decision).not.toBeChecked();
 });

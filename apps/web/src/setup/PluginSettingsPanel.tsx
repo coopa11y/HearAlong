@@ -10,10 +10,16 @@ import { manageablePlugin } from "./pluginPresentation.js";
 type Operation = "refresh" | PluginCapability;
 type Outcome = { id: Operation; message: string; error?: never } | { id: Operation; error: string; message?: never };
 
-const describeError = (error: unknown) => error instanceof Error ? error.message : "Could not update plugins.";
+const describeError = (error: unknown) => (error instanceof Error ? error.message : "Could not update plugins.");
 
-export function PluginSettingsPanel({ status, onStatus, openArr }: {
-  status: SetupStatus; onStatus: (status: SetupStatus) => void; openArr?: boolean | undefined;
+export function PluginSettingsPanel({
+  status,
+  onStatus,
+  openArr,
+}: {
+  status: SetupStatus;
+  onStatus: (status: SetupStatus) => void;
+  openArr?: boolean | undefined;
 }) {
   const active = useContext(SettingsFormContext)?.active !== false;
   const [settings, setSettings] = useState<PluginSettings>();
@@ -36,11 +42,17 @@ export function PluginSettingsPanel({ status, onStatus, openArr }: {
     if (!active || actionPending.current) return;
     const abort = new AbortController();
     passiveRead.current = abort;
-    setupApi.plugins(abort.signal).then(value => {
-      if (!abort.signal.aborted) { setSettings(value); setOutcome(undefined); }
-    }, error => {
-      if (!abort.signal.aborted) setOutcome({ id: "refresh", error: describeError(error) });
-    });
+    setupApi.plugins(abort.signal).then(
+      value => {
+        if (!abort.signal.aborted) {
+          setSettings(value);
+          setOutcome(undefined);
+        }
+      },
+      error => {
+        if (!abort.signal.aborted) setOutcome({ id: "refresh", error: describeError(error) });
+      },
+    );
     return () => abort.abort();
   }, [active]);
 
@@ -50,9 +62,15 @@ export function PluginSettingsPanel({ status, onStatus, openArr }: {
     passiveRead.current?.abort();
     setOperation(id);
     setOutcome(undefined);
-    try { setSettings(await request()); setOutcome({ id, message: success }); }
-    catch (error) { setOutcome({ id, error: describeError(error) }); }
-    finally { actionPending.current = false; setOperation(undefined); }
+    try {
+      setSettings(await request());
+      setOutcome({ id, message: success });
+    } catch (error) {
+      setOutcome({ id, error: describeError(error) });
+    } finally {
+      actionPending.current = false;
+      setOperation(undefined);
+    }
   }
 
   function manage(plugin: PluginStatus, button: HTMLButtonElement) {
@@ -62,42 +80,103 @@ export function PluginSettingsPanel({ status, onStatus, openArr }: {
     setEditor(plugin.capability);
   }
 
-  const dialog = active ? manageablePlugin(settings, editor ?? (deepLink && !deepLinkDismissed ? "arr" : undefined)) : undefined;
+  const dialog = active
+    ? manageablePlugin(settings, editor ?? (deepLink && !deepLinkDismissed ? "arr" : undefined))
+    : undefined;
   const dialogOutcome = outcome && dialog && outcome.id === dialog.capability ? outcome : undefined;
   const pageOutcome = dialogOutcome ? undefined : outcome;
   const policyUnavailable = settings?.managed === true && settings.policyAvailable === false;
-  const issue = pageOutcome?.error || (policyUnavailable ? "Plugin policy is unavailable. Check the app’s shared policy file and restart HearAlong." : "");
-  return <div className="setup-form">
-    <PluginOverview settings={settings} operation={operation} feedback={pageOutcome?.message} issue={issue} onManage={manage}
-      onRefresh={() => void act("refresh", () => setupApi.plugins(), "Plugin status refreshed.")} />
-    {dialog && settings ? <PluginManageDialog key={dialog.capability} plugin={dialog} settings={settings}
-      status={status} onStatus={onStatus} opener={opener} pending={operation === dialog.capability} blocked={operation !== undefined}
-      error={dialogOutcome?.error ?? (policyUnavailable ? issue : "")}
-      onToggle={() => void act(dialog.capability, () => setupApi.setPlugin(dialog.capability, !dialog.enabled),
-        `${dialog.name} ${dialog.enabled ? "disabled" : "enabled"}.`)}
-      onClose={() => { opener.current = null; setOutcome(undefined); setEditor(undefined); setDeepLinkDismissed(true); }} /> : null}
-  </div>;
+  const issue =
+    pageOutcome?.error ||
+    (policyUnavailable
+      ? "Plugin policy is unavailable. Check the app’s shared policy file and restart HearAlong."
+      : "");
+  return (
+    <div className="setup-form">
+      <PluginOverview
+        settings={settings}
+        operation={operation}
+        feedback={pageOutcome?.message}
+        issue={issue}
+        onManage={manage}
+        onRefresh={() => void act("refresh", () => setupApi.plugins(), "Plugin status refreshed.")}
+      />
+      {dialog && settings ? (
+        <PluginManageDialog
+          key={dialog.capability}
+          plugin={dialog}
+          settings={settings}
+          status={status}
+          onStatus={onStatus}
+          opener={opener}
+          pending={operation === dialog.capability}
+          blocked={operation !== undefined}
+          error={dialogOutcome?.error ?? (policyUnavailable ? issue : "")}
+          onToggle={() =>
+            void act(
+              dialog.capability,
+              () => setupApi.setPlugin(dialog.capability, !dialog.enabled),
+              `${dialog.name} ${dialog.enabled ? "disabled" : "enabled"}.`,
+            )
+          }
+          onClose={() => {
+            opener.current = null;
+            setOutcome(undefined);
+            setEditor(undefined);
+            setDeepLinkDismissed(true);
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }
 
-function PluginOverview({ settings, operation, feedback, issue, onManage, onRefresh }: {
-  settings: PluginSettings | undefined; operation: Operation | undefined; feedback: string | undefined; issue: string;
-  onManage: (plugin: PluginStatus, button: HTMLButtonElement) => void; onRefresh: () => void;
+function PluginOverview({
+  settings,
+  operation,
+  feedback,
+  issue,
+  onManage,
+  onRefresh,
+}: {
+  settings: PluginSettings | undefined;
+  operation: Operation | undefined;
+  feedback: string | undefined;
+  issue: string;
+  onManage: (plugin: PluginStatus, button: HTMLButtonElement) => void;
+  onRefresh: () => void;
 }) {
   const issueId = useId();
-  return <>
-    <section className="settings-scope" aria-labelledby="installed-plugins-title">
-      <div className="settings-section-actions">
-        <h3 id="installed-plugins-title">Installed plugins</h3>
-        <PendingButton id="plugin-refresh-status" className="setup-secondary" pending={operation === "refresh"}
-          pendingLabel="Refreshing plugin status…" blocked={operation !== undefined} aria-describedby={issue ? issueId : undefined}
-          onClick={onRefresh}>Refresh plugin status</PendingButton>
-      </div>
-      <div role="status">{feedback || (!settings && !issue ? "Checking plugins…" : "")}</div>
-      <div id={issueId} role="alert">{issue ? <p className="setup-error">{issue}</p> : null}</div>
-      {settings && !settings.managed ? <p>Plugin controls are managed by Compose. Configure a shared plugin policy to enable or disable plugins here.</p> : null}
-      {settings ? <InstalledPlugins settings={settings} onManage={onManage} /> : null}
-    </section>
-    {settings ? <PluginNeedsAttention settings={settings} onManage={onManage} /> : null}
-    <AddPlugins settings={settings} />
-  </>;
+  return (
+    <>
+      <section className="settings-scope" aria-labelledby="installed-plugins-title">
+        <div className="settings-section-actions">
+          <h3 id="installed-plugins-title">Installed plugins</h3>
+          <PendingButton
+            id="plugin-refresh-status"
+            className="setup-secondary"
+            pending={operation === "refresh"}
+            pendingLabel="Refreshing plugin status…"
+            blocked={operation !== undefined}
+            aria-describedby={issue ? issueId : undefined}
+            onClick={onRefresh}
+          >
+            Refresh plugin status
+          </PendingButton>
+        </div>
+        <div role="status">{feedback || (!settings && !issue ? "Checking plugins…" : "")}</div>
+        <div id={issueId} role="alert">
+          {issue ? <p className="setup-error">{issue}</p> : null}
+        </div>
+        {settings && !settings.managed ? (
+          <p>
+            Plugin controls are managed by Compose. Configure a shared plugin policy to enable or disable plugins here.
+          </p>
+        ) : null}
+        {settings ? <InstalledPlugins settings={settings} onManage={onManage} /> : null}
+      </section>
+      {settings ? <PluginNeedsAttention settings={settings} onManage={onManage} /> : null}
+      <AddPlugins settings={settings} />
+    </>
+  );
 }

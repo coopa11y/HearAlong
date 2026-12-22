@@ -25,7 +25,14 @@ function initialStatus(locked = false): SetupStatus {
       access: { userId: "", userName: "", allowAllDevices: true, allowedDevices: [] },
       mediaPaths: [],
       companionAudio: { source: "embedded", pathMappings: [], processingDevice: "cpu", minimumConfidence: 0.9 },
-      arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
+      arrIntegration: {
+        enabled: false,
+        sourcePolicy: "keep",
+        retentionDays: 7,
+        automaticRepair: false,
+        companionCandidateLimit: 3,
+        replaceUnhealthyPrimary: false,
+      },
       playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
       library: { refreshIntervalMinutes: 360 },
     },
@@ -44,9 +51,14 @@ describe("routed setup and authentication", () => {
   });
 
   it("unlocks first-run setup with the one-time code", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => json(initialStatus(input.endsWith("/status")))));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => json(initialStatus(input.endsWith("/status")))),
+    );
     render(<RootApp />);
-    fireEvent.change(await screen.findByRole("textbox", { name: "Setup code" }), { target: { value: "ABCD-EFGH-IJKL" } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Setup code" }), {
+      target: { value: "ABCD-EFGH-IJKL" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Unlock setup" }));
     expect(await screen.findByRole("tab", { name: "Owner security", selected: true })).toHaveFocus();
     expect(screen.getByRole("textbox", { name: "Owner name" })).toBeVisible();
@@ -57,14 +69,23 @@ describe("routed setup and authentication", () => {
     let loggedOut = false;
     let fail = false;
     window.history.replaceState(null, "", "/?settingsTab=security#settings");
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
-      if (input === "/api/auth/logout") { loggedOut = true; return new Response(null, { status: 204 }); }
-      if (loggedOut) return json({ ...initialStatus(true), ownerPasswordConfigured: true });
-      if (fail) return new Response(JSON.stringify({ error: "Service offline" }), { status: 503 });
-      return json({ ...initialStatus(), ownerPasswordConfigured: true,
-        account: { id: "listener", username: "Listener", role: "listener", owner: false },
-        mediaServers: [{ id: "another", provider: "jellyfin", name: "Other", ready: true }] });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input === "/api/auth/logout") {
+          loggedOut = true;
+          return new Response(null, { status: 204 });
+        }
+        if (loggedOut) return json({ ...initialStatus(true), ownerPasswordConfigured: true });
+        if (fail) return new Response(JSON.stringify({ error: "Service offline" }), { status: 503 });
+        return json({
+          ...initialStatus(),
+          ownerPasswordConfigured: true,
+          account: { id: "listener", username: "Listener", role: "listener", owner: false },
+          mediaServers: [{ id: "another", provider: "jellyfin", name: "Other", ready: true }],
+        });
+      }),
+    );
     render(<RootApp />);
     expect(await screen.findByRole("heading", { name: "Waiting for media server setup" })).toHaveFocus();
     expect(screen.queryByRole("tablist")).toBeNull();
@@ -82,10 +103,21 @@ describe("routed setup and authentication", () => {
 
   it("offers an exit from an unfinished server without unusable workspace or access links", async () => {
     window.history.replaceState(null, "", "/?server=other&settingsTab=accounts#settings");
-    vi.stubGlobal("fetch", vi.fn(async () => json({ ...initialStatus(), mode: "ready", ownerPasswordConfigured: true,
-      account: { id: "admin", username: "Administrator", role: "admin", owner: false },
-      mediaServers: [{ id: "default", provider: "emby", name: "Main", ready: true },
-        { id: "other", provider: "jellyfin", name: "Other", ready: false, nextStep: "access" }] })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          ...initialStatus(),
+          mode: "ready",
+          ownerPasswordConfigured: true,
+          account: { id: "admin", username: "Administrator", role: "admin", owner: false },
+          mediaServers: [
+            { id: "default", provider: "emby", name: "Main", ready: true },
+            { id: "other", provider: "jellyfin", name: "Other", ready: false, nextStep: "access" },
+          ],
+        }),
+      ),
+    );
     render(<RootApp />);
     expect(await screen.findByRole("tab", { name: "Media servers", selected: true })).toHaveFocus();
     expect(screen.getByText(/Close settings to return to the default server/)).toBeVisible();
@@ -96,8 +128,17 @@ describe("routed setup and authentication", () => {
   });
 
   it("does not offer the owner-only security tab to other administrators during setup", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({ ...initialStatus(), ownerPasswordConfigured: true, completedSteps: ["security"],
-      account: { id: "admin", username: "Administrator", role: "admin", owner: false } })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          ...initialStatus(),
+          ownerPasswordConfigured: true,
+          completedSteps: ["security"],
+          account: { id: "admin", username: "Administrator", role: "admin", owner: false },
+        }),
+      ),
+    );
     render(<RootApp />);
     expect(await screen.findByRole("tab", { name: "Media servers", selected: true })).toBeVisible();
     expect(screen.queryByRole("tab", { name: "Owner security" })).toBeNull();
@@ -107,14 +148,25 @@ describe("routed setup and authentication", () => {
     let loggedOut = false;
     let reachable = false;
     window.history.replaceState(null, "", "/?settingsTab=security#settings");
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
-      if (input === "/api/auth/logout") { loggedOut = true; return new Response(null, { status: 204 }); }
-      if (input !== "/api/setup/status") return json({});
-      if (loggedOut && !reachable) return new Response(JSON.stringify({ error: "Fixture outage" }), { status: 503 });
-      if (loggedOut) return json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true });
-      return json({ ...initialStatus(), mode: "ready", ownerPasswordConfigured: true, currentStep: "review",
-        account: { id: "owner", username: "Owner", role: "admin", owner: true } });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input === "/api/auth/logout") {
+          loggedOut = true;
+          return new Response(null, { status: 204 });
+        }
+        if (input !== "/api/setup/status") return json({});
+        if (loggedOut && !reachable) return new Response(JSON.stringify({ error: "Fixture outage" }), { status: 503 });
+        if (loggedOut) return json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true });
+        return json({
+          ...initialStatus(),
+          mode: "ready",
+          ownerPasswordConfigured: true,
+          currentStep: "review",
+          account: { id: "owner", username: "Owner", role: "admin", owner: true },
+        });
+      }),
+    );
     render(<RootApp />);
     expect(await screen.findByRole("textbox", { name: "Owner name" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -126,9 +178,11 @@ describe("routed setup and authentication", () => {
   });
 
   it("keeps the sign-in form and its error after a failed credential check", async () => {
-    const fetcher = vi.fn(async (input: string) => input === "/api/setup/login"
-      ? new Response(JSON.stringify({ error: "The username or password is incorrect." }), { status: 401 })
-      : json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true }));
+    const fetcher = vi.fn(async (input: string) =>
+      input === "/api/setup/login"
+        ? new Response(JSON.stringify({ error: "The username or password is incorrect." }), { status: 401 })
+        : json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true }),
+    );
     vi.stubGlobal("fetch", fetcher);
     render(<RootApp />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Username" }), { target: { value: "Fixture" } });
@@ -141,9 +195,14 @@ describe("routed setup and authentication", () => {
   });
 
   it("does not report an unreachable service as an invalid password", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => input === "/api/setup/login"
-      ? new Response(null, { status: 503 })
-      : json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) =>
+        input === "/api/setup/login"
+          ? new Response(null, { status: 503 })
+          : json({ ...initialStatus(true), mode: "ready", ownerPasswordConfigured: true }),
+      ),
+    );
     render(<RootApp />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Username" }), { target: { value: "Fixture" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "example-only" } });
@@ -152,20 +211,30 @@ describe("routed setup and authentication", () => {
     expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("Fixture");
   });
 
-  it.each(["logout", "expiry", "account change"])("scrubs Browse state on %s", async (event) => {
+  it.each(["logout", "expiry", "account change"])("scrubs Browse state on %s", async event => {
     window.history.replaceState(null, "", "/?server=demo&primary=fr&q=Private+title#account");
     let expired = false;
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
-      const url = new URL(input, window.location.origin);
-      if (url.pathname === "/api/setup/status") return json({
-        ...initialStatus(expired && event !== "account change"), mode: "ready", ownerPasswordConfigured: true,
-        ...(expired && event !== "account change" ? {} : { account: { id: expired ? "second" : "owner",
-          username: "Owner", role: "admin", owner: !expired } }),
-      });
-      if (url.pathname === "/api/auth/logout") { expired = true; return new Response(null, { status: 204 }); }
-      if (url.pathname.endsWith("/history") || url.pathname.endsWith("/notifications")) return json([]);
-      return json({});
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input, window.location.origin);
+        if (url.pathname === "/api/setup/status")
+          return json({
+            ...initialStatus(expired && event !== "account change"),
+            mode: "ready",
+            ownerPasswordConfigured: true,
+            ...(expired && event !== "account change"
+              ? {}
+              : { account: { id: expired ? "second" : "owner", username: "Owner", role: "admin", owner: !expired } }),
+          });
+        if (url.pathname === "/api/auth/logout") {
+          expired = true;
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname.endsWith("/history") || url.pathname.endsWith("/notifications")) return json([]);
+        return json({});
+      }),
+    );
     render(<RootApp />);
     const sessions = await screen.findByRole("region", { name: "Sessions" });
     if (event === "logout") fireEvent.click(within(sessions).getByRole("button", { name: "Sign out" }));
@@ -180,10 +249,16 @@ describe("routed setup and authentication", () => {
   it("saves and resets playback preferences in place on My account", async () => {
     window.history.replaceState(null, "", "/#account");
     const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
-      if (input === "/api/setup/status") return json({ ...initialStatus(), mode: "ready", ownerPasswordConfigured: true,
-        account: { id: "owner", username: "Owner", role: "admin", owner: true } });
+      if (input === "/api/setup/status")
+        return json({
+          ...initialStatus(),
+          mode: "ready",
+          ownerPasswordConfigured: true,
+          account: { id: "owner", username: "Owner", role: "admin", owner: true },
+        });
       if (input === "/api/preferences/playback") return json(JSON.parse(String(init?.body)));
-      if (input === "/api/library?limit=1") return json({ primaryLanguages: [{ value: "uk" }], companionLanguages: [{ value: "cy" }], scanning: false });
+      if (input === "/api/library?limit=1")
+        return json({ primaryLanguages: [{ value: "uk" }], companionLanguages: [{ value: "cy" }], scanning: false });
       if (input === "/api/account/history" || input === "/api/activity/notifications") return json([]);
       return json({});
     });
@@ -224,19 +299,39 @@ describe("routed setup and authentication", () => {
     const saves = fetcher.mock.calls.filter(([url]) => url === "/api/preferences/playback");
     expect(saves).toHaveLength(1);
     expect(JSON.parse(String(saves[0]?.[1]?.body))).toMatchObject({
-      primaryLanguage: "cy", companionLanguage: "es", companionTrackType: "description", nextEpisodeBehavior: "ask",
+      primaryLanguage: "cy",
+      companionLanguage: "es",
+      companionTrackType: "description",
+      nextEpisodeBehavior: "ask",
     });
   });
 
   it("keeps a listener out of admin settings and restores focus after clearing history in My account", async () => {
     window.history.replaceState(null, "", "/?settingsTab=emby#settings");
-    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
-      if (input === "/api/setup/status") return json({ ...initialStatus(), mode: "ready", ownerPasswordConfigured: true,
-        account: { id: "listener", username: "Listener", role: "listener", owner: false } });
-      if (input === "/api/account/history") return init?.method === "DELETE" ? new Response(null, { status: 204 })
-        : json([{ itemId: "item", title: "Listener history title", subtitle: null, listenedAt: "2026-11-29T12:00:00.000Z" }]);
-      return json({});
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/setup/status")
+          return json({
+            ...initialStatus(),
+            mode: "ready",
+            ownerPasswordConfigured: true,
+            account: { id: "listener", username: "Listener", role: "listener", owner: false },
+          });
+        if (input === "/api/account/history")
+          return init?.method === "DELETE"
+            ? new Response(null, { status: 204 })
+            : json([
+                {
+                  itemId: "item",
+                  title: "Listener history title",
+                  subtitle: null,
+                  listenedAt: "2026-11-29T12:00:00.000Z",
+                },
+              ]);
+        return json({});
+      }),
+    );
     render(<RootApp />);
     expect(await screen.findByText("Listener history title")).toBeVisible();
     expect(screen.queryByRole("tablist", { name: "Settings" })).not.toBeInTheDocument();
@@ -250,38 +345,88 @@ describe("routed setup and authentication", () => {
     const complete = (step: SetupStep, next: SetupStep) => {
       status = { ...status, currentStep: next, completedSteps: [...status.completedSteps, step] };
     };
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/status")) return json(status);
-      if (url.endsWith("/security")) {
-        complete("security", "emby");
-        status = { ...status, ownerPasswordConfigured: true, account: { id: "owner", username: "Owner", role: "admin", owner: true } };
-        return json(status);
-      }
-      if (url.endsWith("/media-server/test")) return json(connection);
-      if (url.endsWith("/media-server") && init?.method === "POST") {
-        complete("emby", "access");
-        status = { ...status, draft: { ...status.draft, emby: { serverName: "Home Emby", url: "http://emby:8096", apiKeyConfigured: true } } };
-        return json({ status, connection });
-      }
-      if (url.endsWith("/media-server/options")) return json(connection);
-      if (url.endsWith("/setup/plugins")) return json({ managed: true, policyAvailable: true, plugins: [
-        { capability: "arr", name: "Arr Automation", enabled: true, connection: "ready", pluginId: "hearalong.arr", support: "official" },
-      ] });
-      if (url.endsWith("/arr-connections")) return json({ editable: true, canTest: true, connections: [], lastResult: null });
-      if (url.endsWith("/access")) { complete("access", "media"); return json(status); }
-      if (url.endsWith("/media")) { complete("media", "companion-audio"); return json({ status, mappings: [] }); }
-      if (url.endsWith("/companion-audio/status")) return json({ available: true, configuredPairs: 0, ready: 7, reviewRequired: 0, errors: 0, lastCycle: "2026-11-23T12:00:00.000Z", message: "Audio preparation is healthy." });
-      if (url.endsWith("/activity/notifications")) return json([]);
-      if (url.endsWith("/companion-audio")) { complete("companion-audio", "review"); return json(status); }
-      if (url.endsWith("/finish")) {
-        complete("review", "review");
-        status = { ...status, mode: "ready" };
-        return json(status);
-      }
-      if (url.startsWith("/api/session")) return json({ state: "idle", companionAudio: { available: false, reason: "Start primary playback.", streams: [] }, televisionAudio: { selectedIndex: null, streams: [] }, availableSessions: [] });
-      throw new Error(`Unexpected request: ${url}`);
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/status")) return json(status);
+        if (url.endsWith("/security")) {
+          complete("security", "emby");
+          status = {
+            ...status,
+            ownerPasswordConfigured: true,
+            account: { id: "owner", username: "Owner", role: "admin", owner: true },
+          };
+          return json(status);
+        }
+        if (url.endsWith("/media-server/test")) return json(connection);
+        if (url.endsWith("/media-server") && init?.method === "POST") {
+          complete("emby", "access");
+          status = {
+            ...status,
+            draft: {
+              ...status.draft,
+              emby: { serverName: "Home Emby", url: "http://emby:8096", apiKeyConfigured: true },
+            },
+          };
+          return json({ status, connection });
+        }
+        if (url.endsWith("/media-server/options")) return json(connection);
+        if (url.endsWith("/setup/plugins"))
+          return json({
+            managed: true,
+            policyAvailable: true,
+            plugins: [
+              {
+                capability: "arr",
+                name: "Arr Automation",
+                enabled: true,
+                connection: "ready",
+                pluginId: "hearalong.arr",
+                support: "official",
+              },
+            ],
+          });
+        if (url.endsWith("/arr-connections"))
+          return json({ editable: true, canTest: true, connections: [], lastResult: null });
+        if (url.endsWith("/access")) {
+          complete("access", "media");
+          return json(status);
+        }
+        if (url.endsWith("/media")) {
+          complete("media", "companion-audio");
+          return json({ status, mappings: [] });
+        }
+        if (url.endsWith("/companion-audio/status"))
+          return json({
+            available: true,
+            configuredPairs: 0,
+            ready: 7,
+            reviewRequired: 0,
+            errors: 0,
+            lastCycle: "2026-11-23T12:00:00.000Z",
+            message: "Audio preparation is healthy.",
+          });
+        if (url.endsWith("/activity/notifications")) return json([]);
+        if (url.endsWith("/companion-audio")) {
+          complete("companion-audio", "review");
+          return json(status);
+        }
+        if (url.endsWith("/finish")) {
+          complete("review", "review");
+          status = { ...status, mode: "ready" };
+          return json(status);
+        }
+        if (url.startsWith("/api/session"))
+          return json({
+            state: "idle",
+            companionAudio: { available: false, reason: "Start primary playback.", streams: [] },
+            televisionAudio: { selectedIndex: null, streams: [] },
+            availableSessions: [],
+          });
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
     const { container } = render(<RootApp />);
 
     fireEvent.change(await screen.findByRole("textbox", { name: "Owner name" }), { target: { value: "Owner" } });
@@ -311,7 +456,9 @@ describe("routed setup and authentication", () => {
     expect(choose.getByRole("button", { name: "Add Sonarr (TV)" })).toBeVisible();
     fireEvent.click(choose.getByRole("button", { name: "Cancel" }));
     expect(addArr).toHaveFocus();
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Manage Arr Automation" })).getByRole("button", { name: "Done" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Manage Arr Automation" })).getByRole("button", { name: "Done" }),
+    );
     fireEvent.click(connections);
     fireEvent.click(await screen.findByRole("button", { name: "Add media server" }));
     const editor = screen.getByRole("dialog", { name: "Add media server" });
@@ -335,7 +482,9 @@ describe("routed setup and authentication", () => {
     expect(pathsForm).not.toBeNull();
     fireEvent.click(within(pathsForm!).getByRole("button", { name: "Save changes" }));
     await screen.findByText("Media paths saved for this Emby server.");
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Manage Home Emby (Emby)" })).getByRole("button", { name: "Done" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Manage Home Emby (Emby)" })).getByRole("button", { name: "Done" }),
+    );
 
     const audio = screen.getByRole("tab", { name: "Companion audio" });
     fireEvent.click(audio);

@@ -4,11 +4,18 @@ import { setupApi } from "../api/setupApi.js";
 import * as pictures from "./profilePicture.js";
 import { AccountPicture } from "./AccountPicture.js";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("does not start an upload if the user left the account during image preparation", async () => {
   let finish!: (value: string) => void;
-  vi.spyOn(pictures, "profilePicture").mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
+  vi.spyOn(pictures, "profilePicture").mockReturnValue(
+    new Promise<string>(resolve => {
+      finish = resolve;
+    }),
+  );
   const upload = vi.spyOn(setupApi, "saveAvatar").mockResolvedValue({ version: "new" });
   const changed = vi.fn();
   const { unmount } = render(<AccountPicture version={undefined} onChange={changed} />);

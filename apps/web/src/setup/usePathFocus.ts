@@ -9,5 +9,11 @@ export function usePathFocus(count: number) {
     adding.current = false;
     last.current?.focus();
   }, [count]);
-  return { add, last, focusNew: () => { adding.current = true; } };
+  return {
+    add,
+    last,
+    focusNew: () => {
+      adding.current = true;
+    },
+  };
 }

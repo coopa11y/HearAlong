@@ -36,25 +36,33 @@ export function connectSuggestions(input, list, onChoose) {
   }
 
   function replaceOptions(next) {
-    if (next.length === items.length && next.every(({ value, label, detail }, i) =>
-      value === items[i].value && label === items[i].label && detail === items[i].detail)) return;
+    if (
+      next.length === items.length &&
+      next.every(
+        ({ value, label, detail }, i) =>
+          value === items[i].value && label === items[i].label && detail === items[i].detail,
+      )
+    )
+      return;
     highlight(-1);
     items = next;
     const doc = list.ownerDocument;
-    list.replaceChildren(...items.map(({ label, detail }, index) => {
-      const option = doc.createElement("li");
-      option.id = `${list.id}-${index}`;
-      option.dataset.index = String(index);
-      option.setAttribute("role", "option");
-      option.setAttribute("aria-selected", "false");
-      option.textContent = label;
-      if (detail) {
-        const context = doc.createElement("small");
-        context.textContent = detail;
-        option.append(context);
-      }
-      return option;
-    }));
+    list.replaceChildren(
+      ...items.map(({ label, detail }, index) => {
+        const option = doc.createElement("li");
+        option.id = `${list.id}-${index}`;
+        option.dataset.index = String(index);
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.textContent = label;
+        if (detail) {
+          const context = doc.createElement("small");
+          context.textContent = detail;
+          option.append(context);
+        }
+        return option;
+      }),
+    );
     list.scrollTop = 0;
     reflect();
   }
@@ -71,32 +79,72 @@ export function connectSuggestions(input, list, onChoose) {
     onChoose(item.value);
   }
 
-  input.addEventListener("focus", () => { dismissed = false; reflect(); }, { signal });
-  input.addEventListener("blur", dismiss, { signal });
-  input.addEventListener("compositionstart", () => { composing = true; replaceOptions([]); }, { signal });
-  input.addEventListener("compositionend", () => { composing = false; }, { signal });
-  input.addEventListener("input", () => { dismissed = false; replaceOptions([]); }, { signal });
-  input.addEventListener("keydown", event => {
-    if (composing || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (items.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-      event.preventDefault();
+  input.addEventListener(
+    "focus",
+    () => {
       dismissed = false;
       reflect();
-      highlight(event.key === "ArrowDown" ? Math.min(active + 1, items.length - 1)
-        : active < 0 ? items.length - 1 : Math.max(active - 1, 0));
-    } else if (event.key === "Escape" && !list.hidden) {
-      event.preventDefault();
-      dismiss();
-    } else if (event.key === "Enter" && active >= 0 && !list.hidden) {
-      event.preventDefault();
-      choose(active);
-    }
-  }, { signal });
+    },
+    { signal },
+  );
+  input.addEventListener("blur", dismiss, { signal });
+  input.addEventListener(
+    "compositionstart",
+    () => {
+      composing = true;
+      replaceOptions([]);
+    },
+    { signal },
+  );
+  input.addEventListener(
+    "compositionend",
+    () => {
+      composing = false;
+    },
+    { signal },
+  );
+  input.addEventListener(
+    "input",
+    () => {
+      dismissed = false;
+      replaceOptions([]);
+    },
+    { signal },
+  );
+  input.addEventListener(
+    "keydown",
+    event => {
+      if (composing || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (items.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        dismissed = false;
+        reflect();
+        highlight(
+          event.key === "ArrowDown"
+            ? Math.min(active + 1, items.length - 1)
+            : active < 0
+              ? items.length - 1
+              : Math.max(active - 1, 0),
+        );
+      } else if (event.key === "Escape" && !list.hidden) {
+        event.preventDefault();
+        dismiss();
+      } else if (event.key === "Enter" && active >= 0 && !list.hidden) {
+        event.preventDefault();
+        choose(active);
+      }
+    },
+    { signal },
+  );
   list.addEventListener("mousedown", event => event.preventDefault(), { signal });
-  list.addEventListener("click", event => {
-    const option = event.target.closest("[role=option]");
-    if (option) choose(Number(option.dataset.index));
-  }, { signal });
+  list.addEventListener(
+    "click",
+    event => {
+      const option = event.target.closest("[role=option]");
+      if (option) choose(Number(option.dataset.index));
+    },
+    { signal },
+  );
   reflect();
   return {
     replaceOptions,
@@ -104,7 +152,8 @@ export function connectSuggestions(input, list, onChoose) {
     dispose() {
       listeners.abort();
       replaceOptions([]);
-      for (const name of ["role", "aria-autocomplete", "aria-controls", "aria-expanded", "aria-activedescendant"]) input.removeAttribute(name);
+      for (const name of ["role", "aria-autocomplete", "aria-controls", "aria-expanded", "aria-activedescendant"])
+        input.removeAttribute(name);
     },
   };
 }

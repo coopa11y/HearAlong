@@ -4,7 +4,10 @@ import { focusLibraryTitle } from "./libraryTitles.js";
 
 // Keep navigation state for this workspace only. Never retain a catalog or a grant.
 export type BrowseWindow = {
-  key: string; revision: string | undefined; count: number; expanded: Set<string>;
+  key: string;
+  revision: string | undefined;
+  count: number;
+  expanded: Set<string>;
   anchor?: { kind: "item" | "series"; id: string };
 };
 
@@ -14,9 +17,13 @@ export function createBrowseMemory(scope: string) {
   return {
     scope,
     query: () => search,
-    saveQuery: (value: string) => { search = value; },
+    saveQuery: (value: string) => {
+      search = value;
+    },
     read: () => saved,
-    remember: (next: BrowseWindow | undefined) => { saved = next; },
+    remember: (next: BrowseWindow | undefined) => {
+      saved = next;
+    },
   };
 }
 export type BrowseMemory = ReturnType<typeof createBrowseMemory>;
@@ -26,15 +33,20 @@ export function useBrowseMemory(account: string | undefined, canBrowse: boolean)
   return useMemo(() => createBrowseMemory(scope), [scope]);
 }
 
-export function useBrowseAnchor(results: RefObject<HTMLElement | null>, memory: BrowseMemory | undefined,
-  { key, revision, count, ready }: Pick<BrowseWindow, "key" | "revision" | "count"> & { ready: boolean }) {
+export function useBrowseAnchor(
+  results: RefObject<HTMLElement | null>,
+  memory: BrowseMemory | undefined,
+  { key, revision, count, ready }: Pick<BrowseWindow, "key" | "revision" | "count"> & { ready: boolean },
+) {
   const restoring = useRef(true);
   useLayoutEffect(() => {
     const section = results.current;
     if (!section || !memory || !ready) return;
     const saved = memory.read();
-    const current: BrowseWindow = saved?.key === key && saved.revision === revision
-      ? { ...saved, count } : { key, revision, count, expanded: new Set() };
+    const current: BrowseWindow =
+      saved?.key === key && saved.revision === revision
+        ? { ...saved, count }
+        : { key, revision, count, expanded: new Set() };
     memory.remember(current);
     const capture = (event: FocusEvent) => {
       if (!(event.target instanceof HTMLElement)) return;
@@ -59,7 +71,11 @@ export function useBrowseAnchor(results: RefObject<HTMLElement | null>, memory: 
       const anchor = current.anchor;
       if (anchor && (document.activeElement === document.body || document.activeElement?.id === "browse-title")) {
         if (anchor.kind === "item") focusLibraryTitle(section, anchor.id);
-        else groups.find(group => group.dataset.seriesId === anchor.id)?.querySelector("summary")?.focus();
+        else
+          groups
+            .find(group => group.dataset.seriesId === anchor.id)
+            ?.querySelector("summary")
+            ?.focus();
       }
     }
     return () => {

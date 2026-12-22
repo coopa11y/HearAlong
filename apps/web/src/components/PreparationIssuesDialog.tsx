@@ -5,9 +5,7 @@ import { PendingButton } from "./PendingButton.js";
 import { IssuePages } from "./IssuePages.js";
 import { setupApi } from "../api/setupApi.js";
 
-type RetryFeedback = { title: string } & (
-  { state: "submitting" | "queued" } | { state: "failed"; message: string }
-);
+type RetryFeedback = { title: string } & ({ state: "submitting" | "queued" } | { state: "failed"; message: string });
 
 function describeRetry(status: AudioPreparationStatus, id: string, action: RetryFeedback): string {
   const { title } = action;
@@ -21,7 +19,13 @@ function describeRetry(status: AudioPreparationStatus, id: string, action: Retry
   return `Retry queued for ${title}. No replacement search was requested.`;
 }
 
-export function PreparationIssuesDialog({ status, onRetry, onClose, onOpenSettings, returnFocusRef }: {
+export function PreparationIssuesDialog({
+  status,
+  onRetry,
+  onClose,
+  onOpenSettings,
+  returnFocusRef,
+}: {
   status: AudioPreparationStatus;
   onRetry: (id: string) => Promise<void>;
   onClose: () => void;
@@ -49,39 +53,86 @@ export function PreparationIssuesDialog({ status, onRetry, onClose, onOpenSettin
   }
   const latest = actions[lastId];
 
-  return <SettingsDialog className="preparation-review" title="Companion preparation" onClose={onClose}
-    returnFocusRef={returnFocusRef} focusFallback="[data-product-view-title], #product-open-settings">
-    {status.available || !latest ? <p>{status.message}</p> : null}
-    <p className="preparation-action-status" role="status" aria-atomic="true">{latest ? describeRetry(status, lastId, latest) : ""}</p>
-    <IssuePages name="preparation issues" total={status.reviewRequired} initial={status.issues ?? []}
-      revision={status.issueRevision} refreshKey={status.queueRevision} load={async offset => {
-        const next = await setupApi.audioPreparationStatus(offset);
-        if (!next.available || next.issueRevision !== status.issueRevision) {
-          throw new Error("Preparation status changed or is unavailable. Wait for the next refresh and try again.");
+  return (
+    <SettingsDialog
+      className="preparation-review"
+      title="Companion preparation"
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+      focusFallback="[data-product-view-title], #product-open-settings"
+    >
+      {status.available || !latest ? <p>{status.message}</p> : null}
+      <p className="preparation-action-status" role="status" aria-atomic="true">
+        {latest ? describeRetry(status, lastId, latest) : ""}
+      </p>
+      <IssuePages
+        name="preparation issues"
+        total={status.reviewRequired}
+        initial={status.issues ?? []}
+        revision={status.issueRevision}
+        refreshKey={status.queueRevision}
+        load={async offset => {
+          const next = await setupApi.audioPreparationStatus(offset);
+          if (!next.available || next.issueRevision !== status.issueRevision) {
+            throw new Error("Preparation status changed or is unavailable. Wait for the next refresh and try again.");
+          }
+          return next.issues;
+        }}
+      >
+        {issues =>
+          groups(issues).map(group =>
+            group.issues.length ? (
+              <section key={group.label} aria-label={group.label}>
+                <h3>
+                  {group.label} ({group.issues.length})
+                </h3>
+                <ul className="preparation-issue-list">
+                  {group.issues.map(issue => {
+                    const outcome = status.retryOutcomes?.[issue.id];
+                    const action = actions[issue.id];
+                    const submitting = action?.state === "submitting";
+                    const queued = issue.actionPending || outcome === "queued" || outcome === "unavailable";
+                    const unavailable = !status.available && !queued && !submitting;
+                    return (
+                      <li key={issue.id}>
+                        <div>
+                          <strong>{issue.title}</strong>
+                          <p>{issue.reason}</p>
+                          {action && issue.id !== lastId ? <p>{describeRetry(status, issue.id, action)}</p> : null}
+                          {issue.attempts ? <small>Preparation attempts: {issue.attempts}</small> : null}
+                          {issue.lastAttempt ? (
+                            <small>
+                              Last attempt:{" "}
+                              <time dateTime={issue.lastAttempt}>{new Date(issue.lastAttempt).toLocaleString()}</time>
+                            </small>
+                          ) : null}
+                        </div>
+                        {issue.retryable !== false ? (
+                          <PendingButton
+                            pending={submitting}
+                            blocked={queued || unavailable}
+                            pendingLabel="Queuing retry…"
+                            aria-label={`${queued ? "Preparation retry pending" : unavailable ? "Worker unavailable" : "Retry preparation"}: ${issue.title}`}
+                            onClick={() => void retry(issue)}
+                          >
+                            {queued ? "Retry pending" : unavailable ? "Worker unavailable" : "Retry preparation"}
+                          </PendingButton>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ) : null,
+          )
         }
-        return next.issues;
-      }}>
-    {issues => groups(issues).map(group => group.issues.length ? <section key={group.label} aria-label={group.label}>
-      <h3>{group.label} ({group.issues.length})</h3>
-      <ul className="preparation-issue-list">{group.issues.map(issue => {
-        const outcome = status.retryOutcomes?.[issue.id];
-        const action = actions[issue.id];
-        const submitting = action?.state === "submitting";
-        const queued = issue.actionPending || outcome === "queued" || outcome === "unavailable";
-        const unavailable = !status.available && !queued && !submitting;
-        return <li key={issue.id}>
-          <div><strong>{issue.title}</strong><p>{issue.reason}</p>
-            {action && issue.id !== lastId ? <p>{describeRetry(status, issue.id, action)}</p> : null}
-            {issue.attempts ? <small>Preparation attempts: {issue.attempts}</small> : null}
-            {issue.lastAttempt ? <small>Last attempt: <time dateTime={issue.lastAttempt}>{new Date(issue.lastAttempt).toLocaleString()}</time></small> : null}</div>
-          {issue.retryable !== false ? <PendingButton pending={submitting} blocked={queued || unavailable} pendingLabel="Queuing retry…"
-            aria-label={`${queued ? "Preparation retry pending" : unavailable ? "Worker unavailable" : "Retry preparation"}: ${issue.title}`}
-            onClick={() => void retry(issue)}>{queued ? "Retry pending" : unavailable ? "Worker unavailable" : "Retry preparation"}</PendingButton> : null}
-        </li>;
-      })}</ul>
-    </section> : null)}
-    </IssuePages>
-    {status.available && !status.reviewRequired ? <p>No issues are currently reported.</p> : null}
-    {onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>Companion audio settings</button> : null}
-  </SettingsDialog>;
+      </IssuePages>
+      {status.available && !status.reviewRequired ? <p>No issues are currently reported.</p> : null}
+      {onOpenSettings ? (
+        <button className="text-button" type="button" onClick={onOpenSettings}>
+          Companion audio settings
+        </button>
+      ) : null}
+    </SettingsDialog>
+  );
 }

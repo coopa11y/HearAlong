@@ -5,7 +5,13 @@ import { ResetChanges } from "../setup/ResetChanges.js";
 import { pictureTypes, profilePicture } from "./profilePicture.js";
 import { PendingButton } from "../components/PendingButton.js";
 
-export function AccountPicture({ version, onChange }: { version: string | undefined; onChange: (version?: string) => void }) {
+export function AccountPicture({
+  version,
+  onChange,
+}: {
+  version: string | undefined;
+  onChange: (version?: string) => void;
+}) {
   const description = useId();
   const field = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(false);
@@ -31,8 +37,11 @@ export function AccountPicture({ version, onChange }: { version: string | undefi
       setSelected(false);
       setNotice("Profile picture saved.");
       onChange(saved.version);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save your picture."); }
-    finally { setOperation(undefined); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save your picture.");
+    } finally {
+      setOperation(undefined);
+    }
   }
 
   async function remove(button: HTMLButtonElement) {
@@ -45,27 +54,75 @@ export function AccountPicture({ version, onChange }: { version: string | undefi
       if (document.activeElement === button) field.current?.focus();
       setNotice("Profile picture removed. The default icon is in use.");
       onChange();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not remove your picture."); }
-    finally { setOperation(undefined); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not remove your picture.");
+    } finally {
+      setOperation(undefined);
+    }
   }
 
-  return <form className="account-picture" onSubmit={event => void save(event)}>
-    <p>{version ? "Your profile picture replaces the default icon in the header." : "You’re using the default account icon."}</p>
-    <p className="settings-lead" id={description}>Optional. Choose a PNG, JPEG, or WebP up to 8 MB. HearAlong crops it to a square and keeps only the resized picture.</p>
-    <label className="setup-field"><span>Choose profile picture</span>
-      <input type="file" disabled={operation === "save"} ref={field} accept={pictureTypes.join(",")} aria-describedby={description}
-        onChange={event => { setSelected(Boolean(event.currentTarget.files?.length)); setNotice(""); setError(""); }} />
-    </label>
-    <div className="account-picture-actions">
-      <PendingButton type="submit" className="setup-secondary" blocked={!selected || busy} pending={operation === "save"}
-        pendingLabel="Saving profile picture…">Save profile picture</PendingButton>
-      <ResetChanges disabled={!selected || busy} draft={{ section: "profile picture selection", restore: () => {
-        if (field.current) field.current.value = "";
-        setSelected(false); setError(""); setNotice("");
-      } }} />
-      {version ? <PendingButton className="setup-secondary" blocked={busy} pending={operation === "remove"} pendingLabel="Removing picture…"
-        onClick={event => void remove(event.currentTarget)}>Remove profile picture</PendingButton> : null}
-    </div>
-    <StepError message={error} /><p role="status">{notice}</p>
-  </form>;
+  return (
+    <form className="account-picture" onSubmit={event => void save(event)}>
+      <p>
+        {version
+          ? "Your profile picture replaces the default icon in the header."
+          : "You’re using the default account icon."}
+      </p>
+      <p className="settings-lead" id={description}>
+        Optional. Choose a PNG, JPEG, or WebP up to 8 MB. HearAlong crops it to a square and keeps only the resized
+        picture.
+      </p>
+      <label className="setup-field">
+        <span>Choose profile picture</span>
+        <input
+          type="file"
+          disabled={operation === "save"}
+          ref={field}
+          accept={pictureTypes.join(",")}
+          aria-describedby={description}
+          onChange={event => {
+            setSelected(Boolean(event.currentTarget.files?.length));
+            setNotice("");
+            setError("");
+          }}
+        />
+      </label>
+      <div className="account-picture-actions">
+        <PendingButton
+          type="submit"
+          className="setup-secondary"
+          blocked={!selected || busy}
+          pending={operation === "save"}
+          pendingLabel="Saving profile picture…"
+        >
+          Save profile picture
+        </PendingButton>
+        <ResetChanges
+          disabled={!selected || busy}
+          draft={{
+            section: "profile picture selection",
+            restore: () => {
+              if (field.current) field.current.value = "";
+              setSelected(false);
+              setError("");
+              setNotice("");
+            },
+          }}
+        />
+        {version ? (
+          <PendingButton
+            className="setup-secondary"
+            blocked={busy}
+            pending={operation === "remove"}
+            pendingLabel="Removing picture…"
+            onClick={event => void remove(event.currentTarget)}
+          >
+            Remove profile picture
+          </PendingButton>
+        ) : null}
+      </div>
+      <StepError message={error} />
+      <p role="status">{notice}</p>
+    </form>
+  );
 }

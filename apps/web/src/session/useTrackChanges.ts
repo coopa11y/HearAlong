@@ -15,7 +15,15 @@ interface TrackControls {
   leave: () => void;
 }
 
-export function useTrackChanges({ session, audio, canControl, offsetMs, setTrackError, setError, leave }: TrackControls) {
+export function useTrackChanges({
+  session,
+  audio,
+  canControl,
+  offsetMs,
+  setTrackError,
+  setError,
+  leave,
+}: TrackControls) {
   const { fetchStatus, status, statusRef, chooseCompanionStream, companionStreamIndexRef } = session;
   const { joined, joiningRef, startAudio, synchronizePhonePlayback } = audio;
   const [changingTrack, setChangingTrack] = useState<"TV" | "headphone" | null>(null);
@@ -29,7 +37,12 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
   useEffect(() => {
     if (operation.current && !samePlaybackTarget(status, operation.current.target)) cancel();
   }, [status, cancel]);
-  useEffect(() => () => { operation.current = null; }, []);
+  useEffect(
+    () => () => {
+      operation.current = null;
+    },
+    [],
+  );
 
   async function changeTrack(kind: NonNullable<typeof changingTrack>, streamIndex: number) {
     // The stream index belongs to the options rendered for this target, not a
@@ -38,10 +51,14 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
     if (!samePlaybackTarget(statusRef.current, target)) return;
     if (joiningRef.current || !target.sessionId || !target.nowPlaying || (kind === "TV" && !canControl)) return;
     setTrackError(null);
-    if (kind === "headphone" && !joined) { chooseCompanionStream(streamIndex); return; }
+    if (kind === "headphone" && !joined) {
+      chooseCompanionStream(streamIndex);
+      return;
+    }
     const current = { target };
     operation.current = current;
-    const active = () => current === operation.current && joiningRef.current && samePlaybackTarget(statusRef.current, target);
+    const active = () =>
+      current === operation.current && joiningRef.current && samePlaybackTarget(statusRef.current, target);
     const loadHeadphones = async (index: number | null) => {
       // The TV may pause or seek during the media load. Use the latest session
       // sample, not the position or play state from the time of the selection.
@@ -56,20 +73,28 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
       if (kind === "TV") {
         if (!target.playbackTarget) throw new Error("Refresh playback before choosing a TV track.");
         await prepareTelevisionAudio(target.sessionId, { streamIndex, playbackTarget: target.playbackTarget });
-        const confirmed = await waitForPlaybackState(target, next => next.televisionAudio.selectedIndex === streamIndex, fetchStatus, active);
-        if (!confirmed && active()) setTrackError("The TV did not confirm that track. Check the TV audio or try again.");
+        const confirmed = await waitForPlaybackState(
+          target,
+          next => next.televisionAudio.selectedIndex === streamIndex,
+          fetchStatus,
+          active,
+        );
+        if (!confirmed && active())
+          setTrackError("The TV did not confirm that track. Check the TV audio or try again.");
       } else {
         const previous = companionStreamIndexRef.current;
         try {
           if (await loadHeadphones(streamIndex)) chooseCompanionStream(streamIndex);
         } catch {
           if (!active()) return;
-          if (await loadHeadphones(previous)) setTrackError("That audio track did not start. HearAlong restored the previous track.");
+          if (await loadHeadphones(previous))
+            setTrackError("That audio track did not start. HearAlong restored the previous track.");
         }
       }
     } catch (reason) {
       if (!active()) return;
-      if (kind === "TV") setTrackError(reason instanceof Error ? reason.message : "HearAlong could not change the TV audio track.");
+      if (kind === "TV")
+        setTrackError(reason instanceof Error ? reason.message : "HearAlong could not change the TV audio track.");
       else {
         leave();
         setError("Companion audio stopped. Join again to use the previous track.");
@@ -79,6 +104,10 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
     }
   }
 
-  return { changingTrack, cancel, changeTelevisionStream: (index: number) => changeTrack("TV", index),
-    changeCompanionStream: (index: number) => changeTrack("headphone", index) };
+  return {
+    changingTrack,
+    cancel,
+    changeTelevisionStream: (index: number) => changeTrack("TV", index),
+    changeCompanionStream: (index: number) => changeTrack("headphone", index),
+  };
 }

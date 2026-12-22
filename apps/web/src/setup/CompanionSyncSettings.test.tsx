@@ -6,22 +6,43 @@ import { CompanionSyncSettings } from "./CompanionSyncSettings.js";
 import { json, renderSettings, status, unmanaged } from "./settingsTestSupport.js";
 
 const movies: CompanionSyncPair = {
-  pin: "a".repeat(64), profiles: [{ id: 7, name: "Companion movies" }], state: "disabled",
-  checkedAt: 1_800_000_000, added: 0, updated: 0, skipped: 0, failed: 0,
+  pin: "a".repeat(64),
+  profiles: [{ id: 7, name: "Companion movies" }],
+  state: "disabled",
+  checkedAt: 1_800_000_000,
+  added: 0,
+  updated: 0,
+  skipped: 0,
+  failed: 0,
 };
 const series: CompanionSyncPair = {
-  ...movies, pin: "b".repeat(64), profiles: [{ id: 7, name: "Companion series" }], state: "running",
-  added: 23, updated: 4, skipped: 2, failed: 1,
+  ...movies,
+  pin: "b".repeat(64),
+  profiles: [{ id: 7, name: "Companion series" }],
+  state: "running",
+  added: 23,
+  updated: 4,
+  skipped: 2,
+  failed: 1,
   issues: [{ externalId: 31, title: "Test series", reason: "monitor" }],
 };
-const page: CompanionSyncPage = { enabled: true, revision: null, options: {}, pairs: { radarr: movies, sonarr: series } };
+const page: CompanionSyncPage = {
+  enabled: true,
+  revision: null,
+  options: {},
+  pairs: { radarr: movies, sonarr: series },
+};
 const radarr = { ongoing: true, backfill: false, profileId: 7, pin: movies.pin };
 const sonarr = { ongoing: false, backfill: true, profileId: 7, pin: series.pin };
 const button = (name: string) => screen.getByRole("button", { name });
 const movieToggle = () => screen.findByRole("checkbox", { name: "Sync new Radarr movies" });
 const movieProfile = () => screen.getByRole("combobox", { name: "Radarr companion quality profile" });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("opens sync separately from inventory and confirms changes to each pair before saving", async () => {
   const options = { radarr, sonarr };
@@ -47,7 +68,9 @@ it("opens sync separately from inventory and confirms changes to each pair befor
   expect(submit).toHaveAttribute("aria-disabled", "true");
   fireEvent.change(movieProfile(), { target: { value: "7" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Backfill existing Sonarr series" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Sonarr companion quality profile" }), { target: { value: "7" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Sonarr companion quality profile" }), {
+    target: { value: "7" },
+  });
   fireEvent.click(section);
   fireEvent.click(button("Done"));
   fireEvent.click(button("Keep editing"));
@@ -75,7 +98,10 @@ it("opens sync separately from inventory and confirms changes to each pair befor
 });
 
 it("keeps unsaved choices through refresh failures and requires a new selection for changed connections", async () => {
-  const read = vi.spyOn(setupApi, "companionSync").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page)
+  const read = vi
+    .spyOn(setupApi, "companionSync")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(page)
     .mockRejectedValueOnce(new Error("offline"));
   const write = vi.spyOn(setupApi, "saveCompanionSync");
   render(<CompanionSyncSettings />);
@@ -105,9 +131,15 @@ it("keeps unsaved choices through refresh failures and requires a new selection 
 });
 
 it("prevents duplicate submissions and never overwrites another administrator's newly saved options", async () => {
-  const read = vi.spyOn(setupApi, "companionSync").mockResolvedValueOnce({ ...page, options: { radarr }, revision: "old" });
+  const read = vi
+    .spyOn(setupApi, "companionSync")
+    .mockResolvedValueOnce({ ...page, options: { radarr }, revision: "old" });
   let reject!: (error: Error) => void;
-  const write = vi.spyOn(setupApi, "saveCompanionSync").mockReturnValue(new Promise<CompanionSyncSaved>((_, fail) => { reject = fail; }));
+  const write = vi.spyOn(setupApi, "saveCompanionSync").mockReturnValue(
+    new Promise<CompanionSyncSaved>((_, fail) => {
+      reject = fail;
+    }),
+  );
   render(<CompanionSyncSettings />);
   fireEvent.click(await movieToggle());
   const submit = button("Save catalog sync");
@@ -131,9 +163,12 @@ it("prevents duplicate submissions and never overwrites another administrator's 
 
 it("allows reducing saved scope while Arr Automation is offline, without authorizing new work", async () => {
   const offline = { ...page, enabled: false, pairs: {}, options: { radarr: { ...radarr, backfill: true } } };
-  vi.stubGlobal("fetch", vi.fn(async () => json({ managed: true, policyAvailable: true, plugins: [
-    { ...unmanaged.plugins[1], connection: "offline" },
-  ] })));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      json({ managed: true, policyAvailable: true, plugins: [{ ...unmanaged.plugins[1], connection: "offline" }] }),
+    ),
+  );
   vi.spyOn(setupApi, "companionSync").mockResolvedValue(offline);
   const write = vi.spyOn(setupApi, "saveCompanionSync").mockResolvedValue({ options: { radarr }, revision: "reduced" });
   renderSettings("plugins", vi.fn(), status, false);

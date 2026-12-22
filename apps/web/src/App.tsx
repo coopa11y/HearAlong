@@ -8,7 +8,20 @@ import type { ListeningState } from "./components/listeningState.js";
 import type { AudioPreparationStatus, NextEpisodeBehavior } from "@hearalong/shared";
 import type { CompanionPreference } from "./session/preferredCompanion.js";
 
-export function App({ accountId, visible = true, onListeningChange, nextEpisodePreference, companionPreference, canControl = true, canBrowse = canControl, noPlaybackGrant = false, onBrowse = () => undefined, onOpenSettings = () => undefined, preparationStatus, onRetryPreparation }: {
+export function App({
+  accountId,
+  visible = true,
+  onListeningChange,
+  nextEpisodePreference,
+  companionPreference,
+  canControl = true,
+  canBrowse = canControl,
+  noPlaybackGrant = false,
+  onBrowse = () => undefined,
+  onOpenSettings = () => undefined,
+  preparationStatus,
+  onRetryPreparation,
+}: {
   accountId?: string | undefined;
   visible?: boolean;
   onListeningChange?: (state: ListeningState) => void;
@@ -43,33 +56,74 @@ export function App({ accountId, visible = true, onListeningChange, nextEpisodeP
 
   return (
     <>
-      {visible ? <main className="app-shell">
-        <AppNavigation current="playback" canBrowse={canBrowse} onNavigate={(view) => { if (view === "browse") onBrowse(); }} onOpenSettings={onOpenSettings} preparationStatus={preparationStatus} onRetryPreparation={onRetryPreparation} />
-
-        <div className="player-content" id="now-playing-content" role="region" aria-label="Now playing" tabIndex={-1}
-          onFocusCapture={event => { playbackFocus.current = event.target; }}
-          onBlurCapture={event => { if (event.relatedTarget) playbackFocus.current = null; }}>
-        <p className="sr-only" role="status" aria-atomic="true">{audioOptionsOpen ? "" : hearAlong.announcement}</p>
-        {hearAlong.error && !audioOptionsOpen ? <div className="notice error" role="alert">{hearAlong.error}</div> : null}
-        <PlaybackRecoveryNotice hearAlong={hearAlong} returnFocusRef={audioOptionsButtonRef} />
-        {playing ? (
-          <ActivePlayback
-            hearAlong={hearAlong}
-            playing={playing}
-            onOpenAudioOptions={() => setAudioOptionsOpen(true)}
-            audioOptionsButtonRef={audioOptionsButtonRef}
+      {visible ? (
+        <main className="app-shell">
+          <AppNavigation
+            current="playback"
+            canBrowse={canBrowse}
+            onNavigate={view => {
+              if (view === "browse") onBrowse();
+            }}
+            onOpenSettings={onOpenSettings}
+            preparationStatus={preparationStatus}
+            onRetryPreparation={onRetryPreparation}
           />
-        ) : <>
-          <EmptyPlayback hearAlong={hearAlong} noPlaybackGrant={noPlaybackGrant} />
-          {hearAlong.status.availableSessions.length > 0 ? <button ref={audioOptionsButtonRef} className="secondary-action" type="button" onClick={() => setAudioOptionsOpen(true)}>Audio options…</button> : null}
-        </>}
-        </div>
-      </main> : null}
+
+          <div
+            className="player-content"
+            id="now-playing-content"
+            role="region"
+            aria-label="Now playing"
+            tabIndex={-1}
+            onFocusCapture={event => {
+              playbackFocus.current = event.target;
+            }}
+            onBlurCapture={event => {
+              if (event.relatedTarget) playbackFocus.current = null;
+            }}
+          >
+            <p className="sr-only" role="status" aria-atomic="true">
+              {audioOptionsOpen ? "" : hearAlong.announcement}
+            </p>
+            {hearAlong.error && !audioOptionsOpen ? (
+              <div className="notice error" role="alert">
+                {hearAlong.error}
+              </div>
+            ) : null}
+            <PlaybackRecoveryNotice hearAlong={hearAlong} returnFocusRef={audioOptionsButtonRef} />
+            {playing ? (
+              <ActivePlayback
+                hearAlong={hearAlong}
+                playing={playing}
+                onOpenAudioOptions={() => setAudioOptionsOpen(true)}
+                audioOptionsButtonRef={audioOptionsButtonRef}
+              />
+            ) : (
+              <>
+                <EmptyPlayback hearAlong={hearAlong} noPlaybackGrant={noPlaybackGrant} />
+                {hearAlong.status.availableSessions.length > 0 ? (
+                  <button
+                    ref={audioOptionsButtonRef}
+                    className="secondary-action"
+                    type="button"
+                    onClick={() => setAudioOptionsOpen(true)}
+                  >
+                    Audio options…
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+        </main>
+      ) : null}
 
       {visible && audioOptionsOpen && !hearAlong.pendingNextEpisode ? (
         <AudioOptionsDialog
           hearAlong={hearAlong}
-          onClose={() => { hearAlong.clearTrackError(); setAudioOptionsOpen(false); }}
+          onClose={() => {
+            hearAlong.clearTrackError();
+            setAudioOptionsOpen(false);
+          }}
           returnFocusRef={audioOptionsButtonRef}
         />
       ) : null}

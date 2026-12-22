@@ -12,7 +12,10 @@ function searchBox() {
   return { input, list, choose, view };
 }
 
-const apples = [{ value: "first", label: "Apple", detail: "Red" }, { value: "second", label: "Apricot" }];
+const apples = [
+  { value: "first", label: "Apple", detail: "Red" },
+  { value: "second", label: "Apricot" },
+];
 
 afterEach(() => document.body.replaceChildren());
 
