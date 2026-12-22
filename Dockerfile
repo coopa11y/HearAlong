@@ -28,7 +28,7 @@ RUN pnpm --filter @hearalong/server deploy --prod /out/server
 
 FROM node-runtime AS runtime
 
-ARG VERSION=1.1.0
+ARG VERSION=1.2.0-rc.1
 
 RUN apk add --no-cache ffmpeg-9.1=9.1-r1 tini \
     && addgroup -g 1000 node \

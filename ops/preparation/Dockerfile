@@ -50,7 +50,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
 
 FROM python-runtime AS runtime
 ARG ENGINE_VERSION
-ARG VERSION=1.1.0
+ARG VERSION=1.2.0-rc.1
 
 COPY --from=dependencies /opt/venv /opt/venv
 COPY --from=dependencies /opt/companion-engine/ENGINE_ORIGIN_COMMIT /opt/companion-engine/
