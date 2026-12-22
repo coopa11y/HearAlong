@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { createSyntheticPlayback } from "./synthetic-playback-fixture.mjs";
 
-test("serves seekable synthetic audio and exposes repeatable mobile scenarios", async (t) => {
+test("serves seekable synthetic audio and exposes repeatable mobile scenarios", async t => {
   const playback = createSyntheticPlayback({
     tracks: { english: [], ad: [] },
     extended: true,
@@ -13,10 +13,10 @@ test("serves seekable synthetic audio and exposes repeatable mobile scenarios", 
     },
   });
   const server = createServer((req, res) => void playback(req, res, new URL(req.url, "http://localhost")));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const fetchFixture = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
-  const scenario = (action) => fetchFixture(`/api/fixture/playback?action=${action}`, { method: "POST" });
+  const scenario = action => fetchFixture(`/api/fixture/playback?action=${action}`, { method: "POST" });
 
   const wave = await fetchFixture("/api/audio/file.m4a", { headers: { Range: "bytes=0-43" } });
   assert.equal(wave.status, 206);
@@ -30,7 +30,8 @@ test("serves seekable synthetic audio and exposes repeatable mobile scenarios", 
   assert.notEqual(next.nowPlaying.id, first.nowPlaying.id);
   assert.equal(next.episode, 1);
   const paused = await fetchFixture("/api/session/fixture-tv/control", {
-    method: "POST", body: JSON.stringify({ command: "pause" }),
+    method: "POST",
+    body: JSON.stringify({ command: "pause" }),
   });
   assert.equal(paused.status, 200);
   assert.equal((await (await fetchFixture("/api/session")).json()).nowPlaying.paused, true);

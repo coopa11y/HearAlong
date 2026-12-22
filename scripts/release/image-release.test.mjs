@@ -4,30 +4,50 @@ import { requireMatchingRelease } from "./image-release.mjs";
 
 const revision = "a".repeat(40);
 const version = "1.2.0-rc.1";
-const image = (name, values = {}) => ({ image: name, labels: {
-  "org.opencontainers.image.version": values.version ?? version,
-  "org.opencontainers.image.revision": values.revision ?? revision,
-  ...(values.source ? { "org.opencontainers.image.source": values.source } : {}),
-} });
+const image = (name, values = {}) => ({
+  image: name,
+  labels: {
+    "org.opencontainers.image.version": values.version ?? version,
+    "org.opencontainers.image.revision": values.revision ?? revision,
+    ...(values.source ? { "org.opencontainers.image.source": values.source } : {}),
+  },
+});
 
 test("requires a single version and source commit for all production images", () => {
   const app = image("app");
   const worker = image("worker");
   const controller = image("controller");
   assert.deepEqual(requireMatchingRelease([app, worker, controller], { version, revision }), { version, revision });
-  assert.throws(() => requireMatchingRelease([app, image("worker", { version: "1.1.0" }), controller]), /worker does not match/);
-  assert.throws(() => requireMatchingRelease([app, worker, image("controller", { revision: "b".repeat(40) })]), /controller does not match/);
+  assert.throws(
+    () => requireMatchingRelease([app, image("worker", { version: "1.1.0" }), controller]),
+    /worker does not match/,
+  );
+  assert.throws(
+    () => requireMatchingRelease([app, worker, image("controller", { revision: "b".repeat(40) })]),
+    /controller does not match/,
+  );
 });
 
 test("rejects unlabelled images and an unexpectedly old but internally matching set", () => {
   assert.throws(() => requireMatchingRelease([{ image: "app" }]), /app does not match/);
-  assert.throws(() => requireMatchingRelease([image("app"), image("worker")], { version: "1.3.0", revision }), /app does not match/);
+  assert.throws(
+    () => requireMatchingRelease([image("app"), image("worker")], { version: "1.3.0", revision }),
+    /app does not match/,
+  );
 });
 
 test("CI requires the actual repository that built the candidate", () => {
   const source = "https://github.com/example/HearAlong";
-  assert.deepEqual(requireMatchingRelease([image("app", { source }), image("worker", { source })], { version, revision, source }),
-    { version, revision });
-  assert.throws(() => requireMatchingRelease([image("app", { source }), image("controller", { source: "https://github.com/example/AnotherRepository" })],
-    { version, revision, source }), /controller does not point to the repository/);
+  assert.deepEqual(
+    requireMatchingRelease([image("app", { source }), image("worker", { source })], { version, revision, source }),
+    { version, revision },
+  );
+  assert.throws(
+    () =>
+      requireMatchingRelease(
+        [image("app", { source }), image("controller", { source: "https://github.com/example/AnotherRepository" })],
+        { version, revision, source },
+      ),
+    /controller does not point to the repository/,
+  );
 });

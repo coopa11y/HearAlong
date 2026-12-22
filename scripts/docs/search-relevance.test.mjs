@@ -8,7 +8,8 @@ import { createDocSearch } from "../../apps/web/docs-site/search-ranking.js";
 import { buildDocumentation } from "./build.mjs";
 import { noMatchQueries, searchCases } from "./search-cases.mjs";
 
-const sameDestination = (href, expected) => href.endsWith(expected) || (!expected.includes("#") && href.split("#")[0].endsWith(expected));
+const sameDestination = (href, expected) =>
+  href.endsWith(expected) || (!expected.includes("#") && href.split("#")[0].endsWith(expected));
 const destination = target => {
   const [page, anchor] = target.split("#");
   return `./${page}.html${anchor ? `#${anchor}` : ""}`;
@@ -29,8 +30,15 @@ test("the packaged Wiki meets relevance expectations across listener, admin, dev
         const { results } = search(query);
         const actual = results.map(result => result.href);
         const rank = actual.findIndex(href => sameDestination(href, destination(target))) + 1;
-        if (!rank || rank > maxRank) failures.push(`${query} → expected ${target} in top ${maxRank}; got ${actual.slice(0, 4).join(", ") || "no results"}`);
-        assert.equal(new Set(actual.map(href => href.split("#")[0])).size, actual.length, `Duplicate article for ${query}`);
+        if (!rank || rank > maxRank)
+          failures.push(
+            `${query} → expected ${target} in top ${maxRank}; got ${actual.slice(0, 4).join(", ") || "no results"}`,
+          );
+        assert.equal(
+          new Set(actual.map(href => href.split("#")[0])).size,
+          actual.length,
+          `Duplicate article for ${query}`,
+        );
       }
     }
     for (const query of noMatchQueries) {
@@ -38,5 +46,7 @@ test("the packaged Wiki meets relevance expectations across listener, admin, dev
       if (results.length) failures.push(`${query} → expected no results; got ${results[0].href}`);
     }
     assert.deepEqual(failures, [], failures.join("\n"));
-  } finally { await rm(out, { force: true, recursive: true }); }
+  } finally {
+    await rm(out, { force: true, recursive: true });
+  }
 });

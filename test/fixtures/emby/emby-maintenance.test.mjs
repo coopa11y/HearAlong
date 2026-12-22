@@ -24,7 +24,13 @@ test("fixture provisioning refuses name adoption, binds a new ID and is read-onl
       return null;
     };
     const stateFile = path.join(root, "state.env");
-    const options = { request, stateFile, userName: "Fixture user", folderIds: ["fixture-folder"], deviceId: "fixture-device" };
+    const options = {
+      request,
+      stateFile,
+      userName: "Fixture user",
+      folderIds: ["fixture-folder"],
+      deviceId: "fixture-device",
+    };
     await assert.rejects(provisionFixture(options), /matching name/);
     assert.deepEqual(writes, []);
     users = [];
@@ -38,7 +44,9 @@ test("fixture provisioning refuses name adoption, binds a new ID and is read-onl
     writes.length = 0;
     assert.deepEqual(await provisionFixture(options), { userId: "fixture-user", created: false });
     assert.deepEqual(writes, []);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 for (const phase of ["policy", "password", "publication", "unknown ID"]) {
@@ -63,7 +71,13 @@ for (const phase of ["policy", "password", "publication", "unknown ID"]) {
       }
       return null;
     };
-    const options = { request, stateFile, userName: created.Name, folderIds: ["fixture-folder"], deviceId: "fixture-device" };
+    const options = {
+      request,
+      stateFile,
+      userName: created.Name,
+      folderIds: ["fixture-folder"],
+      deviceId: "fixture-device",
+    };
     try {
       await assert.rejects(provisionFixture(options));
       failing = false;
@@ -73,8 +87,14 @@ for (const phase of ["policy", "password", "publication", "unknown ID"]) {
         assert.deepEqual(await provisionFixture(options), { userId: created.Id, created: true });
       }
       assert.equal(mutations.filter(route => route === "/Users/New").length, 1);
-      assert.ok(mutations.every(route => ["/Users/New", "/Users/exact-fixture-id/Policy", "/Users/exact-fixture-id/Password"].includes(route)));
-    } finally { await rm(root, { recursive: true, force: true }); }
+      assert.ok(
+        mutations.every(route =>
+          ["/Users/New", "/Users/exact-fixture-id/Policy", "/Users/exact-fixture-id/Password"].includes(route),
+        ),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 }
 
@@ -83,12 +103,23 @@ test("playback fixture uses the dedicated account and header-only WebSocket auth
   try {
     const script = fileURLToPath(new URL("./emby-playback-fixture.mjs", import.meta.url));
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [script, "item-0"], {
-      timeout: 10_000, env: { ...process.env, EMBY_URL: server.url, EMBY_API_KEY: "unused-fixture-admin-key", EMBY_TEST_STATE_FILE: "",
-        EMBY_TEST_USERNAME: "Fixture listener", EMBY_TEST_PASSWORD: "unused-fixture-password", EMBY_TEST_USER_ID: "benchmark",
-        EMBY_TEST_DEVICE_ID: "fixture-device", EMBY_TEST_SERVER_ID: "fixture-server",
-        EMBY_TEST_DURATION_SECONDS: "0.1" },
+      timeout: 10_000,
+      env: {
+        ...process.env,
+        EMBY_URL: server.url,
+        EMBY_API_KEY: "unused-fixture-admin-key",
+        EMBY_TEST_STATE_FILE: "",
+        EMBY_TEST_USERNAME: "Fixture listener",
+        EMBY_TEST_PASSWORD: "unused-fixture-password",
+        EMBY_TEST_USER_ID: "benchmark",
+        EMBY_TEST_DEVICE_ID: "fixture-device",
+        EMBY_TEST_SERVER_ID: "fixture-server",
+        EMBY_TEST_DURATION_SECONDS: "0.1",
+      },
     });
     assert.equal(JSON.parse(stdout.trim()).sessionId, "fixture-session");
     assert.doesNotMatch(stdout + stderr, /fixture-playback-token|unused-fixture-admin-key|unused-fixture-password/);
-  } finally { server.close(); }
+  } finally {
+    server.close();
+  }
 });
