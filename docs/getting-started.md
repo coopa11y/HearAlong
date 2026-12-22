@@ -18,13 +18,15 @@ For Emby and Jellyfin, create an API key in the media server's administration da
 
 ## Install
 
-Start from the release tag that matches the images or source you intend to run. For version 1.1.0:
+For an installation using published images, start from the matching stable release tag. For version 1.1.0:
 
 ```sh
 git clone --branch v1.1.0 --depth 1 https://github.com/coopa11y/HearAlong.git
 cd HearAlong
 cp .env.example .env
 ```
+
+**Testing 1.2.0-rc.1:** Use the reviewed `dev` checkout, [build from source](../examples/docker/README.md), and use separate volumes. This candidate does not require a published tag. Do not combine candidate services with the stable images.
 
 In PowerShell, use `Copy-Item .env.example .env` for the copy step. If you already have a checkout or an existing `.env`, keep your file and compare it with [the example](../.env.example).
 

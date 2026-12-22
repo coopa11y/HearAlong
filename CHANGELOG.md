@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0-rc.1
+
+This is a release candidate for testing, not a stable release. Test with a copy of your configuration, not your production volumes.
 
 You can now keep a companion catalog in step with your primary library and decide separately whether to search for missing files. Both features start off.
 
