@@ -1,29 +1,31 @@
 import type { LibraryResponse, LibraryScanStatus, SetupStatus } from "@hearalong/shared";
-import { request as sendSettings, body } from "./settingsRequest.js";
-import { hearAlongFetch } from "./request.js";
+import { request, body, SetupRequestError } from "./settingsRequest.js";
 
-interface ApiError {
-  error?: string;
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await hearAlongFetch(url, { ...init, cache: "no-store" });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as ApiError | null;
-    throw new Error(body?.error ?? "HearAlong could not load the library.");
+async function saveSchedule(refreshIntervalMinutes: number, previous: number) {
+  try {
+    return await request<SetupStatus>("/api/setup/library", {
+      method: "POST",
+      headers: { "If-Match": `"library-${previous}"` },
+      body: body({ refreshIntervalMinutes }),
+    });
+  } catch (error) {
+    if (!(error instanceof SetupRequestError) || error.code !== "outcome_unknown") throw error;
+    const latest = await request<SetupStatus>("/api/setup/status").catch(() => null);
+    if (
+      latest &&
+      latest.account?.role === "admin" &&
+      latest.draft.library.refreshIntervalMinutes === refreshIntervalMinutes
+    )
+      return latest;
+    throw error;
   }
-  return response.json() as Promise<T>;
 }
 
 const scoped = (route: string, server?: string) =>
   server === undefined ? route : `${route}?server=${encodeURIComponent(server)}`;
 
 export const libraryApi = {
-  saveSchedule: (refreshIntervalMinutes: number) =>
-    sendSettings<SetupStatus>("/api/setup/library", {
-      method: "POST",
-      body: body({ refreshIntervalMinutes }),
-    }),
+  saveSchedule,
   languageOptions: (signal: AbortSignal) =>
     request<Pick<LibraryResponse, "primaryLanguages" | "companionLanguages" | "scanning">>("/api/library?limit=1", {
       signal,
