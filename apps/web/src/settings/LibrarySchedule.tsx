@@ -7,7 +7,7 @@ import { SetupActions, StepError } from "../setup/SetupShell.js";
 export function LibrarySchedule({ initial, onSaved }: { initial: number; onSaved: (status: SetupStatus) => void }) {
   const refreshHint = useId();
   const [interval, setIntervalValue] = useState(initial);
-  const save = useSettingsSave(async () => onSaved(await libraryApi.saveSchedule(interval)));
+  const save = useSettingsSave(async () => onSaved(await libraryApi.saveSchedule(interval, initial)));
 
   return (
     <form {...save.form}>

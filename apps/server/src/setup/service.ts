@@ -206,9 +206,10 @@ export class SetupService {
   }
 
   async library(body: Record<string, unknown>, guard = () => {}): Promise<void> {
-    const refreshIntervalMinutes = Number(body.refreshIntervalMinutes);
+    const { refreshIntervalMinutes } = body;
     const allowed = [0, 60, 360, 720, 1440];
-    if (!allowed.includes(refreshIntervalMinutes)) throw new Error("Choose a valid library refresh schedule.");
+    if (typeof refreshIntervalMinutes !== "number" || !allowed.includes(refreshIntervalMinutes))
+      throw new Error("Choose a valid library refresh schedule.");
     await this.store.update(({ configuration }) => {
       configuration.library = { refreshIntervalMinutes };
     }, guard);

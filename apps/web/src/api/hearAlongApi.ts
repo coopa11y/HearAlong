@@ -1,5 +1,6 @@
 import type { ControlRequest, SessionStatus, TelevisionTrackRequest } from "@hearalong/shared";
 import { hearAlongFetch } from "./request.js";
+import { matchesResponse } from "./responseContract.js";
 import { observePosition } from "../media/playbackSupport.js";
 
 interface ApiErrorBody {
@@ -26,6 +27,8 @@ export async function fetchSessionStatus(sessionId: string | null, signal?: Abor
     throw new PlaybackAccessError("Playback access ended. Sign in or ask an administrator for access.");
   if (!response.ok) throw new Error("HearAlong could not read the media server session.");
   const status = (await response.json()) as SessionStatus;
+  if (!matchesResponse("/api/session", status))
+    throw new Error("Invalid playback status. Refresh HearAlong and check the current player.");
   observePosition(status, requestedAt, performance.now());
   return status;
 }

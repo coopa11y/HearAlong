@@ -178,12 +178,22 @@ export function registerSetupRoutes(
 
   app.post<{ Body: Body }>("/api/setup/library", async (request, reply) => {
     if (!authorized(request, reply)) return;
+    const expected = request.headers["if-match"];
+    const current = () => `"library-${store.configuration.library.refreshIntervalMinutes}"`;
+    const conflict = () =>
+      reply.code(409).send({
+        code: "settings_changed",
+        error:
+          "The library schedule changed or this tab is out of date. Reload Settings and check Automatic refresh before saving.",
+      });
+    if (expected !== current()) return conflict();
     try {
       await service.library(request.body ?? {}, commitGuard(request));
       onSourcesChanged?.();
       return statusForAccount(service, auth, request);
     } catch (error) {
-      return reply.code(400).send({ error: setupErrorMessage(error) });
+      if (expected !== current()) return conflict();
+      return reply.code(400).send({ code: "invalid_schedule", error: setupErrorMessage(error) });
     }
   });
 

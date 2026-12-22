@@ -89,6 +89,16 @@ export function createSettingsFixture({ setupStatus, json }) {
   const pluginFixture = process.env.HEARALONG_FIXTURE_PLUGINS === "1";
   const arr = createArrSettingsFixture({ json, readBody, plugins });
   const handlers = {
+    "/api/setup/library": async (request, response) => {
+      const expected = `"library-${setupStatus.draft.library.refreshIntervalMinutes}"`;
+      if (request.method !== "POST" || request.headers["if-match"] !== expected)
+        return json(response, { code: "settings_changed", error: "Reload Settings and check Automatic refresh." }, 409);
+      const { refreshIntervalMinutes } = await readBody(request);
+      if (![0, 60, 360, 720, 1440].includes(refreshIntervalMinutes))
+        return json(response, { code: "invalid_schedule", error: "Choose a valid library refresh schedule." }, 400);
+      setupStatus.draft.library = { refreshIntervalMinutes };
+      return json(response, setupStatus);
+    },
     "/api/setup/finish": (request, response) => {
       if (request.method !== "POST" || setupStatus.mode !== "setup" || !setupStatus.completedSteps.includes("review")) {
         return json(response, { error: "Complete the fixture setup first." }, 409);
