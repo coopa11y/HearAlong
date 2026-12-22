@@ -133,10 +133,10 @@ describe("Plex provider", () => {
 
   it("uses the configured PMS only, and sends Plex stream IDs rather than local file indexes", async () => {
     const requests = fixture();
-    await controlSession("session-plex", { command: "pause" });
-    await controlSession("session-plex", { command: "unpause" });
     const session = (await activePlaybackSessions())[0]!;
     const target = playbackTarget(embyConnection(), session, await playbackEdition(session, embyConnection()));
+    await controlSession("session-plex", { command: "pause", playbackTarget: target });
+    await controlSession("session-plex", { command: "unpause", playbackTarget: target });
     expect(await prepareTelevisionAudio("session-plex", 5, target)).toMatchObject({ changed: true, streamIndex: 5 });
     const commands = requests.mock.calls
       .map(([url]) => new URL(url))
@@ -147,9 +147,11 @@ describe("Plex provider", () => {
       "/player/playback/setStreams",
     ]);
     expect(commands[2]?.searchParams.get("audioStreamID")).toBe("1042");
-    await expect(controlSession("wrong-session", { command: "pause" })).rejects.toThrow("not available");
-    await expect(controlSession("session-plex", { command: "pause" }, () => false)).rejects.toThrow(
-      "authorization changed",
+    const pause = { command: "pause", playbackTarget: target } as const;
+    await expect(controlSession("wrong-session", pause)).rejects.toThrow("not available");
+    await expect(controlSession("session-plex", pause, () => false)).rejects.toThrow("authorization changed");
+    await expect(controlSession("session-plex", { ...pause, playbackTarget: "previous" })).rejects.toThrow(
+      "Playback changed",
     );
     expect(requests.mock.calls.filter(([url]) => url.includes("/player/"))).toHaveLength(3);
   });
@@ -205,7 +207,9 @@ describe("Plex provider", () => {
     const [session] = await activePlaybackSessions(access(null, "fixture-device"));
     expect(session?.SupportsRemoteControl).toBe(false);
     expect((await playbackEdition(session!, connection, true))?.mediaPath).toBe("/fiction/movie.mkv");
-    await expect(controlSession("session-plex", { command: "pause" })).rejects.toThrow("not available");
+    await expect(controlSession("session-plex", { command: "pause", playbackTarget: "stale" })).rejects.toThrow(
+      "not available",
+    );
   });
 
   it("refuses unknown versions, multipart files, and missing positions", async () => {

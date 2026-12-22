@@ -8,7 +8,7 @@ import {
   type EmbySession,
 } from "./emby.js";
 import { resolveCompanionAudio, type ResolvedAudio } from "./media.js";
-import { playbackEdition, playbackIdentity, playbackTarget } from "./playback-edition.js";
+import { playbackEdition, playbackIdentity, playbackTarget, type verifiedReceiver } from "./playback-edition.js";
 import { audioGeneration } from "./playback-generation.js";
 
 const ticksToMs = (ticks: number | undefined): number => Math.round((ticks ?? 0) / 10_000);
@@ -20,26 +20,28 @@ export interface StatusWithSource {
   sampledAt?: number;
 }
 
-/** A listener check can span a seek or pause. Keep the position and its timestamp together. */
-export function playbackResponse(result: StatusWithSource, requestedAt: number, verified?: EmbySession): SessionStatus {
+/** A listener check can span a seek, pause or track switch. Use one authorized receiver sample. */
+export function playbackResponse(
+  result: StatusWithSource,
+  requestedAt: number,
+  verified?: Awaited<ReturnType<typeof verifiedReceiver>>,
+): SessionStatus {
   const { status } = result;
   if (!status.nowPlaying) return status;
-  const fresh = verified?.PlayState?.PositionTicks !== undefined ? verified : undefined;
+  const fresh = verified?.session.PlayState?.PositionTicks !== undefined ? verified.session : undefined;
+  const paused = verified?.session.PlayState?.IsPaused ?? status.nowPlaying.paused;
   const sampledAt = fresh ? fresh.sampledAt : result.sampledAt;
   const now = performance.now();
   return {
     ...status,
-    nowPlaying: fresh
-      ? {
-          ...status.nowPlaying,
-          positionMs: ticksToMs(fresh.PlayState?.PositionTicks),
-          paused: fresh.PlayState?.IsPaused ?? false,
-        }
-      : status.nowPlaying,
-    availableSessions: fresh
-      ? status.availableSessions.map(row =>
-          row.id === fresh.Id ? { ...row, paused: fresh.PlayState?.IsPaused ?? false } : row,
-        )
+    ...(verified && televisionTracks(verified.session, status.provider, verified.edition)),
+    nowPlaying: {
+      ...status.nowPlaying,
+      positionMs: fresh ? ticksToMs(fresh.PlayState?.PositionTicks) : status.nowPlaying.positionMs,
+      paused,
+    },
+    availableSessions: verified
+      ? status.availableSessions.map(row => (row.id === verified.session.Id ? { ...row, paused } : row))
       : status.availableSessions,
     checkedAt: new Date().toISOString(),
     serverElapsedMs: Math.max(0, Math.round(now - requestedAt)),
@@ -96,21 +98,20 @@ function emptyPlayback(
 
 function televisionTracks(
   session: EmbySession,
-  provider: EmbyConnection["provider"],
+  provider: SessionStatus["provider"],
   edition: Awaited<ReturnType<typeof playbackEdition>>,
 ) {
   const streams = embyAudioStreamOptions(edition?.streams ?? [], provider === "plex");
+  const selection = session.PlayState?.AudioStreamIndex ?? edition?.source?.DefaultAudioStreamIndex;
   return {
-    supportsRemoteControl: session.SupportsRemoteControl !== false,
+    supportsRemoteControl: Boolean(edition) && session.SupportsRemoteControl !== false,
     supportsRemoteAudioSelection: Boolean(
       streams.length &&
       session.SupportsRemoteControl !== false &&
       session.SupportedCommands?.includes("SetAudioStreamIndex"),
     ),
     televisionAudio: {
-      selectedIndex: edition
-        ? (session.PlayState?.AudioStreamIndex ?? edition.source?.DefaultAudioStreamIndex ?? null)
-        : null,
+      selectedIndex: streams.find(track => track.index === selection)?.index ?? null,
       streams,
     },
   };

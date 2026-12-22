@@ -5,6 +5,7 @@ import { App } from "../App.js";
 const ready = {
   state: "ready",
   sessionId: "receiver",
+  playbackTarget: "a".repeat(64),
   deviceName: "Receiver",
   availableSessions: [{ id: "receiver", deviceName: "Receiver", title: "Prairie", paused: false }],
   nowPlaying: { id: "movie", title: "Prairie", positionMs: 1_000, durationMs: 60_000, paused: false },
@@ -126,7 +127,8 @@ describe("headphone source transitions", () => {
   });
 
   it.each([
-    [409, "The player did not accept the pause request. Check the selected playback device and use its remote."],
+    [409, "Playback changed. Refresh HearAlong and check the current title before trying to pause again."],
+    [404, "The player did not accept the pause request. Check the selected playback device and use its remote."],
     [403, "TV control access ended. Sign in again or ask an administrator to check playback access."],
     [503, "The server could not confirm the pause request. Check the TV before using its remote."],
   ] as const)("restores headphones and explains a failed TV pause (%i)", async (status, message) => {

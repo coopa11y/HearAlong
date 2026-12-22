@@ -8,11 +8,13 @@ describe("App Media Session", () => {
 
   it("uses lock-screen actions for Emby and fixes background playback at normal speed", async () => {
     let televisionPaused = false;
+    const playbackTarget = "a".repeat(64);
     const readyStatus = () => ({
       ...idleStatus,
       checkedAt: new Date().toISOString(),
       state: "ready",
       sessionId: "apple-tv",
+      playbackTarget,
       deviceName: "Apple TV",
       availableSessions: [{ id: "apple-tv", deviceName: "Apple TV", title: "Animals", paused: televisionPaused }],
       nowPlaying: {
@@ -105,7 +107,9 @@ describe("App Media Session", () => {
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         if (url.includes("/control")) {
-          const command = String(JSON.parse(String(init?.body)).command);
+          const selection = JSON.parse(String(init?.body));
+          expect(selection.playbackTarget).toBe(playbackTarget);
+          const command = String(selection.command);
           commands.push(command);
           televisionPaused = command === "pause";
           return new Response(null, { status: 204 });

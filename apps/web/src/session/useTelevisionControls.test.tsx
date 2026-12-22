@@ -29,6 +29,7 @@ it.each([
     vi.stubGlobal("fetch", request);
     const target = {
       sessionId: "tv",
+      playbackTarget: "a".repeat(64),
       nowPlaying: { id: "title", paused },
       companionAudio: { available: true },
     } as SessionStatus;
@@ -64,7 +65,7 @@ it.each([
       expect.stringContaining("/api/session/tv/control"),
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ command: paused ? "unpause" : "pause" }),
+        body: JSON.stringify({ command: paused ? "unpause" : "pause", playbackTarget: target.playbackTarget }),
       }),
     );
     expect(pause).toHaveBeenCalledTimes(paused ? 0 : 1);

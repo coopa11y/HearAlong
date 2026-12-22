@@ -39,36 +39,41 @@ function selectEdition(item: EmbyItem, sourceId?: string) {
   };
 }
 
+function catalogEdition(inline: EmbyItem, details: EmbyItem | null, sourceId?: string) {
+  if (details?.Id !== inline.Id) return null;
+  const edition = selectEdition(details, sourceId);
+  // A sparse live receiver can report a replacement before the catalog catches
+  // up. An item's top-level Path may describe a different cut on multi-edition titles.
+  const single = (inline.MediaSources?.length ?? 0) <= 1 && (details.MediaSources?.length ?? 0) <= 1;
+  const selected = inline.MediaSources?.find(source => !sourceId || source.Id === sourceId);
+  const livePath = selected?.Path || (single ? inline.Path : undefined);
+  return livePath && livePath !== edition?.mediaPath ? null : edition;
+}
+
 /** Resolve paths, runtime and track indexes from the same authorized edition. */
 export async function playbackEdition(session: EmbySession, connection: EmbyConnection, listener = false) {
   const inline = session.NowPlayingItem;
-  if (!inline) return null;
+  if (!inline?.Id) return null;
   const sourceId = session.PlayState?.MediaSourceId;
+  const matches = inline.MediaSources?.filter(source => !sourceId || source.Id === sourceId) ?? [];
+  if (matches.length > 1) return null;
   const candidate = selectEdition(inline, sourceId);
   if (connection.provider === "plex") return sourceId ? candidate : null;
   if (candidate?.streams?.length && (sourceId || inline.MediaSources?.length === 1)) return candidate;
   const userId = session.UserId || (!listener && connection.provider === "emby" ? connection.profileId : undefined);
   if (!userId) return candidate;
   const details = await itemDetails(inline.Id, userId, connection).catch(() => null);
-  return details?.Id === inline.Id ? selectEdition(details, sourceId) : null;
+  return catalogEdition(inline, details, sourceId);
 }
 
 /** Call after matching playbackIdentity on a fresh, authorized receiver snapshot. */
-export async function sameReceiverEdition(
+export async function verifiedReceiver(
   connection: EmbyConnection,
   session: EmbySession,
   target: string | undefined,
   listener: boolean,
-): Promise<boolean> {
-  // playbackIdentity already includes a reported source ID. Without one, the
-  // same session and item can point to a new cut after a slow operation.
-  if (session.PlayState?.MediaSourceId) return true;
+) {
+  // Providers may reuse the same source ID after replacing the selected file.
   const edition = await playbackEdition(session, connection, listener);
-  if (target !== playbackTarget(connection, session, edition)) return false;
-  // Sparse receiver data can precede a catalog update. Never let a stale
-  // metadata response override a conflicting path from the live session.
-  const inline = session.NowPlayingItem;
-  const sources = inline?.MediaSources ?? [];
-  const path = sources.length <= 1 ? sources[0]?.Path || inline?.Path : undefined;
-  return !edition || !path || path === edition.mediaPath;
+  return target === playbackTarget(connection, session, edition) ? { session, edition } : null;
 }

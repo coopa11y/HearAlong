@@ -2,7 +2,7 @@ import type { ControlRequest } from "@hearalong/shared";
 import { activePlaybackSessions, type EmbySession } from "./emby.js";
 import { deviceAllowed } from "./playback-devices.js";
 import { embyConnection, providerRequest, type EmbyConnection } from "./emby-connection.js";
-import { playbackEdition, playbackIdentity, playbackTarget, sameReceiverEdition } from "./playback-edition.js";
+import { playbackIdentity, verifiedReceiver } from "./playback-edition.js";
 import { PlaybackDenied } from "./playback-denied.js";
 import { plexPlaybackCommand } from "./plex.js";
 
@@ -16,16 +16,22 @@ function canSwitchTracks(session: EmbySession) {
   return session.SupportsRemoteControl !== false && session.SupportedCommands?.includes("SetAudioStreamIndex");
 }
 
-async function assertCurrentReceiver(connection: EmbyConnection, expected: EmbySession, target: string) {
+async function assertCurrentReceiver(
+  connection: EmbyConnection,
+  expected: EmbySession,
+  target: string,
+  trackChange: boolean,
+) {
   const sessions = await activePlaybackSessions(undefined, connection);
   const current = sessions.find(candidate => candidate.Id === expected.Id);
   if (
     !current ||
-    !canSwitchTracks(current) ||
+    current.SupportsRemoteControl === false ||
+    (trackChange && !canSwitchTracks(current)) ||
     playbackIdentity(current) !== playbackIdentity(expected) ||
-    !(await sameReceiverEdition(connection, current, target, false))
+    !(await verifiedReceiver(connection, current, target, false))
   ) {
-    throw new PlaybackDenied(409, "Playback changed while loading TV audio tracks. Choose a track again.");
+    throw new PlaybackDenied(409, "Playback changed. Refresh HearAlong and check the current title.");
   }
 }
 
@@ -45,8 +51,8 @@ export async function prepareTelevisionAudio(
     throw new PlaybackDenied(409, "This playback device cannot switch audio tracks remotely.");
   }
 
-  const edition = await playbackEdition(session, connection);
-  if (!edition || expectedTarget !== playbackTarget(connection, session, edition)) {
+  const edition = (await verifiedReceiver(connection, session, expectedTarget, false))?.edition;
+  if (!edition) {
     throw new PlaybackDenied(409, "Playback changed. Choose a track for the current title and edition.");
   }
   const audioStreams = (edition.streams ?? []).filter(stream => stream.Type === "Audio");
@@ -62,7 +68,7 @@ export async function prepareTelevisionAudio(
     }
     // Only a separate metadata lookup yields a different item object. Recheck
     // after that network round-trip, not on every inline stream selection.
-    if (edition.item !== session.NowPlayingItem) await assertCurrentReceiver(connection, session, expectedTarget);
+    if (edition.item !== session.NowPlayingItem) await assertCurrentReceiver(connection, session, expectedTarget, true);
     if (!authorized() || connection.source !== embyConnection().source || !deviceAllowed(session.DeviceId)) {
       throw new Error("The playback authorization changed.");
     }
@@ -100,10 +106,14 @@ export async function controlSession(sessionId: string, body: ControlRequest, au
     session => session.Id === sessionId && session.SupportsRemoteControl !== false,
   );
   if (!session) {
-    throw new Error("The playback session is not available.");
+    throw new PlaybackDenied(409, "The playback session is not available. Refresh HearAlong and check the player.");
   }
+  const edition = (await verifiedReceiver(connection, session, body.playbackTarget, false))?.edition;
+  if (!edition) throw new PlaybackDenied(409, "Playback changed. Refresh HearAlong and check the current title.");
+  if (edition.item !== session.NowPlayingItem)
+    await assertCurrentReceiver(connection, session, body.playbackTarget, false);
   const command = body.command === "pause" ? "Pause" : "Unpause";
-  if (!authorized() || connection.source !== embyConnection().source)
+  if (!authorized() || connection.source !== embyConnection().source || !deviceAllowed(session.DeviceId))
     throw new Error("The playback authorization changed.");
   if (connection.provider === "plex")
     return plexPlaybackCommand(connection, session.DeviceId, body.command === "pause" ? "pause" : "play");

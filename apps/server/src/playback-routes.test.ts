@@ -7,20 +7,15 @@ import type { StatusWithSource } from "./status.js";
 import { embyConnection } from "./emby-connection.js";
 import type { EmbySession } from "./emby.js";
 import { playbackEdition, playbackIdentity, playbackTarget } from "./playback-edition.js";
+import { receiver, receiverTarget } from "./playback-test-support.js";
 import { trustedProxyRanges } from "./proxy-trust.js";
 
-const session = {
-  Id: "session",
-  DeviceId: "stable-id",
-  PlayState: { MediaSourceId: "source" },
-  NowPlayingItem: { Id: "item" },
-};
+const session = receiver("session", "item");
 const audio = { available: true, reason: null, streamIndex: 1, streamTitle: "Fixture audio", streams: [] };
 const resolved: StatusWithSource = {
   status: {
     state: "ready",
     sessionId: "session",
-    playbackTarget: "a".repeat(64),
     deviceName: "Device",
     availableSessions: [],
     nowPlaying: {
@@ -73,8 +68,9 @@ describe("playback admission and authorization", () => {
     prepareTelevisionAudio: vi.fn(),
     verifiedEmbyUser: vi.fn(async () => ({ Id: "fixture", Name: "Fixture" })),
   };
-  beforeEach(() => {
+  beforeEach(async () => {
     app = Fastify();
+    resolved.status.playbackTarget = await receiverTarget(session);
     current = listener;
     revision = 1;
     vi.spyOn(config, "runtimeRevision", "get").mockImplementation(() => revision);
@@ -148,6 +144,23 @@ describe("playback admission and authorization", () => {
     },
   );
 
+  it.each([
+    [1, 1],
+    [99, null],
+  ] as const)("reports the verified TV track (%s), pause and position together", async (index, expected) => {
+    deps.activePlaybackSessions.mockResolvedValueOnce([
+      {
+        ...session,
+        PlayState: { ...session.PlayState, AudioStreamIndex: index, IsPaused: true, PositionTicks: 80_000_000 },
+      },
+    ]);
+    const response = await app.inject("/api/session");
+    expect(response.json()).toMatchObject({
+      nowPlaying: { positionMs: 8000, paused: true },
+      televisionAudio: { selectedIndex: expected, streams: [{ index: 0 }, { index: 1 }] },
+    });
+  });
+
   it("describes the whole seekable timeline without converting any audio", async () => {
     const response = await app.inject("/api/audio/playlist.m3u8?sessionId=session&itemId=item&startMs=9700");
     expect(response.statusCode).toBe(200);
@@ -205,8 +218,27 @@ describe("playback admission and authorization", () => {
     expect(deps.browserAudioSegment).not.toHaveBeenCalled();
   });
 
+  it.each(["file.m4a", "segment.ts"])("withholds %s when the path changes under the same source ID", async mode => {
+    const url = mode === "segment.ts" ? await clip(0) : "/api/audio/file.m4a?sessionId=session&itemId=item";
+    const replace = () => deps.activePlaybackSessions.mockResolvedValueOnce([receiver("session", "item", "/new.mkv")]);
+    if (mode === "segment.ts")
+      deps.browserAudioSegment.mockImplementationOnce(async () => {
+        replace();
+        return Buffer.from("old bytes");
+      });
+    else
+      deps.ensureBrowserAudio.mockImplementationOnce(async () => {
+        replace();
+        return "test.m4a";
+      });
+    const result = await app.inject(url);
+    expect(result.statusCode).toBe(409);
+    expect(result.json().error).toContain("Rejoin");
+    expect(result.body).not.toContain("old bytes");
+  });
+
   it("withholds a converted segment after a same-item cut change without a media source ID", async () => {
-    const receiver = (Path: string) => ({
+    const unlabelled = (Path: string) => ({
       ...session,
       PlayState: {},
       NowPlayingItem: {
@@ -214,7 +246,7 @@ describe("playback admission and authorization", () => {
         MediaSources: [{ Path, MediaStreams: [{ Index: 1, Type: "Audio" }] }],
       },
     });
-    const original = receiver("/original.mkv");
+    const original = unlabelled("/original.mkv");
     const connection = embyConnection();
     const target = playbackTarget(connection, original, await playbackEdition(original, connection, true));
     const initial = {
@@ -226,7 +258,7 @@ describe("playback admission and authorization", () => {
     deps.activePlaybackSessions.mockResolvedValueOnce([original]);
     const url = await clip(0);
     deps.browserAudioSegment.mockImplementationOnce(async () => {
-      deps.activePlaybackSessions.mockResolvedValueOnce([receiver("/replacement.mkv")]);
+      deps.activePlaybackSessions.mockResolvedValueOnce([unlabelled("/replacement.mkv")]);
       return Buffer.from([11, 22]);
     });
     const response = await app.inject(url);

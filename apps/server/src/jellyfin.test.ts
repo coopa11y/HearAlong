@@ -110,7 +110,7 @@ describe("Jellyfin connection", () => {
       streamIndex: 1,
       changed: true,
     });
-    await controlSession("session", { command: "pause" });
+    await controlSession("session", { command: "pause", playbackTarget: target });
     expect(commands).toEqual([
       {
         path: "/server/Sessions/session/Command",
@@ -119,7 +119,9 @@ describe("Jellyfin connection", () => {
       { path: "/server/Sessions/session/Playing/Pause", body: null },
     ]);
     supportsRemote = false;
-    await expect(controlSession("session", { command: "unpause" })).rejects.toThrow("not available");
+    await expect(controlSession("session", { command: "unpause", playbackTarget: target })).rejects.toThrow(
+      "not available",
+    );
     await expect(prepareTelevisionAudio("session", 1, target)).rejects.toThrow("cannot switch audio tracks");
     expect(commands).toHaveLength(2);
     expect(embyConnection("emby", server, "fixture-key").grantSource).not.toBe(embyConnection().grantSource);
@@ -176,7 +178,9 @@ describe("Jellyfin connection", () => {
       };
       vi.stubEnv("PLAYBACK_DEVICE_PATTERN", ".*");
       expect((await activePlaybackSessions(listener)).map(session => session.Id)).toEqual(["permitted"]);
-      await expect(controlSession("excluded", { command: "pause" })).rejects.toThrow("not available");
+      await expect(controlSession("excluded", { command: "pause", playbackTarget: "stale" })).rejects.toThrow(
+        "not available",
+      );
       await expect(prepareTelevisionAudio("excluded", 1, "stale")).rejects.toThrow("no longer playing");
       allow.mockReturnValue(new Set());
       expect(await activePlaybackSessions(listener)).toEqual([]);

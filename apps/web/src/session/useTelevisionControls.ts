@@ -27,6 +27,10 @@ export function useTelevisionControls({ session, audio, enabled, beginCommand, s
     async (command: "pause" | "unpause") => {
       const target = statusRef.current;
       if (!enabled || joiningRef.current || !target.sessionId || !target.nowPlaying) return;
+      if (!target.playbackTarget) {
+        setError("Refresh HearAlong and check the current title before controlling the TV.");
+        return;
+      }
       const current = beginCommand(target);
       const active = () => current() && !joiningRef.current && statusRef.current.companionAudio.available;
       setError(null);
@@ -35,7 +39,7 @@ export function useTelevisionControls({ session, audio, enabled, beginCommand, s
       let failure: string | null = null;
       let sample: SessionStatus | null;
       try {
-        await controlSession(target.sessionId, command);
+        await controlSession(target.sessionId, { command, playbackTarget: target.playbackTarget });
         sample = await waitForPlaybackState(target, command === "pause", fetchStatus, active);
         if (!sample) failure = "The media server did not confirm the change. Check the TV before using its remote.";
       } catch (reason) {

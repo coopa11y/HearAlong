@@ -51,6 +51,8 @@ Joining companion audio and controlling the TV are separate. Plex playback contr
 
 Check the TV before trying again. **Pause TV** or **Resume TV** may have worked even if the reply never arrived. After eight seconds without a response, HearAlong checks playback again without sending the command a second time. It adjusts headphone audio only if it can confirm the same player, title and edition.
 
+If you see **Playback changed**, refresh HearAlong and check the title and player before trying again. This includes commands from the lock screen. HearAlong will not send a command for a previous episode or edition when the player has moved on. If the player cannot identify the edition, use its remote.
+
 If the player rejected a request, check the selected playback device and use its remote. If TV control access ended, sign back in or ask an administrator to check your playback access on this server.
 
 If the TV is already in the state you wanted, don't repeat the command. If it isn't, use the TV remote. Once HearAlong shows the correct playback state, try the on-screen controls again. Only administrators can control a supported player from HearAlong.

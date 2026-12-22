@@ -7,6 +7,7 @@ import type { ManagedAccount } from "@hearalong/shared";
 import { advanceMediaServerRevision } from "./config.js";
 import { registerMediaServerScope } from "./media-server-scope.js";
 import { playbackIdentity } from "./playback-edition.js";
+import { receiver, receiverTarget } from "./playback-test-support.js";
 import { registerPlaybackRoutes } from "./playback-routes.js";
 import { transferPolicy } from "./playback-transfer.js";
 import { SetupStore } from "./setup/store.js";
@@ -22,7 +23,7 @@ const owner: ManagedAccount = {
   embyUserId: null,
   embyDeviceId: null,
 };
-const session = { Id: "tv", PlayState: { MediaSourceId: "edition" }, NowPlayingItem: { Id: "movie" } };
+const session = receiver("tv", "movie");
 const audio = { available: true, streamIndex: 1, streamTitle: "Fixture", reason: null, streams: [] };
 const status: StatusWithSource = {
   status: {
@@ -70,7 +71,10 @@ function fixture() {
   store.applyRuntime();
   const app = Fastify();
   registerMediaServerScope(app, store);
-  const currentStatus = vi.fn(async () => status);
+  const currentStatus = vi.fn(async (): Promise<StatusWithSource> => ({
+    ...status,
+    status: { ...status.status, playbackTarget: await receiverTarget(session) },
+  }));
   const media = new PassThrough();
   registerPlaybackRoutes(
     app,
