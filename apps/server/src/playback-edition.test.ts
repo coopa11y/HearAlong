@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { playbackEdition, playbackTarget, sameReceiverEdition } from "./playback-edition.js";
+import { playbackEdition, playbackTarget, verifiedReceiver } from "./playback-edition.js";
 import type { EmbyConnection } from "./emby-connection.js";
 import type { EmbySession } from "./emby.js";
 
@@ -58,9 +58,9 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
     vi.stubGlobal("fetch", fetcher);
     const device = { Id: "session", NowPlayingItem: { Id: "movie", Path: "/media/original.mkv" } };
     const target = playbackTarget(connection, device, await playbackEdition(device, connection, true));
-    expect(await sameReceiverEdition(connection, device, target, true)).toBe(true);
+    expect(await verifiedReceiver(connection, device, target, true)).toMatchObject({ session: device });
     const replacement = { ...device, NowPlayingItem: { Id: "movie", Path: "/media/other.mkv" } };
-    expect(await sameReceiverEdition(connection, replacement, target, true)).toBe(false);
+    expect(await verifiedReceiver(connection, replacement, target, true)).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -73,7 +73,22 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
       vi.fn(async () => Response.json(item)),
     );
     const replacement = { ...original, NowPlayingItem: { Id: item.Id, Path: "/media/other.mkv" } };
-    expect(await sameReceiverEdition(connection, replacement, target, true)).toBe(false);
+    expect(await verifiedReceiver(connection, replacement, target, true)).toBeNull();
+  });
+
+  it("checks the selected path, not a different cut's top-level path, even when a source ID is reused", async () => {
+    const target = playbackTarget(connection, session, await playbackEdition(session, connection, true));
+    expect(await verifiedReceiver(connection, session, target, true)).toMatchObject({ session });
+    const fetcher = vi.fn(async () => Response.json(full));
+    vi.stubGlobal("fetch", fetcher);
+    const alternate = { Id: "b", Path: "/media/replaced.mkv" };
+    for (const source of [alternate, { ...alternate, MediaStreams: sources[1]!.MediaStreams }]) {
+      const replacement = { ...session, NowPlayingItem: { ...full, MediaSources: [sources[0]!, source] } };
+      expect(await verifiedReceiver(connection, replacement, target, true)).toBeNull();
+    }
+    expect(fetcher).toHaveBeenCalledOnce();
+    const unknown = { ...session, UserId: "", NowPlayingItem: { Id: full.Id } };
+    expect(await verifiedReceiver(connection, unknown, target, true)).toBeNull();
   });
 
   it("uses at most one detail request under the session's own profile", async () => {

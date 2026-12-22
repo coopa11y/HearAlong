@@ -2,8 +2,41 @@ import { describe, expect, it, vi } from "vitest";
 import type { EmbySession } from "./emby.js";
 import { providerFixture, serverFixture } from "./media-server-test-support.js";
 
-describe("TV track selection across a server upgrade", () => {
+describe("TV commands across a server upgrade", () => {
   const fixture = serverFixture();
+
+  it("binds pause and resume to the same title and file, not just a reused session or source ID", async () => {
+    const headers = { cookie: fixture.owner };
+    const control = (payload: object) =>
+      fixture.app.inject({ method: "POST", url: "/api/session/same-session/control", headers, payload });
+    let itemId = "episode-1";
+    let file = "/original.mkv";
+    const commands: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (init?.method === "POST") commands.push(pathname);
+      const response = providerFixture(input, init);
+      if (!pathname.endsWith("/Sessions")) return response;
+      const [receiver] = (await response.json()) as [EmbySession];
+      const item = receiver.NowPlayingItem!;
+      item.Id = itemId;
+      item.MediaSources![0]!.Path = file;
+      return Response.json([receiver]);
+    });
+    const staleBrowser = await control({ command: "pause" });
+    expect(staleBrowser.statusCode).toBe(400);
+    expect(staleBrowser.json().error).toMatch(/reload HearAlong/i);
+    const readTarget = async () => (await fixture.app.inject({ url: "/api/session", headers })).json().playbackTarget;
+    const first = await readTarget();
+    itemId = "episode-2";
+    expect((await control({ command: "pause", playbackTarget: first })).statusCode).toBe(409);
+    const second = await readTarget();
+    file = "/replacement.mkv";
+    expect((await control({ command: "unpause", playbackTarget: second })).statusCode).toBe(409);
+    expect(commands).toEqual([]);
+    expect((await control({ command: "pause", playbackTarget: await readTarget() })).statusCode).toBe(204);
+    expect(commands).toEqual(["/emby/Sessions/same-session/Playing/Pause"]);
+  });
 
   it("requires a fresh edition and an explicit choice before sending any TV command", async () => {
     const headers = { cookie: fixture.owner };

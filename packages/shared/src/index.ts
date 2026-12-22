@@ -171,6 +171,7 @@ export interface LibraryResponse {
 
 export interface ControlRequest {
   command: "pause" | "unpause";
+  playbackTarget: string;
 }
 
 export const setupSteps = ["security", "emby", "access", "media", "companion-audio", "review"] as const;

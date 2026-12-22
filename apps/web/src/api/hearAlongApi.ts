@@ -42,11 +42,11 @@ export async function prepareTelevisionAudio(sessionId: string, selection: Telev
   }
 }
 
-export async function controlSession(sessionId: string, command: ControlRequest["command"]): Promise<void> {
+export async function controlSession(sessionId: string, control: ControlRequest): Promise<void> {
   const response = await hearAlongFetch(`/api/session/${encodeURIComponent(sessionId)}/control`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command }),
+    body: JSON.stringify(control),
     signal: AbortSignal.timeout(8_000),
   });
   if (response.ok) return;
@@ -55,8 +55,12 @@ export async function controlSession(sessionId: string, command: ControlRequest[
       "TV control access ended. Sign in again or ask an administrator to check playback access.",
     );
   }
-  const action = command === "pause" ? "pause" : "resume";
-  if (response.status === 404 || response.status === 409) {
+  const action = control.command === "pause" ? "pause" : "resume";
+  if (response.status === 400 || response.status === 409)
+    throw new TelevisionCommandError(
+      `Playback changed. Refresh HearAlong and check the current title before trying to ${action} again.`,
+    );
+  if (response.status === 404) {
     throw new TelevisionCommandError(
       `The player did not accept the ${action} request. Check the selected playback device and use its remote.`,
     );

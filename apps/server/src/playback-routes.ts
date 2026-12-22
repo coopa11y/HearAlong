@@ -1,14 +1,14 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ControlRequest, TelevisionTrackRequest } from "@hearalong/shared";
 import { config } from "./config.js";
 import { activePlaybackSessions, verifiedEmbyUser } from "./emby.js";
 import { controlSession, prepareTelevisionAudio } from "./playback-control.js";
 import { ensureBrowserAudio } from "./browser-audio.js";
 import { streamAudio } from "./media.js";
-import { currentStatus, playbackResponse, type StatusWithSource } from "./status.js";
+import { currentStatus, playbackResponse } from "./status.js";
 import { embyConnection } from "./emby-connection.js";
-import { playbackIdentity, sameReceiverEdition } from "./playback-edition.js";
-import type { SetupAuth } from "./setup/auth.js";
+import { playbackIdentity, verifiedReceiver } from "./playback-edition.js";
+import { authorizePlayback, requirePlaybackSource, type PlaybackAuth } from "./playback-authorization.js";
 import { playbackAdmission } from "./work-limit.js";
 import { pinBrowserAudio } from "./browser-audio-cache.js";
 import { openBrowserAudio, sendBrowserAudio } from "./browser-audio-transfer.js";
@@ -32,45 +32,6 @@ const dependencies = {
   prepareTelevisionAudio,
   verifiedEmbyUser,
 };
-type PlaybackAuth = Pick<SetupAuth, "account">;
-
-function authorization(auth: PlaybackAuth, request: FastifyRequest, reply: FastifyReply, admin = false) {
-  const account = auth.account(request);
-  if (!account || (admin && account.role !== "admin"))
-    throw new PlaybackDenied(account ? 403 : 401, "Playback access is not authorized.");
-  const revision = config.runtimeRevision;
-  const valid = () => {
-    const current = auth.account(request);
-    return (
-      config.runtimeRevision === revision &&
-      !request.raw.aborted &&
-      !reply.raw.destroyed &&
-      current?.id === account.id &&
-      current.role === account.role &&
-      current.grantSource === account.grantSource &&
-      current.embyUserId === account.embyUserId &&
-      current.embyDeviceId === account.embyDeviceId
-    );
-  };
-  const assertValid = () => {
-    if (!valid()) throw new PlaybackDenied(403, "Playback authorization changed. Rejoin the session.");
-  };
-  return { account, valid, assertValid };
-}
-
-function requirePlaybackSource(query: PlaybackQuery, resolved: StatusWithSource): string {
-  const { sessionId, itemId, playbackTarget } = query;
-  if (
-    (sessionId && sessionId !== resolved.status.sessionId) ||
-    (itemId && itemId !== resolved.status.nowPlaying?.id) ||
-    (playbackTarget !== undefined && playbackTarget !== resolved.status.playbackTarget)
-  ) {
-    throw new PlaybackDenied(409, "The playing item changed. Rejoin the current session.");
-  }
-  if (!resolved.playbackIdentity) throw new PlaybackDenied(409, "No authorized playback session is active.");
-  if (!resolved.source.available) throw new PlaybackDenied(404, "Companion audio is unavailable.");
-  return resolved.playbackIdentity;
-}
 
 export function registerPlaybackRoutes(
   app: FastifyInstance,
@@ -79,18 +40,22 @@ export function registerPlaybackRoutes(
   providerHealth = new ProviderHealth(),
 ): void {
   const requests = playbackAdmission;
-  async function confirmSession(guard: ReturnType<typeof authorization>, expected: string, target: string | undefined) {
+  async function confirmSession(
+    guard: ReturnType<typeof authorizePlayback>,
+    expected: string,
+    target: string | undefined,
+    requireEdition = true,
+  ) {
     const sessions = await deps.activePlaybackSessions(guard.account);
     guard.assertValid();
     const current = sessions.find(session => playbackIdentity(session) === expected);
-    if (
-      !current ||
-      !(await sameReceiverEdition(embyConnection(), current, target, guard.account.role === "listener"))
-    ) {
+    const verified =
+      current && (await verifiedReceiver(embyConnection(), current, target, guard.account.role === "listener"));
+    if (!verified || (requireEdition && !verified.edition)) {
       throw new PlaybackDenied(409, "The playing item or its access changed. Rejoin the current session.");
     }
     guard.assertValid();
-    return current;
+    return verified;
   }
   app.get("/api/health", routeAudience("public"), async (_request, reply) => {
     if (!(await decoderReady()))
@@ -111,13 +76,18 @@ export function registerPlaybackRoutes(
   app.get<{ Querystring: PlaybackQuery }>("/api/session", playbackRead, async (request, reply) => {
     const requestedAt = performance.now();
     try {
-      const guard = authorization(auth, request, reply);
+      const guard = authorizePlayback(auth, request, reply);
       return await requests.run(guard.account.id, async () => {
         const result = await deps.currentStatus(request.query.sessionId, guard.account);
         guard.assertValid();
         const verified =
           guard.account.role === "listener" && result.playbackIdentity
-            ? await confirmSession(guard, result.playbackIdentity, result.status.playbackTarget)
+            ? await confirmSession(
+                guard,
+                result.playbackIdentity,
+                result.status.playbackTarget,
+                result.source.available,
+              )
             : undefined;
         return playbackResponse(result, requestedAt, verified);
       });
@@ -132,7 +102,7 @@ export function registerPlaybackRoutes(
       const disconnect = () => abort.abort();
       reply.raw.once("close", disconnect);
       try {
-        const guard = authorization(auth, request, reply);
+        const guard = authorizePlayback(auth, request, reply);
         return await requests.run(guard.account.id, async () => {
           const { sessionId, startMs, streamIndex } = request.query;
           const index = streamIndex === undefined ? undefined : Number(streamIndex);
@@ -211,14 +181,20 @@ export function registerPlaybackRoutes(
   registerTelevisionControls(app, auth, deps);
 }
 
+function validTarget(target: unknown): target is string {
+  return typeof target === "string" && /^[0-9a-f]{64}$/.test(target);
+}
+
 function registerTelevisionControls(app: FastifyInstance, auth: PlaybackAuth, deps: typeof dependencies) {
   app.post<{ Params: { sessionId: string }; Body: ControlRequest }>(
     "/api/session/:sessionId/control",
     async (request, reply) => {
       try {
-        const guard = authorization(auth, request, reply, true);
+        const guard = authorizePlayback(auth, request, reply, true);
         if (request.body?.command !== "pause" && request.body?.command !== "unpause")
           throw new PlaybackDenied(400, "Unsupported control command.");
+        if (!validTarget(request.body.playbackTarget))
+          throw new PlaybackDenied(400, "Reload HearAlong, then check the current title before controlling playback.");
         await playbackAdmission.run(guard.account.id, () =>
           deps.controlSession(request.params.sessionId, request.body, guard.valid),
         );
@@ -232,13 +208,12 @@ function registerTelevisionControls(app: FastifyInstance, auth: PlaybackAuth, de
     "/api/session/:sessionId/prepare",
     async (request, reply) => {
       try {
-        const guard = authorization(auth, request, reply, true);
+        const guard = authorizePlayback(auth, request, reply, true);
         const index = request.body?.streamIndex;
         if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0)
           throw new PlaybackDenied(400, "Select a primary playback audio track explicitly.");
         const target = request.body.playbackTarget;
-        if (typeof target !== "string" || !/^[0-9a-f]{64}$/.test(target))
-          throw new PlaybackDenied(400, "Reload HearAlong, then choose the TV track again.");
+        if (!validTarget(target)) throw new PlaybackDenied(400, "Reload HearAlong, then choose the TV track again.");
         const result = await playbackAdmission.run(guard.account.id, () =>
           deps.prepareTelevisionAudio(request.params.sessionId, index, target, guard.valid),
         );

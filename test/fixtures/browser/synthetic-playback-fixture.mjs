@@ -157,9 +157,14 @@ export function createSyntheticPlayback({ json, tracks, extended, failStream, te
         sendAudio(request, response, audio);
         break;
       case "/api/session/fixture-tv/control": {
-        const command = request.method === "POST" ? (await readPayload(request))?.command : null;
+        const control = request.method === "POST" ? await readPayload(request) : null;
+        const command = control?.command;
         if (command !== "pause" && command !== "unpause") {
           json(response, { error: "Unsupported fixture command" }, 400);
+          break;
+        }
+        if (control.playbackTarget !== state().playbackTarget) {
+          json(response, { error: "Playback changed." }, 409);
           break;
         }
         positionMs = position();

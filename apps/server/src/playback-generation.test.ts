@@ -7,6 +7,7 @@ import type { ManagedAccount } from "@hearalong/shared";
 import { config } from "./config.js";
 import { mediaGeneration } from "./media-generation.js";
 import { playbackIdentity } from "./playback-edition.js";
+import { receiver, receiverTarget } from "./playback-test-support.js";
 import { audioGeneration } from "./playback-generation.js";
 import { registerPlaybackRoutes } from "./playback-routes.js";
 import type { StatusWithSource } from "./status.js";
@@ -23,7 +24,7 @@ const owner: ManagedAccount = {
   embyDeviceId: null,
   grantSource: null,
 };
-const session = { Id: "tv", PlayState: { MediaSourceId: "edition" }, NowPlayingItem: { Id: "movie" } };
+const session = receiver("tv", "movie");
 const query = "?sessionId=tv&itemId=movie&streamIndex=2";
 const direct = "/api/audio/file.m4a" + query;
 const playlist = "/api/audio/playlist.m3u8" + query;
@@ -54,7 +55,7 @@ async function snapshot(): Promise<StatusWithSource> {
       },
       televisionAudio: { selectedIndex: 1, streams: [] },
       companionAudio: audio,
-      playbackTarget: "a".repeat(64),
+      playbackTarget: await receiverTarget(session),
     },
     source: { ...audio, path, inputs: new Map([[2, input]]) },
     playbackIdentity: playbackIdentity(session),

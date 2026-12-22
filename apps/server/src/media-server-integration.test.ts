@@ -34,12 +34,12 @@ describe("concurrent media servers", () => {
     ]);
     expect(playing.map(response => response.json().sessionId)).toEqual(["same-session", "same-session"]);
     const controls = await Promise.all(
-      ["", server].map(query =>
+      ["", server].map((query, index) =>
         fixture.app.inject({
           method: "POST",
           url: "/api/session/same-session/control" + query,
           headers,
-          payload: { command: "pause" },
+          payload: { command: "pause", playbackTarget: playing[index]!.json().playbackTarget },
         }),
       ),
     );
