@@ -8,6 +8,7 @@ const states: Record<string, string> = {
   "episode-not-listed": "Episode not listed",
   "not-monitored": "Not monitored in the companion library",
   "invalid-path": "On hold. Check both title folders against the verified library roots in Arr.",
+  unknown: "On hold. Check this title’s file status in both Arr apps, then refresh findings after the next scan.",
   missing: "Monitored but missing a companion file",
 };
 const phases: Record<CompanionSearchPhase, string> = {

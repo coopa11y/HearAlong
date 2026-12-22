@@ -14,6 +14,8 @@ def initialize(db):
         kind TEXT PRIMARY KEY, pin TEXT NOT NULL, digest TEXT, total INTEGER DEFAULT 0,
         checked INTEGER DEFAULT 0, held INTEGER DEFAULT 0, example TEXT DEFAULT '',
         state TEXT NOT NULL, last_good INTEGER, retry INTEGER DEFAULT 0)""")
+    if not any(row[1] == "uncertain" for row in db.execute("PRAGMA table_info(inventory_progress)")):
+        db.execute("ALTER TABLE inventory_progress ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0")
     db.execute("""CREATE TABLE IF NOT EXISTS inventory_view (
         kind TEXT, external INTEGER, records TEXT, PRIMARY KEY(kind, external))""")
 
@@ -27,7 +29,7 @@ def due(db, kind, pin, continuing):
     row = db.execute("SELECT state,retry FROM inventory_progress WHERE kind=? AND pin=?", (kind, pin)).fetchone()
     if row and row[1] > int(time.time()):
         return False
-    return not continuing or bool(row and row[0] in ("scanning", "unavailable", "rate-limited"))
+    return not continuing or bool(row and row[0] in ("scanning", "unavailable", "rate-limited", "unknown"))
 
 
 def delayed(db, kind, pin, error):
@@ -86,7 +88,7 @@ def start(db, catalog, pin, cursor):
         db.execute(
             """INSERT INTO inventory_progress(kind,pin,digest,total,state) VALUES(?,?,?,?,'scanning')
             ON CONFLICT(kind) DO UPDATE SET pin=excluded.pin,digest=excluded.digest,total=excluded.total,
-                checked=0,held=0,example='',state='scanning',retry=0""",
+                checked=0,held=0,example='',state='scanning',retry=0,uncertain=0""",
             (kind, pin, digest, len(left)),
         )
     return digest, 0
@@ -100,6 +102,7 @@ class Slice:
     held: list
     checked: int
     state: str
+    uncertain: bool
 
     def publish(self, db, kind, now):
         if self.state != "scanning":
@@ -115,7 +118,7 @@ class Slice:
             )
         db.execute(
             """UPDATE inventory_progress SET checked=checked+?, held=held+?,
-            example=CASE WHEN example='' THEN ? ELSE example END, state=?, retry=0,
+            example=CASE WHEN example='' THEN ? ELSE example END, state=?, retry=?, uncertain=?,
             digest=CASE WHEN ?='scanning' THEN digest END,
             last_good=CASE WHEN ?='complete' THEN ? ELSE last_good END WHERE kind=?""",
             (
@@ -123,6 +126,8 @@ class Slice:
                 len(self.held),
                 self.held[0] if self.held else "",
                 self.state,
+                now + 60 if self.state == "unknown" else 0,
+                self.uncertain,
                 self.state,
                 self.state,
                 now,
@@ -133,10 +138,13 @@ class Slice:
 
 def read_slice(db, catalog, pin, cursor):
     kind = catalog.kind
-    progress = db.execute("SELECT digest,held FROM inventory_progress WHERE kind=? AND pin=?", (kind, pin)).fetchone()
-    digest, prior_holds = progress or (None, 0)
+    progress = db.execute(
+        "SELECT digest,held,uncertain FROM inventory_progress WHERE kind=? AND pin=?", (kind, pin)
+    ).fetchone()
+    digest, prior_holds, uncertain = progress or (None, 0, False)
     if not digest:
         digest, prior_holds = start(db, catalog, pin, cursor)
+        uncertain = False
         cursor = 0
     size = BATCH_SIZES[kind]
     batch = db.execute(
@@ -152,11 +160,17 @@ def read_slice(db, catalog, pin, cursor):
                 rows.append((f"tmdb:{key}", "invalid-path", ""))
             continue
         rows.extend(catalog.observed_media(key, *json.loads(data)))
+    # Finish the snapshot so a single malformed file flag cannot starve later
+    # titles. Never retire old rows until a fresh pass confirms every file state.
+    uncertain = bool(uncertain) or any(state == "unknown" for _, state, _ in rows)
     state = "scanning"
     if len(batch) <= size:
         state = "complete"
-        if held or prior_holds:
+        if uncertain:
+            state = "unknown"
+        elif held or prior_holds:
             state = "invalid-path"
         elif cursor and digest != fingerprint(catalog.titles(catalog.primary), catalog.titles(catalog.companion)):
             state = "changed"
-    return Slice(cursor, batch[size - 1][0] if state == "scanning" else 0, rows, held, min(len(batch), size), state)
+    next_cursor = batch[size - 1][0] if state == "scanning" else 0
+    return Slice(cursor, next_cursor, rows, held, min(len(batch), size), state, uncertain)

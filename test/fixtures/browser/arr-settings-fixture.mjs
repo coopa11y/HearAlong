@@ -163,7 +163,11 @@ export function createArrSettingsFixture({ json, readBody, plugins }) {
         available: true,
         options,
         next: null,
-        findings: [{ identity: "tmdb:42", state: "missing", label: "Prairie Signal (2026)" }],
+        scans: [{ kind: "movie", state: "unknown", checked: 2, total: 2, held: 0, example: "", lastGood: null }],
+        findings: [
+          { identity: "tmdb:42", state: "missing", label: "Prairie Signal (2026)" },
+          { identity: "tmdb:43", state: "unknown", label: "Northern Lights (2026)" },
+        ],
       });
     },
   };

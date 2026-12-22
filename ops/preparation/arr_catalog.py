@@ -52,17 +52,26 @@ def media_state(title, item, kind):
     if kind == "movie":
         present = item.get("hasFile")
         if type(present) is not bool:
-            raise ValueError("Arr returned an ambiguous movie file state.")
+            return "unknown"
     else:
         file_id = item.get("episodeFileId")
         if type(file_id) is not int or file_id < 0:
-            raise ValueError("Arr returned an ambiguous episode file state.")
+            return "unknown"
         present = file_id > 0
     if present:
         return "imported"
     if title.get("monitored") is not True or item.get("monitored") is not True:
         return "not-monitored"
     return "missing"
+
+
+def observation(primary, item, companion, candidate, kind):
+    if primary.get("monitored") is not True or item.get("monitored") is not True:
+        return "ineligible"
+    state = media_state(primary, item, kind)
+    if state == "imported":
+        return media_state(companion, candidate, kind)
+    return "unknown" if state == "unknown" else "ineligible"
 
 
 def display_title(row):
@@ -129,8 +138,7 @@ class Catalog:
         """Read-only observations for a previously path-checked inventory view."""
         title = display_title(primary)
         if self.kind == "movie":
-            eligible = primary.get("monitored") is True and media_state(primary, primary, "movie") == "imported"
-            state = media_state(companion, companion, "movie") if eligible else "ineligible"
+            state = observation(primary, primary, companion, companion, "movie")
             return [(f"tmdb:{external_id}", state, title)]
         if primary.get("monitored") is not True:
             return []
@@ -139,9 +147,7 @@ class Catalog:
         return [
             (
                 f"tvdb:{external_id}:{season}:{episode}",
-                media_state(companion, right.get((season, episode)), "series")
-                if row.get("monitored") is True and media_state(primary, row, "series") == "imported"
-                else "ineligible",
+                observation(primary, row, companion, right.get((season, episode)), "series"),
                 f"{title} · S{season:02d}E{episode:02d}" if title else "",
             )
             for (season, episode), row in left.items()

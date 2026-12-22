@@ -10,7 +10,7 @@ export interface InventoryFinding {
 }
 export interface InventoryScan {
   kind: "movie" | "series";
-  state: "scanning" | "complete" | "changed" | "invalid-path" | "rate-limited" | "unavailable";
+  state: "scanning" | "complete" | "changed" | "invalid-path" | "rate-limited" | "unavailable" | "unknown";
   checked: number;
   total: number;
   held: number;

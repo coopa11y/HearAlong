@@ -56,6 +56,20 @@ it("uses the enabled inventory and preserves the page on refresh, failure and re
   expect(button("Previous findings page")).toHaveAttribute("aria-disabled", "true");
 });
 
+it("explains uncertain files without offering a search while other titles stay available", async () => {
+  const read = await open();
+  read.mockResolvedValueOnce({
+    ...first,
+    scans: [{ kind: "movie", state: "unknown", checked: 2, total: 2, held: 0, example: "", lastGood: null }],
+    findings: [...first.findings, { identity: "tmdb:2", label: "Two", state: "unknown" }],
+  });
+  fireEvent.click(button("Refresh findings"));
+  expect(await screen.findByText(/Arr did not confirm every file status/)).toBeVisible();
+  expect(screen.getByText(/Check this title’s file status/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Search for companion audio for Two" })).toBeNull();
+  expect(button("Search for companion audio for One")).not.toHaveAttribute("aria-disabled", "true");
+});
+
 it("ignores a late response after Close and resets the cursor when changing views", async () => {
   const read = await open();
   let respond!: (page: InventoryPage) => void;

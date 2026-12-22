@@ -10,6 +10,7 @@ const scanStates: Record<InventoryScan["state"], string> = {
   changed: "The catalog changed. Results are partial until the next pass.",
   "invalid-path": "Partial scan. Correct the affected title folders in Arr before the next pass.",
   "rate-limited": "Arr limited requests. The controller waits at least a minute before retrying.",
+  unknown: "Partial scan. Arr did not confirm every file status. The controller will retry in a minute.",
   unavailable: "Scan paused. Verify both connections, catalog IDs and library roots. The controller will retry.",
 };
 
