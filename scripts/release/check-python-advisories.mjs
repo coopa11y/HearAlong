@@ -27,8 +27,13 @@ export function collectAdvisories(queries, response) {
     throw new Error("OSV did not return a result for each Python dependency.");
   }
   return response.results.flatMap((result, index) => {
-    if (!result || typeof result !== "object" || result.next_page_token || result.error
-      || (result.vulns !== undefined && !Array.isArray(result.vulns))) {
+    if (
+      !result ||
+      typeof result !== "object" ||
+      result.next_page_token ||
+      result.error ||
+      (result.vulns !== undefined && !Array.isArray(result.vulns))
+    ) {
       throw new Error("OSV returned an incomplete result.");
     }
     return (result.vulns ?? []).map(vuln => {
@@ -43,8 +48,10 @@ async function main() {
   const pins = (await Promise.all(lockFiles.map(file => readFile(file, "utf8")))).flatMap(parseWheelLock);
   const queries = [...new Map(pins.map(pin => [`${pin.package.name}==${pin.version}`, pin])).values()];
   const response = await fetch("https://api.osv.dev/v1/querybatch", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ queries }), signal: AbortSignal.timeout(30_000),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ queries }),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error(`OSV lookup failed with HTTP ${response.status}.`);
   const advisories = collectAdvisories(queries, await response.json());
@@ -53,5 +60,8 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main().catch(error => { console.error(error.message); process.exitCode = 1; });
+  await main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }
