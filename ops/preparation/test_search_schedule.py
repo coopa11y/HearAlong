@@ -275,6 +275,51 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.step(NOW + 15 * DAY)["eligible"], 0)
         self.assertEqual(len(self.calls), 2)
 
+    def interrupt_miss(self):
+        self.configure(maxAttempts=2)
+        self.step()
+        # Let the private proof commit, then fail the shared write. Reopening
+        # the file-backed request queue drops only this injected TEMP trigger.
+        self.db.execute("""CREATE TEMP TRIGGER interrupt_miss BEFORE UPDATE OF missed ON schedule_attempts
+                           WHEN NEW.missed=1 BEGIN SELECT RAISE(ABORT,'simulated outage'); END""")
+        self.assertEqual(self.step(NOW + 60)["reason"], "unavailable")
+        self.assertEqual(self.db.execute("SELECT missed FROM schedule_attempts").fetchone(), (0,))
+        self.restart()
+        self.live.reset_mock()
+
+    def test_private_miss_survives_outage_and_releases_one_retry_after_cooldown(self):
+        self.interrupt_miss()
+        ui.update_status(self.db, lambda _: None, NOW + 2 * DAY, PINS)
+        self.assertEqual(self.db.execute("SELECT phase FROM search_requests").fetchone(), ("no-match",))
+        self.assertEqual(self.step(NOW + 2 * DAY)["cooldown"], 1)
+        self.live.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT missed FROM schedule_attempts").fetchone(), (1,))
+        self.assertEqual(self.calls, ["tmdb:1"])
+        self.step(NOW + 7 * DAY)
+        self.step(NOW + 7 * DAY + 60)
+        self.restart()
+        self.step(NOW + 15 * DAY)
+        self.assertEqual(self.calls, ["tmdb:1", "tmdb:1"])
+
+    def test_miss_proof_does_not_transfer_to_a_different_attempt_of_the_same_command(self):
+        self.interrupt_miss()
+        with self.db:
+            self.db.execute("UPDATE schedule_attempts SET attempt_id='different'")
+        self.step(NOW + 7 * DAY)
+        self.live.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT missed FROM schedule_attempts").fetchone(), (0,))
+        self.assertEqual(self.calls, ["tmdb:1"])
+
+    def test_acknowledgement_alone_is_not_queried_or_retried_after_one_day(self):
+        self.step()
+        self.live.reset_mock()
+        self.restart()
+        self.step(NOW + DAY + 1)
+        self.step(NOW + 7 * DAY)
+        self.live.assert_not_called()
+        self.assertEqual(self.db.execute("SELECT missed FROM schedule_attempts").fetchone(), (0,))
+        self.assertEqual(self.calls, ["tmdb:1"])
+
     def test_timeout_does_not_replay_when_arr_or_controller_recovers(self):
         def lose_response(*args, **kwargs):
             with patch.object(journal, "acknowledge"):
