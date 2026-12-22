@@ -41,7 +41,7 @@ node scripts/release/pinned-compose.mjs --env-file .env
 
 The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication and optional services.
 
-**Source build:** Start only the app and its required decoder from the tagged checkout:
+**Source build:** From the stable tag or the candidate `dev` checkout, build and start the app and its required decoder:
 
 ```powershell
 docker compose -f compose.example.yaml up -d --build hearalong
