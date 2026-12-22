@@ -60,6 +60,16 @@ For Arr, stop the app, controller and preparation worker before copying writable
 
 Protect `arr-active` and the host directory containing the bindings separately because they can contain credentials. When restoring, leave the Compose sync and search switches off until you reconcile recent Arr activity and review the saved rules. A restored schedule may already be due.
 
+## Check folder overrides before upgrading
+
+If you set `HEARALONG_MEDIA_PATH_MAPPINGS` or `HEARALONG_COMPANION_PATH_MAPPINGS`, check the **candidate** image with your deployment values before replacing any running service. Use the same Compose files and environment file, with the service image set to the candidate:
+
+```sh
+docker compose run --rm --no-deps hearalong node dist/check-folders.js
+```
+
+This checks override syntax, not disk access. It does not open the database or start the server. If two rows share a HearAlong folder, keep the provider path that matches your prepared receipts. If both paths are needed, mount them at distinct container paths and update the conflicting rows. Check the preparation mapping and canonical path for each. Run the check again before switching images. An invalid override disables that entire mapping list, including otherwise valid rows. Verify mounted folders and try a movie and an episode after starting the candidate.
+
 ## Update
 
 1. Read the release notes for the version you intend to install.
