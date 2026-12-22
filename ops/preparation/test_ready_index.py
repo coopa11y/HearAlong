@@ -8,8 +8,23 @@ import unittest
 from unittest.mock import patch
 
 import monitor
+from aligned_artifacts import audio_digest
 from prepare import MediaMapping
 from ready_index import REVISIONS, read_bounded_receipt, recover_ready_sources
+
+
+def ready_publication(primary, companion, audio, source):
+    info = primary.stat()
+    return {
+        "version": 1, "state": "ready", "sourcePath": source, "audioFile": audio.name,
+        "streamTitle": "Fixture audio", "adsyncRevision": REVISIONS["current"], "confidence": 0.98,
+        "sourceSize": str(info.st_size), "sourceMtimeNs": str(info.st_mtime_ns),
+        "generatedAt": datetime.now(UTC).isoformat(),
+        "pairGeneration": monitor.pair_generation(info, companion.stat()),
+        "audioSha256": hashlib.sha256(audio.read_bytes()).hexdigest(),
+        "sourceSha256": hashlib.sha256(primary.read_bytes()).hexdigest(),
+        "adSourceSha256": hashlib.sha256(companion.read_bytes()).hexdigest(),
+    }
 
 
 class ReadyReceiptRecovery(unittest.TestCase):
@@ -51,6 +66,82 @@ class ReadyReceiptRecovery(unittest.TestCase):
             self.assertIsNone(monitor.receipt_state(receipt))
         receipt.write_bytes(b'{"state":"review-required"}')
         self.assertEqual(read_bounded_receipt(receipt), {"state": "review-required"})
+
+    def test_damaged_ready_track_reports_review_until_a_retry_actually_repairs_it(self):
+        primary, audio = self.publish("movie")
+        companion = self.root / "companion.mkv"
+        companion.write_bytes(b"source")
+        source = "/library/movie.mkv"
+        receipt = audio.with_suffix(".hearalong.json")
+        receipt.write_text(json.dumps(ready_publication(primary, companion, audio, source)))
+        control = self.root / "control"
+        control.mkdir()
+        issue = monitor.issue_id(source)
+        request = control / f"retry-{issue}.json"
+
+        def queue(revision):
+            request.write_text(json.dumps({"action": "retry", "issueId": issue, "revision": revision}))
+
+        def repair(*_args, force):
+            self.assertTrue(force)
+            audio.write_bytes(b"test-audio")
+            return "prepared"
+
+        def scan():
+            result = monitor.monitor_cycle(False, False, True)
+            return result, monitor.load_state()
+
+        with (patch.object(monitor, "OUTPUT_ROOT", self.old_output),
+              patch.object(monitor, "MAPPINGS", self.mappings),
+              patch.object(monitor, "STATE_PATH", self.root / "state.json"),
+              patch.object(monitor, "CONTROL_PATH", control),
+              patch.object(monitor, "discover_pairs", return_value=[(primary, companion)]) as discover,
+              patch.object(monitor, "output_paths", return_value=(audio, receipt, None, source)),
+              patch.object(monitor, "cleanup_abandoned_jobs", return_value=0),
+              patch.object(monitor, "preparation_confidence", return_value=0.9),
+              patch.object(monitor, "plugin_enabled", return_value=True),
+              patch.object(monitor, "prepare_pair", return_value="prepared") as worker):
+            self.assertEqual(scan()[0]["ready"], 1)
+            audio.write_bytes(b"truncated")
+            result, state = scan()
+            self.assertEqual((result["ready"], result["review"]), (0, 1))
+            self.assertEqual(state["records"][source]["issueCode"], "invalid-audio")
+            self.assertNotIn(source, state["readySignatures"])
+            discover.return_value = []
+            self.assertEqual(scan()[1]["records"][source]["issueCode"], "missing-input")
+            discover.return_value = [(primary, companion)]
+            self.assertEqual(scan()[1]["records"][source]["issueCode"], "invalid-audio")
+            worker.assert_not_called()
+            first = "99e5bd9f-8300-4ea6-9d4b-b0b1748ab10c"
+            queue(first)
+            result, state = scan()
+            self.assertEqual(state["retryOutcomes"][first], "needs-review")
+            self.assertEqual(result["ready"], 0)
+            self.assertFalse(request.exists())
+            worker.side_effect = repair
+            last = "99e5bd9f-8300-4ea6-9d4b-b0b1748ab10d"
+            queue(last)
+            result, state = scan()
+            self.assertEqual(state["retryOutcomes"][last], "verified")
+            self.assertEqual(result["ready"], 1)
+            self.assertNotIn(source, state["records"])
+            self.assertFalse(request.exists())
+
+    def test_only_settled_unchanged_generations_reuse_a_checksum(self):
+        _, audio = self.publish("cache")
+        now = max(audio.stat().st_ctime_ns, audio.stat().st_mtime_ns)
+        with (patch("aligned_artifacts.time.time_ns", return_value=now) as clock,
+              patch("aligned_artifacts.hashlib.file_digest", wraps=hashlib.file_digest) as digest):
+            expected = audio_digest(audio)
+            self.assertEqual(audio_digest(audio), expected)
+            self.assertEqual(digest.call_count, 2)
+            clock.return_value += 5_000_000_000
+            self.assertEqual(audio_digest(audio), expected)
+            self.assertEqual(audio_digest(audio), expected)
+            self.assertEqual(digest.call_count, 3)
+            audio.write_bytes(b"changed")
+            self.assertNotEqual(audio_digest(audio), expected)
+            self.assertEqual(digest.call_count, 4)
 
     def test_copied_receipts_rebuild_fresh_state_without_companions_or_a_pair_index(self):
         self.publish("retired-companion")

@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import type { AudioPreparationStatus, SetupStatus } from "@hearalong/shared";
-import { AccountPage } from "../account/AccountPage.js";
-import { ServerActivity } from "../activity/ServerActivity.js";
+import { lazyPage } from "./lazyPage.js";
 import type { ExtraView, readRoute } from "../setup/settingsNavigation.js";
+
+const AccountPage = lazyPage(async () => (await import("../account/AccountPage.js")).AccountPage);
+const ServerActivity = lazyPage(async () => (await import("../activity/ServerActivity.js")).ServerActivity);
 
 type Route = ReturnType<typeof readRoute>;
 

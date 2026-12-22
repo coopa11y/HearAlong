@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type { SessionStatus } from "@hearalong/shared";
-import { controlSession } from "../api/hearAlongApi.js";
+import { controlSession, TelevisionCommandError } from "../api/hearAlongApi.js";
 import { requiresPlaybackGesture } from "../media/playbackSupport.js";
 import type { useCompanionAudio } from "../media/useCompanionAudio.js";
 import { useMediaSessionControls } from "../media/usePlaybackLifecycle.js";
@@ -8,8 +8,8 @@ import { samePlaybackTarget, waitForPlaybackState } from "./playbackCommand.js";
 import type { useSessionStatus } from "./useSessionStatus.js";
 
 type Controls = {
-  session: ReturnType<typeof useSessionStatus>;
-  audio: ReturnType<typeof useCompanionAudio>;
+  session: Pick<ReturnType<typeof useSessionStatus>, "statusRef" | "fetchStatus">;
+  audio: Pick<ReturnType<typeof useCompanionAudio>, "audioRef" | "joiningRef" | "synchronizePhonePlayback" | "requireUserResume">;
   enabled: boolean;
   beginCommand: (target: SessionStatus) => () => boolean;
   setError: (message: string | null) => void;
@@ -33,9 +33,12 @@ export function useTelevisionControls({ session, audio, enabled, beginCommand, s
     try {
       await controlSession(target.sessionId, command);
       sample = await waitForPlaybackState(target, command === "pause", fetchStatus, active);
-      if (!sample) failure = "The media server did not confirm the television playback state.";
-    } catch {
-      failure = "HearAlong could not control primary playback.";
+      if (!sample) failure = "The media server did not confirm the change. Check the TV before using its remote.";
+    } catch (reason) {
+      failure = (reason instanceof DOMException || reason instanceof Error) && reason.name === "TimeoutError"
+        ? "The TV command timed out. Check the TV before trying again."
+        : reason instanceof TelevisionCommandError ? reason.message
+        : "The TV command could not be confirmed. Check your network and the TV before trying again.";
       sample = null;
     }
     if (!active()) return;

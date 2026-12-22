@@ -27,7 +27,7 @@ for (const entry of await readdir(staging, { withFileTypes: true })) {
 const audioTypes = /\.(?:mkv|mka|webm|mp4|m4v|m4a|mov|avi|mpg|mpeg|ts|m2ts|mp3|flac|wav|ogg|opus|aac|ac3|eac3|asf|aiff|ape)$/i;
 const beneath = (folder: string, file: string) => file.startsWith(folder + path.sep);
 
-async function job(request: IncomingMessage): Promise<MediaOperation> {
+async function readOperation(request: IncomingMessage): Promise<MediaOperation> {
   if (request.url !== "/decode" || request.method !== "POST" ||
     !(Number(request.headers["content-length"]) > 0 && Number(request.headers["content-length"]) <= 8192)) throw new Error("Invalid decoder request.");
   const elements: Buffer[] = [];
@@ -37,7 +37,11 @@ async function job(request: IncomingMessage): Promise<MediaOperation> {
     if (count > 8192) throw new Error("Invalid decoder request size.");
     elements.push(chunk);
   }
-  const value = JSON.parse(Buffer.concat(elements).toString("utf8")) as MediaOperation;
+  return JSON.parse(Buffer.concat(elements).toString("utf8")) as MediaOperation;
+}
+
+async function job(request: IncomingMessage): Promise<MediaOperation> {
+  const value = await readOperation(request);
   if (!value || typeof value.input !== "string" || !path.isAbsolute(value.input) || !audioTypes.test(value.input)) throw new Error("Invalid media input.");
   const input = await realpath(value.input);
   if (!inputRoots.some((root) => beneath(root, input)) || !(await lstat(input)).isFile()) throw new Error("Invalid media input root.");

@@ -23,7 +23,7 @@ function activeCompanionMappings() {
 export function availabilityRevision(): string {
   const { embedded, prepared, separate } = config.companionAudioSources;
   return createHash("sha256").update(JSON.stringify([
-    embedded,
+    "edition-statuses", embedded,
     config.mediaPathMappings.map(row => [row.embyPath, row.containerPath, prepared && row.alignedAudioGroup]),
     prepared && [config.alignedAudioRoot, config.preparationMinimumConfidence],
     separate && [config.companionAudioSource, activeCompanionMappings()],
@@ -47,6 +47,7 @@ export function initializeCatalog(db: DatabaseSync): void {
       primary_tracks TEXT NOT NULL,
       companion_tracks TEXT NOT NULL DEFAULT '[]',
       companion_status TEXT NOT NULL DEFAULT 'scanning',
+      edition_statuses TEXT,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -55,8 +56,12 @@ export function initializeCatalog(db: DatabaseSync): void {
       season_number INTEGER, episode_number INTEGER, media_path TEXT, primary_tracks TEXT
     );
   `);
-  if (!db.prepare("PRAGMA table_info(library_items)").all().some(row => row.name === "series_id")) {
+  const columns = db.prepare("PRAGMA table_info(library_items)").all().map(row => row.name);
+  if (!columns.includes("series_id")) {
     db.exec("ALTER TABLE library_items ADD COLUMN series_id TEXT; DELETE FROM library_meta WHERE key = 'lastScanAt';");
+  }
+  if (!columns.includes("edition_statuses")) {
+    db.exec("ALTER TABLE library_items ADD COLUMN edition_statuses TEXT");
   }
   if (db.prepare("SELECT value FROM library_meta WHERE key='companion-classification'").get()?.value !== "1") {
     db.exec(`BEGIN IMMEDIATE;

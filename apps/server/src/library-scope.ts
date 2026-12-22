@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { mediaProviderName } from "@hearalong/shared";
+import { linkedProfilePolicy } from "./linked-profile.js";
 import { embyConnection, providerItemsPath, verifyProviderIdentity, type EmbyConnection } from "./emby-connection.js";
 import { plexLibraryItemIds } from "./plex.js";
 import { verifyPlexProfileConnection } from "./plex-profile.js";
@@ -26,8 +27,7 @@ async function profilePolicy(connection: EmbyConnection, userId: string, budget:
   const profile = await scopedGet<{ Id?: string; Policy?: { IsDisabled?: boolean } } | null>(
     connection, "/Users/" + encodeURIComponent(userId), budget,
   );
-  const policy = profile?.Policy;
-  return profile?.Id === userId && policy && typeof policy === "object" && !Array.isArray(policy) && !policy.IsDisabled ? policy : null;
+  return linkedProfilePolicy(profile, userId, connection.provider);
 }
 
 async function loadScope(connection: EmbyConnection, userId: string): Promise<LibraryScope> {

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve as absolute } from "node:path";
-import { composeEnvironment, requirePinnedImages } from "./release/pinned-compose.mjs";
+import { readFileSync } from "node:fs";
+import { requirePinnedImages } from "./release/pinned-compose.mjs";
+import { checkCustomEnvironment } from "./release/check-compose-environment.mjs";
 
-const fakeImage = (part) => `example.invalid/hearalong-${part}@sha256:${"a".repeat(64)}`;
+const fakeImage = part => `example.invalid/hearalong-${part}@sha256:${"a".repeat(64)}`;
 const values = {
   MOVIES_HOST_PATH: "/sample/movies",
   TV_HOST_PATH: "/sample/tv",
@@ -21,18 +20,33 @@ const values = {
 };
 
 function resolveWithProfiles(extra, profiles, overrides) {
-  const result = spawnSync("docker", [
-    "compose", "--env-file", ".env.example", "-f", "compose.example.yaml",
-    ...overrides.flatMap((name) => ["-f", `examples/docker/${name}.yaml`]),
-    ...profiles.flatMap((name) => ["--profile", name]), "config", "--format", "json",
-  ], { encoding: "utf8", env: { ...process.env, ...values, ...extra } });
+  const result = spawnSync(
+    "docker",
+    [
+      "compose",
+      "--env-file",
+      ".env.example",
+      "-f",
+      "compose.example.yaml",
+      ...overrides.flatMap(name => ["-f", `examples/docker/${name}.yaml`]),
+      ...profiles.flatMap(name => ["--profile", name]),
+      "config",
+      "--format",
+      "json",
+    ],
+    { encoding: "utf8", env: { ...process.env, ...values, ...extra } },
+  );
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
-const resolveWithEnvironment = (extra, ...overrides) => resolveWithProfiles(extra, ["media-preparation", "arr-automation"], overrides);
+const resolveWithEnvironment = (extra, ...overrides) =>
+  resolveWithProfiles(extra, ["media-preparation", "arr-automation"], overrides);
 const resolve = (...overrides) => resolveWithEnvironment({}, ...overrides);
-assert.deepEqual(Object.keys(resolveWithProfiles({ COMPOSE_PROFILES: "" }, [], []).services).sort(), ["hearalong", "hearalong-decoder"]);
+assert.deepEqual(Object.keys(resolveWithProfiles({ COMPOSE_PROFILES: "" }, [], []).services).sort(), [
+  "hearalong",
+  "hearalong-decoder",
+]);
 
 const base = resolve();
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
@@ -53,13 +67,30 @@ assert.equal(base.services["hearalong-decoder"].network_mode, "none");
 assert.equal(base.services["preparation-worker"].network_mode, "none");
 assert.ok(base.services["preparation-tools"].profiles.includes("media-preparation"));
 const controller = base.services["hearalong-arr-controller"];
+for (const service of [controller, base.services.hearalong]) {
+  assert.equal(service.environment.HEARALONG_COMPANION_SYNC, "0");
+}
+const sync = resolveWithEnvironment({ HEARALONG_COMPANION_SYNC: "1" });
+for (const service of [sync.services["hearalong-arr-controller"], sync.services.hearalong]) {
+  assert.equal(service.environment.HEARALONG_COMPANION_SYNC, "1");
+}
 assert.deepEqual(controller.profiles, ["arr-automation"]);
 const preparation = base.services["preparation-worker"];
 assert.deepEqual(preparation.profiles, ["media-preparation"]);
-for (const [service, readOnly] of [[base.services.hearalong, false], [controller, true], [preparation, true]]) {
+for (const [service, readOnly] of [
+  [base.services.hearalong, false],
+  [controller, true],
+  [preparation, true],
+]) {
   assert.equal(service.environment.HEARALONG_PLUGIN_POLICY_PATH, "/worker-policy/plugins.json");
-  assert.ok(service.volumes.some(volume => volume.source === "worker-policy" && volume.target === "/worker-policy"
-    && Boolean(volume.read_only) === readOnly));
+  assert.ok(
+    service.volumes.some(
+      volume =>
+        volume.source === "worker-policy" &&
+        volume.target === "/worker-policy" &&
+        Boolean(volume.read_only) === readOnly,
+    ),
+  );
 }
 assert.equal(controller.environment.HEARALONG_ARR_ACTIVE_DIR, "/arr-active");
 assert.ok(controller.volumes.some(volume => volume.source === "arr-active" && volume.target === "/arr-active"));
@@ -69,7 +100,9 @@ for (const [name, service] of Object.entries(base.services)) {
   assert.ok(!service.volumes.some(volume => ["arr-active", "arr-settings"].includes(volume.source)));
   assert.equal(service.environment?.HEARALONG_ARR_ACTIVE_DIR, undefined);
 }
-assert.ok(base.services.hearalong.volumes.some(volume => volume.source === "arr-intake" && volume.target === "/arr-settings"));
+assert.ok(
+  base.services.hearalong.volumes.some(volume => volume.source === "arr-intake" && volume.target === "/arr-settings"),
+);
 
 const preparationOptions = {
   HEARALONG_PREPARATION_DEVICE: "cpu",
@@ -88,12 +121,21 @@ for (const name of ["preparation-worker", "preparation-tools"]) {
 }
 
 const legacyMounts = resolveWithEnvironment({
-  HEARALONG_PREPARATION_STATE_PATH: "", HEARALONG_PREPARATION_CONTROL_PATH: "", COMPANION_MEDIA_PATH: "",
-  ADSYNC_STATE_PATH: "/legacy/state", ADSYNC_CONTROL_PATH: "/legacy/control", AD_MEDIA_PATH: "/legacy/companion",
+  HEARALONG_PREPARATION_STATE_PATH: "",
+  HEARALONG_PREPARATION_CONTROL_PATH: "",
+  COMPANION_MEDIA_PATH: "",
+  ADSYNC_STATE_PATH: "/legacy/state",
+  ADSYNC_CONTROL_PATH: "/legacy/control",
+  AD_MEDIA_PATH: "/legacy/companion",
 });
-for (const [source, target] of [["/legacy/state", "/preparation-state"], ["/legacy/control", "/preparation-control"],
-  ["/legacy/companion", "/media-companion"]]) {
-  assert.ok(legacyMounts.services.hearalong.volumes.some(volume => volume.source === source && volume.target === target));
+for (const [source, target] of [
+  ["/legacy/state", "/preparation-state"],
+  ["/legacy/control", "/preparation-control"],
+  ["/legacy/companion", "/media-companion"],
+]) {
+  assert.ok(
+    legacyMounts.services.hearalong.volumes.some(volume => volume.source === source && volume.target === target),
+  );
 }
 
 const split = resolve("split-libraries", "external-arr-network");
@@ -101,16 +143,32 @@ const roots = ["/library-movies", "/library-tv", "/companion-movies", "/companio
 assert.equal(split.networks.media.external, true);
 assert.equal(split.networks.media.name, values.MEDIA_NETWORK_NAME);
 for (const service of Object.values(split.services)) {
-  for (const target of roots) assert.ok(service.volumes.some((volume) => volume.target === target && volume.read_only));
+  for (const target of roots) assert.ok(service.volumes.some(volume => volume.target === target && volume.read_only));
 }
 const decoderRoots = split.services["hearalong-decoder"].environment.HEARALONG_DECODER_INPUT_ROOTS.split(":");
 for (const root of roots) assert.ok(decoderRoots.includes(root));
+// Some Linux distributions install python3 without a python alias. Never
+// substitute another interpreter for an explicit PYTHON or a failing script.
+const python =
+  process.env.PYTHON ?? (spawnSync("python", ["--version"]).error?.code === "ENOENT" ? "python3" : "python");
 function validateWorkerMappings(compose, expected) {
   for (const name of ["preparation-tools", "preparation-worker", "hearalong-arr-controller"]) {
     const worker = compose.services[name];
-    const result = spawnSync(process.env.PYTHON ?? "python", ["-c",
-      "import json, prepare; print(json.dumps([[m.media_type, m.primary_canonical.as_posix(), m.companion_canonical.as_posix(), m.companion_root.as_posix()] for m in prepare.MAPPINGS]))",
-    ], { encoding: "utf8", env: { ...process.env, ...worker.environment, PYTHONPATH: "ops/preparation", PYTHONDONTWRITEBYTECODE: "1" } });
+    assert.equal(
+      worker.environment.HEARALONG_PREPARATION_MAPPINGS,
+      compose.services.hearalong.environment.HEARALONG_PREPARATION_MAPPINGS,
+    );
+    const result = spawnSync(
+      python,
+      [
+        "-c",
+        "import json, prepare; print(json.dumps([[m.media_type, m.primary_canonical.as_posix(), m.companion_canonical.as_posix(), m.companion_root.as_posix()] for m in prepare.MAPPINGS]))",
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, ...worker.environment, PYTHONPATH: "ops/preparation", PYTHONDONTWRITEBYTECODE: "1" },
+      },
+    );
     if (result.error) throw result.error;
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
     assert.deepEqual(JSON.parse(result.stdout).sort(), expected.toSorted(), name);
@@ -122,9 +180,18 @@ const splitMappings = [
   ["series", values.PROVIDER_TV_PATH, "/companion-tv", "/companion-tv"],
 ];
 validateWorkerMappings(base, [["movie", "/media", "/media-companion", "/media-companion"]]);
+validateWorkerMappings(resolveWithEnvironment({ PROVIDER_MEDIA_PATH: "/library" }), [
+  ["movie", "/library", "/media-companion", "/media-companion"],
+]);
 validateWorkerMappings(split, splitMappings);
 
-const pinned = resolve("split-libraries", "external-arr-network", "pinned-images", "pinned-worker", "pinned-controller");
+const pinned = resolve(
+  "split-libraries",
+  "external-arr-network",
+  "pinned-images",
+  "pinned-worker",
+  "pinned-controller",
+);
 validateWorkerMappings(pinned, splitMappings);
 for (const [name, service] of Object.entries(pinned.services)) {
   const part = name.startsWith("preparation-") ? "worker" : name.endsWith("controller") ? "controller" : "app";
@@ -142,9 +209,12 @@ for (const [args, variables, services] of variants) {
   for (const key of ["HEARALONG_WORKER_IMAGE", "HEARALONG_CONTROLLER_IMAGE"]) {
     if (!variables.includes(key)) delete env[key];
   }
-  const preflight = input => spawnSync(process.execPath, [
-    "scripts/release/pinned-compose.mjs", "--check", "--env-file", ".env.example", ...args,
-  ], { encoding: "utf8", env: input });
+  const preflight = input =>
+    spawnSync(
+      process.execPath,
+      ["scripts/release/pinned-compose.mjs", "--check", "--env-file", ".env.example", ...args],
+      { encoding: "utf8", env: input },
+    );
   requirePinnedImages(pinned, services);
   assert.equal(preflight(env).status, 0);
   for (const key of ["HEARALONG_APP_IMAGE", ...variables]) {
@@ -154,33 +224,7 @@ for (const [args, variables, services] of variants) {
     assert.equal(preflight({ ...env, [key]: `example.invalid/hearalong:${version}` }).status, 1, `mutable ${key}`);
   }
 }
-function checkCustomEnvironment() {
-  const project = mkdtempSync(join(tmpdir(), "hearalong-compose-env-"));
-  try {
-    mkdirSync(join(project, "examples/docker"), { recursive: true });
-    for (const file of ["compose.example.yaml", "examples/docker/pinned-images.yaml"]) copyFileSync(file, join(project, file));
-    const selected = join(project, "selected.env");
-    const service = join(project, "service.env");
-    const inherited = { ...process.env, COMPOSE_PROFILES: "" };
-    delete inherited.HEARALONG_ENV_FILE;
-    const marker = "FIXTURE_HEARALONG_ENV_FILE";
-    delete inherited[marker];
-    const selectedContents = `HEARALONG_APP_IMAGE=${fakeImage("app")}\n${marker}=selected\n`;
-    writeFileSync(service, `${marker}=service\n`);
-    const run = (command, args, env) => spawnSync(command, args, { cwd: project, env, encoding: "utf8" });
-    for (const useOverride of [false, true]) {
-      // There is deliberately no .env in this project; the override is read
-      // from the selected file just as it is in an operator's deployment.
-      writeFileSync(selected, selectedContents + (useOverride ? `HEARALONG_ENV_FILE=${JSON.stringify(service.replaceAll("\\", "/"))}\n` : ""));
-      const check = run(process.execPath, [absolute("scripts/release/pinned-compose.mjs"), "--env-file", selected, "--check"], inherited);
-      assert.equal(check.status, 0, check.stderr);
-      const { env, envFile } = composeEnvironment(selected, inherited);
-      const config = run("docker", ["compose", "--env-file", envFile, "-f", "compose.example.yaml",
-        "-f", "examples/docker/pinned-images.yaml", "config", "--format", "json"], env);
-      assert.equal(config.status, 0, config.stderr);
-      assert.equal(JSON.parse(config.stdout).services.hearalong.environment[marker], useOverride ? "service" : "selected");
-    }
-  } finally { rmSync(project, { recursive: true, force: true }); }
-}
-checkCustomEnvironment();
-console.log("Compose examples resolve with read-only media mounts, isolated workers, pinned images and a custom environment file.");
+checkCustomEnvironment(fakeImage("app"));
+console.log(
+  "Compose examples resolve with read-only media mounts, isolated workers, pinned images and a custom environment file.",
+);

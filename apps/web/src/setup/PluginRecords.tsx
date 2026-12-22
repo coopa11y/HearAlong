@@ -44,7 +44,7 @@ export function AddPlugins({ settings }: { settings: PluginSettings | undefined 
   const available = settings?.plugins.filter(plugin => plugin.connection === "missing" && !(settings.managed && plugin.enabled));
   return <section className="settings-scope" aria-labelledby="add-plugins-title">
     <h3 id="add-plugins-title">Add plugins</h3>
-    <p>Start or remove plugin containers in Compose. Then choose Refresh plugin status. Enabling a plugin here does not start searches or backfills.</p>
+    <p>Start or remove plugin containers in Compose. Then choose Refresh plugin status. Re-enabling a plugin resumes its saved settings.</p>
     {available?.length ? <ul>{available.map(plugin => {
       const { name, profile } = services[plugin.capability];
       return <li key={plugin.capability}><strong>{plugin.name} (Official):</strong> Start <code>{name}</code> with the <code>{profile}</code> profile.</li>;

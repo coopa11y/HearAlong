@@ -1,10 +1,13 @@
+import { useLayoutEffect } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { lastSettingsTab, readRoute, rememberSettingsTab, sameRoute, visibleWorkspacePage, writeRoute } from "./settingsNavigation.js";
 import { useSettingsNavigation } from "./useSettingsNavigation.js";
+import { mediaServerPageUrl } from "../api/mediaServerUrl.js";
 
 function Harness() {
-  const { route, open, chooseTab, close } = useSettingsNavigation(true);
+  const { route, open, chooseTab, close, restoreFocus } = useSettingsNavigation(true);
+  useLayoutEffect(restoreFocus, [restoreFocus]);
   if (route.view === "settings") return <>
     <p>{route.tab}</p>
     <button onClick={() => chooseTab("companion-audio")}>Companion audio tab</button>
@@ -36,6 +39,16 @@ describe("Settings navigation", () => {
     expect(sameRoute(route, { ...route, section: "inventory" })).toBe(false);
     expect(sameRoute({ view: "settings", tab: "accounts", from: "browse" },
       { view: "settings", tab: "accounts", from: "playback" })).toBe(false);
+  });
+
+  it("prefers an explicit workspace switch to a previous activity notification target", () => {
+    window.history.replaceState(null, "", "/?server=old&activityServer=notified&activitySection=library#activity");
+    const target = (id: string) => new URL(mediaServerPageUrl(id), location.href);
+    expect(target("other").searchParams.get("server")).toBe("other");
+    expect(target("default").searchParams.has("server")).toBe(false);
+    for (const id of ["default", "other", "old"]) {
+      expect(readRoute(target(id))).toEqual({ view: "activity", section: "library" });
+    }
   });
 
   it("round-trips a Settings section without discarding unrelated URL parameters", () => {

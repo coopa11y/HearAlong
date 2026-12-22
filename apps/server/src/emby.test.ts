@@ -8,6 +8,7 @@ import {
   type EmbySession,
   verifiedEmbyUser,
 } from "./emby.js";
+import { playbackEdition, playbackTarget } from "./playback-edition.js";
 import { prepareTelevisionAudio } from "./playback-control.js";
 import { embyConnection } from "./emby-connection.js";
 
@@ -163,28 +164,77 @@ describe("Emby playback track labels", () => {
 });
 
 describe("prepareTelevisionAudio", () => {
+  it.each([["episode-2", "a"], ["episode-1", "b"]])("rejects a reused track index on %s edition %s", async (item, edition) => {
+    const tv = (id: string, source: string, language: string) => ({
+      Id: "apple-tv", SupportedCommands: ["SetAudioStreamIndex"], PlayState: { AudioStreamIndex: 2, MediaSourceId: source },
+      NowPlayingItem: { Id: id, MediaSources: [{ Id: source, Path: "/media/movie.mkv",
+        MediaStreams: [{ Index: 1, Type: "Audio", Language: language }] }] },
+    });
+    const before = tv("episode-1", "a", "eng");
+    const target = playbackTarget(embyConnection(), before, await playbackEdition(before, embyConnection()));
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json([tv(item, edition, "spa")]));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(prepareTelevisionAudio("apple-tv", 1, target)).rejects.toMatchObject({ status: 409 });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks the receiver if an episode advances during metadata lookup", async () => {
+    const row = { Id: "apple-tv", UserId: "user", SupportedCommands: ["SetAudioStreamIndex"],
+      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source" }, NowPlayingItem: { Id: "episode-1" } };
+    const item = { ...row.NowPlayingItem, MediaSources: [{ Id: "source", Path: "/media/fixture/movie.mkv",
+      MediaStreams: [{ Index: 1, Type: "Audio", Language: "eng" }] }] };
+    const before = { ...row, NowPlayingItem: item };
+    const target = playbackTarget(embyConnection(), before, await playbackEdition(before, embyConnection()));
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json([row]))
+      .mockResolvedValueOnce(Response.json(item))
+      .mockResolvedValueOnce(Response.json([{ ...row, NowPlayingItem: { Id: "episode-2" } }]));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(prepareTelevisionAudio("apple-tv", 1, target)).rejects.toMatchObject({ status: 409 });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/emby/Sessions", "/emby/Users/user/Items/episode-1", "/emby/Sessions",
+    ]);
+  });
+
+  it("rejects a cut change during metadata lookup without a media source ID", async () => {
+    const row = { Id: "apple-tv", UserId: "user", SupportedCommands: ["SetAudioStreamIndex"],
+      PlayState: { AudioStreamIndex: 2 }, NowPlayingItem: { Id: "movie" } };
+    const item = (Path: string) => ({ Id: "movie", MediaSources: [{ Path, MediaStreams: [{ Index: 1, Type: "Audio" }] }] });
+    const before = { ...row, NowPlayingItem: item("/media/original.mkv") };
+    const target = playbackTarget(embyConnection(), before, await playbackEdition(before, embyConnection()));
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json([row]))
+      .mockResolvedValueOnce(Response.json(before.NowPlayingItem))
+      .mockResolvedValueOnce(Response.json([{ ...row, NowPlayingItem: item("/media/replacement.mkv") }]));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(prepareTelevisionAudio("apple-tv", 1, target)).rejects.toMatchObject({ status: 409 });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it("commands Emby to switch an active device from AD to normal English", async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify([{
-        Id: "apple-tv",
-        SupportedCommands: ["SetAudioStreamIndex"],
-        PlayState: { AudioStreamIndex: 2, MediaSourceId: "source-1" },
-        NowPlayingItem: {
-          Id: "movie-1",
-          MediaSources: [{
-            Id: "source-1",
-            Path: "/media/fixture/movie.mkv",
-            MediaStreams: [
-              { Index: 1, Type: "Audio", Language: "eng", DisplayTitle: "English" },
-              { Index: 2, Type: "Audio", Language: "eng", DisplayTitle: "English Audio Description", IsVisualImpaired: true },
-            ],
-          }],
-        },
-      }]), { status: 200, headers: { "Content-Type": "application/json" } }))
+    const playing = {
+      Id: "apple-tv",
+      SupportedCommands: ["SetAudioStreamIndex"],
+      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source-1" },
+      NowPlayingItem: {
+        Id: "movie-1",
+        MediaSources: [{
+          Id: "source-1",
+          Path: "/media/fixture/movie.mkv",
+          MediaStreams: [
+            { Index: 1, Type: "Audio", Language: "eng", DisplayTitle: "English" },
+            { Index: 2, Type: "Audio", Language: "eng", DisplayTitle: "English Audio Description", IsVisualImpaired: true },
+          ],
+        }],
+      },
+    };
+    const target = playbackTarget(embyConnection(), playing, await playbackEdition(playing, embyConnection()));
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([playing]))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(prepareTelevisionAudio("apple-tv", 1)).resolves.toMatchObject({ streamIndex: 1, changed: true });
+    await expect(prepareTelevisionAudio("apple-tv", 1, target)).resolves.toMatchObject({ streamIndex: 1, changed: true });
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "http://emby.test/emby/Sessions/apple-tv/Command/SetAudioStreamIndex",

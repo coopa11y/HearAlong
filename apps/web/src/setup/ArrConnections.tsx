@@ -14,6 +14,16 @@ function testUnavailable(settings: ArrConnectionSettings | null | undefined, blo
   return blocked ? "Wait for connection changes to finish before testing." : undefined;
 }
 
+function SavedArrConnections({ settings, onManage }: {
+  settings: ArrConnectionSettings | null | undefined;
+  onManage: (integration: ArrIntegration, button: HTMLButtonElement) => void;
+}) {
+  if (settings === undefined) return <p role="status">Reading controller connections…</p>;
+  if (settings === null) return <p role="alert">Could not read the controller connections.</p>;
+  if (!settings.connections.length) return <p>No Arr integrations configured.</p>;
+  return <ArrConnectionTable connections={settings.connections} onManage={onManage} />;
+}
+
 export function ArrConnections() {
   const transaction = useArrConnectionTransaction();
   const { settings, pending, operation, notice, error, feedback, completion } = transaction;
@@ -31,14 +41,18 @@ export function ArrConnections() {
     setEditor({ id: ++nextEditor.current, integration, adding, expectedRevision: settings?.lastResult?.revision ?? null });
   }
 
-  async function save(roles: ArrConnectionEdits, removing = false) {
+  async function save(roles: ArrConnectionEdits, resetInventory = false) {
     if (testingAll || !editor) return false;
+    const removing = !Object.keys(roles).length;
     return transaction.save({ kind: editor.integration.kind, roles,
+      ...(resetInventory ? { resetInventory: true } : {}),
       expectedRevision: ownCompletion?.expectedRevision ?? editor.expectedRevision }, { id: editor.id, removing });
   }
   const connections = settings?.connections ?? [];
   const available = arrIntegrations.filter(({ roles }) => !connections.some(({ role }) => roles.some(candidate => candidate === role)));
-  const addBlocked = !settings?.editable || busy || testingAll || Boolean(pending);
+  const transactionBusy = busy || Boolean(pending);
+  const editorBusy = transactionBusy || testingAll;
+  const addBlocked = !settings?.editable || editorBusy;
   const checks = savedArrConnectionChecks(connections);
   const statusControls = <ArrConnectionStatusControls notice={notice} error={error} pending={Boolean(pending)}
     stage={pending?.stage} busy={busy} refreshing={operation === "refresh"} feedback={feedback}
@@ -56,26 +70,24 @@ export function ArrConnections() {
         opener.current = event.currentTarget;
         setChoosing(true);
       }}>Add Arr integration</button> : null}
-    {checks.length ? <ConnectionTestBatch label="Test all Arr connections" jobs={checks} unavailable={testUnavailable(settings, busy || Boolean(pending))}
+    {checks.length ? <ConnectionTestBatch label="Test all Arr connections" jobs={checks} unavailable={testUnavailable(settings, transactionBusy)}
       onRunningChange={setTestingAll} /> : null}
-    {settings === undefined ? <p role="status">Reading controller connections…</p> :
-      settings === null ? <p role="alert">Could not read the controller connections.</p> :
-      connections.length ? <ArrConnectionTable connections={connections} onManage={(integration, button) => {
-        button.focus();
-        opener.current = button;
-        openEditor(integration, false);
-      }} /> : <p>No Arr integrations configured.</p>}
+    <SavedArrConnections settings={settings} onManage={(integration, button) => {
+      button.focus();
+      opener.current = button;
+      openEditor(integration, false);
+    }} />
     {choosing && settings ? <AddArrConnectionDialog available={available} opener={opener} onClose={() => setChoosing(false)}
       onChoose={integration => {
         setChoosing(false);
         openEditor(integration, true);
       }} /> : null}
     {editor && settings ? <ManageArrConnectionDialog integration={editor.integration} adding={editor.adding}
-      settings={settings} opener={opener} busy={busy || testingAll || Boolean(pending)} onClose={() => setEditor(undefined)}
+      settings={settings} opener={opener} busy={editorBusy} onClose={() => setEditor(undefined)}
       onSave={save} onReset={() => {
         openEditor(editor.integration, editor.adding);
         transaction.clearMessages();
-      }} onRemove={available.includes(editor.integration) ? undefined : () => save({}, true)}>
+      }} onRemove={available.includes(editor.integration) ? undefined : () => save({})}>
       {statusControls}
     </ManageArrConnectionDialog> : statusControls}
   </section>;

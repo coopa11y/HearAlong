@@ -15,18 +15,24 @@ COPY ops/preparation/engine-revision.txt /opt/companion-engine/ENGINE_ORIGIN_COM
 COPY ops/preparation/arr_client.py ops/preparation/decoder_client.py ops/preparation/ending_policy.py ops/preparation/job_staging.py ops/preparation/monitor.py ops/preparation/path_safety.py ops/preparation/prepare.py ops/preparation/probe_contract.py ops/preparation/aligned_artifacts.py ops/preparation/alignment_validation.py ops/preparation/preparation_errors.py /opt/hearalong/
 COPY LICENSE ATTRIBUTION.md /licenses/hearalong/
 COPY ops/preparation/arr_topology.py ops/preparation/companion_search.py ops/preparation/search_journal.py ops/preparation/arr_preview.py ops/preparation/arr_catalog.py ops/preparation/arr_inventory.py /opt/hearalong/
+COPY ops/preparation/inventory_sweep.py ops/preparation/controller_service.py /opt/hearalong/
 COPY ops/preparation/library_links.py ops/preparation/library_link_plan.py /opt/hearalong/
 COPY ops/preparation/arr_settings.py ops/preparation/arr_connection_test.py /opt/hearalong/
+COPY ops/preparation/arr_sync.py ops/preparation/arr_sync_api.py ops/preparation/arr_sync_journal.py ops/preparation/arr_sync_plan.py /opt/hearalong/
+COPY ops/preparation/arr_catalog_stream.py /opt/hearalong/
 COPY ops/preparation/preparation_retry.py ops/preparation/preparation_track.py /opt/hearalong/
 COPY packages/shared/src/language-aliases.json /opt/hearalong/
 COPY ops/preparation/preparation_config.py /opt/hearalong/
 COPY ops/preparation/preparation_mappings.py /opt/hearalong/
+COPY ops/preparation/output_budget.py /opt/hearalong/
 COPY ops/preparation/plugin_runtime.py /opt/hearalong/
 COPY packages/shared/src/plugin-policy.schema.json /opt/hearalong/
 COPY packages/shared/src/track-markers.json /opt/hearalong/
 COPY packages/shared/src/preparation-engine-revisions.json /opt/hearalong/
 COPY ops/preparation/ready_index.py /opt/hearalong/
+COPY ops/preparation/preparation_plan.py /opt/hearalong/
 COPY ops/preparation/ui_search_requests.py ops/preparation/imported_pairs.py /opt/hearalong/
+COPY ops/preparation/schedule_*.py ops/preparation/search_schedule.py /opt/hearalong/
 ENV HEARALONG_CONTROLLER_ONLY=1 \
     HEARALONG_MONITOR_STATE=/state/automation.json \
     PYTHONDONTWRITEBYTECODE=1 \

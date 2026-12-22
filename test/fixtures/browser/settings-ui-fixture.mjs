@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { scheduleFixture } from "./schedule-ui-fixture.mjs";
 
 const profiles = [
   { role: "primary_radarr", endpoint: "http://radarr:7878", libraryRoot: "/movies" },
@@ -42,6 +43,60 @@ export async function fixturePlaybackPreferences(request, response, preferences,
     }
   }
   return json(response, preferences);
+}
+
+async function handlePlugin(request, response, url, plugins, json) {
+  if (url.pathname.startsWith("/api/setup/plugins")) {
+    if (request.method === "GET" && url.pathname === "/api/setup/plugins") {
+      json(response, { managed: true, policyAvailable: true, plugins });
+      return true;
+    }
+    const plugin = plugins.find(row => url.pathname === `/api/setup/plugins/${row.capability}`);
+    if (request.method === "PUT" && plugin) {
+      try {
+        const { enabled } = await readBody(request);
+        if (typeof enabled !== "boolean") throw Error("Use a plugin toggle.");
+        plugin.enabled = enabled;
+        json(response, { managed: true, policyAvailable: true, plugins });
+      } catch { json(response, { error: "Expected plugin toggle." }, 400); }
+      return true;
+    }
+  }
+  return false;
+}
+
+function syncHandlers(json, currentConnections, plugins) {
+  let sync = { options: {}, revision: null };
+  const issues = Array.from({ length: process.env.HEARALONG_FIXTURE_LARGE_QUEUE === "1" ? 53 : 1 }, (_, index) =>
+    ({ title: index ? "Example series " + (index + 1) : "Example series", externalId: 31 + index, reason: "monitor" }));
+  return {
+    "/api/setup/companion-sync/issues": (request, response, url) => {
+      const offset = Number(url.searchParams.get("offset"));
+      return json(response, issues.slice(offset, offset + 10));
+    },
+    "/api/setup/companion-sync": async (request, response) => {
+      if (request.method === "PUT") {
+        const update = await readBody(request);
+        if (update.expectedRevision !== sync.revision) return json(response, { error: "Changes in another tab." }, 409);
+        sync = { options: update.options, revision: randomUUID() };
+        return json(response, sync);
+      }
+      const pairs = {};
+      for (const kind of ["radarr", "sonarr"]) {
+        if (![`primary_${kind}`, `ad_${kind}`].every(role => currentConnections().some(row => row.role === role))) continue;
+        const movies = kind === "radarr";
+        pairs[kind] = {
+          pin: (movies ? "a" : "b").repeat(64),
+          profiles: [{ id: movies ? 7 : 8, name: movies ? "Companion movies" : "Companion series" }],
+          state: sync.options[kind] ? "running" : movies ? "ready" : "review", checkedAt: Math.floor(Date.now() / 1000),
+          added: 0, updated: 0, skipped: 0, failed: movies ? 0 : issues.length, issueRevision: "c".repeat(64),
+          issues: movies ? [] : issues.slice(0, 10),
+        };
+      }
+      const enabled = plugins.some(plugin => plugin.capability === "arr" && plugin.enabled);
+      return json(response, { enabled, ...sync, pairs: enabled ? pairs : {} });
+    },
+  };
 }
 
 export function createSettingsFixture({ setupStatus, json }) {
@@ -93,7 +148,8 @@ export function createSettingsFixture({ setupStatus, json }) {
     "/api/setup/companion-search": async (request, response) => {
       const enabled = process.env.HEARALONG_FIXTURE_SEARCH === "1";
       if (request.method === "GET") return json(response, { enabled, accepting: enabled && !requested,
-        requests: requested ? [{ identity: "tmdb:42", phase: "waiting-import" }] : [] });
+        requests: requested ? [{ identity: "tmdb:42", phase: "waiting-import" }]
+          : enabled && process.env.HEARALONG_FIXTURE_LARGE_QUEUE === "1" ? [{ identity: "tmdb:42", phase: "unsent" }] : [] });
       const body = await readBody(request);
       if (!enabled || requested || body.identity !== "tmdb:42" || body.confirmed !== true) return json(response, { error: "Search not accepted." }, 409);
       requested = true;
@@ -131,6 +187,8 @@ export function createSettingsFixture({ setupStatus, json }) {
       defaultPercentage: 92,
       titles: [{ id: "fixture-ending-title", title: "Fixture film", rule: { mode: "timestamp", value: 6120 } }],
     }),
+    ...syncHandlers(json, () => connections, plugins),
+    "/api/setup/search-schedule": scheduleFixture({ json, readBody, current: () => ({ connections, plugins, inventory: options }) }),
     "/api/setup/companion-inventory": async (request, response) => {
       if (request.method === "PUT") {
         options = await readBody(request);
@@ -141,22 +199,11 @@ export function createSettingsFixture({ setupStatus, json }) {
     },
   };
   return async function settingsFixture(request, response, url) {
-    if (pluginFixture && url.pathname.startsWith("/api/setup/plugins")) {
-      if (request.method === "GET" && url.pathname === "/api/setup/plugins") {
-        json(response, { managed: true, policyAvailable: true, plugins });
-        return true;
-      }
-      const plugin = plugins.find(row => url.pathname === `/api/setup/plugins/${row.capability}`);
-      if (request.method === "PUT" && plugin) {
-        try {
-          const { enabled } = await readBody(request);
-          if (typeof enabled !== "boolean") throw Error("Use a plugin toggle.");
-          plugin.enabled = enabled;
-          json(response, { managed: true, policyAvailable: true, plugins });
-        } catch { json(response, { error: "Expected plugin toggle." }, 400); }
-        return true;
-      }
+    if (setupStatus.account?.owner === false && url.pathname.startsWith("/api/setup/plugins")) {
+      json(response, { error: "Only the HearAlong owner can manage plugins." }, 403);
+      return true;
     }
+    if (pluginFixture && await handlePlugin(request, response, url, plugins, json)) return true;
     if (request.method === "DELETE" && url.pathname.startsWith("/api/setup/arr-connections/")) {
       if (!pending || Date.now() >= pending.claimedAt || !url.pathname.endsWith("/" + pending.revision)) json(response, { error: "Edit already claimed." }, 409);
       else {
@@ -186,7 +233,7 @@ export function createSettingsFixture({ setupStatus, json }) {
       return true;
     }
     if (!Object.hasOwn(handlers, url.pathname)) return false;
-    try { await handlers[url.pathname](request, response); }
+    try { await handlers[url.pathname](request, response, url); }
     catch { json(response, { error: "Could not read the fixture form." }, 400); }
     return true;
   };

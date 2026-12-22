@@ -73,6 +73,12 @@ export function plexClientCanControl(row: PlexClient | undefined): boolean {
   return typeof row?.protocolCapabilities === "string" && row.protocolCapabilities.split(",").map(value => value.trim()).includes("playback");
 }
 
+function playingEdition(row: PlexMetadata): EmbyMediaSource | undefined {
+  const media = rows(row.Media);
+  const playing = media.length === 1 ? media : media.filter(source => selected(source.selected));
+  return playing.length === 1 && playing[0] ? plexSource(playing[0], row.duration) : undefined;
+}
+
 export function plexSession(row: PlexMetadata, clients: ReadonlyMap<string, PlexClient>): EmbySession | undefined {
   const id = plexId(row.Session?.id) ?? plexId(row.sessionKey);
   const state = row.Player?.state;
@@ -80,9 +86,7 @@ export function plexSession(row: PlexMetadata, clients: ReadonlyMap<string, Plex
   const item = plexItem(row);
   if (!id || !item || position === undefined || !["playing", "paused", "buffering"].includes(state ?? "")) return;
   const device = plexId(row.Player?.machineIdentifier);
-  const media = rows(row.Media);
-  const playing = media.length === 1 ? media : media.filter(row => selected(row.selected));
-  const edition = playing.length === 1 && playing[0] ? plexSource(playing[0], row.duration) : undefined;
+  const edition = playingEdition(row);
   const control = Boolean(device && plexClientCanControl(clients.get(device)));
   return {
     Id: id, ...value("UserId", plexId(row.User?.id)), ...value("DeviceId", device), ...value("DeviceName", row.Player?.title), ...value("Client", row.Player?.product),

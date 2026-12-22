@@ -9,6 +9,14 @@ import { ConnectionTestBatch, type ConnectionTestJob } from "./ConnectionTestBat
 import { RemoveConnection } from "./RemoveConnection.js";
 import { MediaServerManageDialog, type ServerSetupSection } from "./MediaServerManageDialog.js";
 
+function mediaServerRows(status: SetupStatus): MediaServerSummary[] {
+  const draft = status.draft.emby;
+  return status.mediaServers ?? (draft.url && draft.apiKeyConfigured ? [{
+    id: "default", name: draft.serverName || mediaProviderName(draft.provider), provider: draft.provider ?? "emby",
+    url: draft.url, ready: status.mode === "ready",
+  }] : []);
+}
+
 export function MediaServerSettings({ status, initialSection, onComplete, onAccounts }: {
   status: SetupStatus;
   initialSection?: ServerSetupSection | undefined;
@@ -22,11 +30,7 @@ export function MediaServerSettings({ status, initialSection, onComplete, onAcco
   const [notice, setNotice] = useState("");
   const [connectionRevision, setConnectionRevision] = useState(0);
   const selected = selectedMediaServer();
-  const draft = status.draft.emby;
-  const rows: MediaServerSummary[] = status.mediaServers ?? (draft.url && draft.apiKeyConfigured ? [{
-    id: "default", name: draft.serverName || mediaProviderName(draft.provider), provider: draft.provider ?? "emby",
-    url: draft.url, ready: status.mode === "ready",
-  }] : []);
+  const rows = mediaServerRows(status);
   const canAdd = !rows.length || (status.mode === "ready" && rows.length < 4);
   const linked = initialSection && initialSection !== dismissedLink ? { id: selected, section: initialSection } : undefined;
   const management = managing ?? linked;
@@ -90,7 +94,7 @@ export function MediaServerSettings({ status, initialSection, onComplete, onAcco
           else onComplete({ ...status, mediaServers: next.mediaServers ?? [] });
           return true;
         }} /> : null}
-      accountAction={status.mode !== "ready" ? null : managed.id !== selected
+      accountAction={status.mode !== "ready" || !managed.ready ? null : managed.id !== selected
         ? <a href={mediaServerPageUrl(managed.id, "accounts")}>HearAlong account access</a>
         : <button type="button" className="setup-secondary" onClick={() => { closeManage(); onAccounts(); }}>HearAlong account access</button>}
     /> : null}

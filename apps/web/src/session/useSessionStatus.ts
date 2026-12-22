@@ -3,6 +3,7 @@ import type { SessionStatus } from "@hearalong/shared";
 import { fetchSessionStatus, PlaybackAccessError } from "../api/hearAlongApi.js";
 import { readDeviceValue, saveDeviceValue } from "../api/deviceStorage.js";
 import { mediaServerStorageKey } from "../api/mediaServerUrl.js";
+import { playbackKey } from "./playbackCommand.js";
 import { preferredCompanionIndex, type CompanionPreference } from "./preferredCompanion.js";
 
 const EMPTY_STATUS: SessionStatus = {
@@ -16,6 +17,12 @@ const EMPTY_STATUS: SessionStatus = {
   checkedAt: new Date(0).toISOString(),
 };
 const MISSING_SESSION_GRACE_MS = 5_000;
+
+function forSelectedDevice(status: SessionStatus, selected: string | null, explicit: boolean) {
+  if (!explicit || !selected || status.sessionId === selected || (status.state === "unavailable" && !status.nowPlaying)) return status;
+  return { ...EMPTY_STATUS, availableSessions: status.availableSessions,
+    companionAudio: { ...EMPTY_STATUS.companionAudio, reason: "That playback device is unavailable. Choose another device or wait for playback." } };
+}
 
 export function useSessionStatus(accountId?: string, preferences?: CompanionPreference) {
   const sessionKey = mediaServerStorageKey(accountId && accountId !== "owner" ? `hearalong:session:v1:${accountId}` : "hearalong-session-id");
@@ -57,14 +64,11 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
     const selectedSessionId = selectionRef.current;
     const isCurrent = () => !signal?.aborted && generation === selectionGeneration.current && sequence >= lastApplied.current;
     try {
-      let next = await fetchSessionStatus(selectedSessionId, signal);
+      const snapshot = await fetchSessionStatus(selectedSessionId, signal);
       if (!isCurrent()) return null;
       lastApplied.current = sequence;
-      setAccessLost(false);
-      if (explicitDevice.current && selectedSessionId && next.sessionId !== selectedSessionId) {
-        next = { ...EMPTY_STATUS, availableSessions: next.availableSessions,
-          companionAudio: { ...EMPTY_STATUS.companionAudio, reason: "That playback device is unavailable. Choose another device or wait for playback." } };
-      }
+      const next = forSelectedDevice(snapshot, selectedSessionId, explicitDevice.current);
+      setAccessLost(next.state === "unavailable" && !next.nowPlaying);
       const preferredStillAvailable = selectedSessionId
         ? next.availableSessions.some((candidate) => candidate.id === selectedSessionId)
         : false;
@@ -81,7 +85,7 @@ export function useSessionStatus(accountId?: string, preferences?: CompanionPref
       if (next.sessionId && next.sessionId !== selectedSessionId) {
         setSession(next.sessionId);
       }
-      const itemKey = next.nowPlaying ? JSON.stringify([next.sessionId, next.nowPlaying.id]) : null;
+      const itemKey = next.nowPlaying ? playbackKey(next) : null;
       if (itemKey && (itemKey !== statusItemIdRef.current || !next.companionAudio.streams.some(stream => stream.index === companionStreamIndexRef.current))) {
         statusItemIdRef.current = itemKey;
         manualCompanionChoice.current = false;

@@ -148,6 +148,17 @@ def _story_order_votes(matches: Sequence[ContentMatch]) -> tuple[int, int]:
     return video_votes, ad_votes
 
 
+def _resolve_unconfirmed(confirmed: set[int], unresolved: list[int], video_hits: dict[int, list[int]],
+                         ad_hits: dict[int, list[int]]) -> tuple[dict[int, int], set[int]]:
+    """Repair only unique mutual matches; keep unclaimed pairs for per-episode checks."""
+    repaired = {i: video_hits[i][0] for i in unresolved
+                if len(video_hits[i]) == 1 and video_hits[i][0] in ad_hits and ad_hits[video_hits[i][0]] == [i]}
+    used_videos, used_ads = set(confirmed) | set(repaired), set(confirmed) | set(repaired.values())
+    kept = {i for i in unresolved if i not in used_videos and i not in used_ads
+            and not video_hits[i] and not ad_hits[i]}
+    return repaired, kept
+
+
 def resolve_content_pairs(
     pairs: Sequence[tuple[Recording, Recording]], *, label_from: str = "auto",
 ) -> ContentPairing:
@@ -178,11 +189,7 @@ def resolve_content_pairs(
         video_hits = {i: [j for j in range(n) if j != i and passes(i, j)] for i in unresolved}
         ad_hits = {j: [i for i in range(n) if i != j and passes(i, j)] for j in unresolved}
 
-    repaired = {i: video_hits[i][0] for i in unresolved
-                if len(video_hits[i]) == 1 and video_hits[i][0] in ad_hits and ad_hits[video_hits[i][0]] == [i]}
-    used_videos, used_ads = set(confirmed) | set(repaired), set(confirmed) | set(repaired.values())
-    kept = {i for i in unresolved if i not in used_videos and i not in used_ads
-            and not video_hits[i] and not ad_hits[i]}
+    repaired, kept = _resolve_unconfirmed(confirmed, unresolved, video_hits, ad_hits)
 
     matches: list[ContentMatch] = []
     for i in sorted(confirmed | kept):

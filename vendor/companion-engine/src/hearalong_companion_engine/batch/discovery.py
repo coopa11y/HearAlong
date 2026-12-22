@@ -160,7 +160,7 @@ def _numeric(stem: str) -> tuple[set[int], str | None]:
     return set(), None
 
 
-def _evidence(path: Path, root: Path, hint: int | None) -> _Evidence:
+def _folder_seasons(path: Path, root: Path) -> set[int]:
     seasons: set[int] = set()
     folder = path.parent
     while True:
@@ -168,7 +168,11 @@ def _evidence(path: Path, root: Path, hint: int | None) -> _Evidence:
         if folder == root:
             break
         folder = folder.parent
+    return seasons
 
+
+def _evidence(path: Path, root: Path, hint: int | None) -> _Evidence:
+    seasons = _folder_seasons(path, root)
     explicit: set[EpisodeKey] = set()
     for match in _TAG.finditer(path.stem):
         season = int(match.group("s") or match.group("xs"))
@@ -255,6 +259,56 @@ def _known_season_hints(
     return hint_for(video, audio), hint_for(audio, video)
 
 
+def _match_episodes(videos: list[_Evidence], audio: list[_Evidence], selected: set[int],
+                    output_dir: Path, result: DiscoveryResult) -> None:
+    """Reject ambiguous claims on either side before proposing output paths."""
+    blocked: set[EpisodeKey] = set()
+
+    def index(items: list[_Evidence], role: str) -> dict[EpisodeKey, list[Path]]:
+        grouped: dict[EpisodeKey, list[Path]] = defaultdict(list)
+        for item in items:
+            known_seasons = item.season_tags | {key.season for key in item.keys}
+            if selected and known_seasons and not (known_seasons & selected):
+                continue
+            if item.reason:
+                blocked.update(item.keys)
+                key = next(iter(item.keys)) if len(item.keys) == 1 else None
+                result.issues.append(DiscoveryIssue(key, item.reason, (item.path,)))
+            elif len(item.keys) == 1:
+                grouped[next(iter(item.keys))].append(item.path)
+            else:
+                reason = f"Cannot determine episode number and season for {role}; use numbered names or --season N"
+                result.issues.append(DiscoveryIssue(None, reason, (item.path,)))
+        return grouped
+
+    by_video, by_audio = index(videos, "video"), index(audio, "AD track")
+    for key in sorted(by_video.keys() | by_audio.keys()):
+        if key in blocked:
+            others = tuple(sorted(by_video.get(key, []) + by_audio.get(key, []), key=_sort_path))
+            result.issues.append(DiscoveryIssue(
+                key, "Episode skipped: a multi-episode or conflicting file also claims it", others))
+            continue
+        video_matches, ad_matches = by_video.get(key, []), by_audio.get(key, [])
+        paths = tuple(sorted(video_matches + ad_matches, key=_sort_path))
+        problems = []
+        if len(video_matches) > 1:
+            problems.append("Multiple video files match this episode")
+        if len(ad_matches) > 1:
+            problems.append("Multiple AD tracks match this episode")
+        if not video_matches:
+            problems.append("No matching video file")
+        if not ad_matches:
+            problems.append("No matching AD track")
+        if problems:
+            result.issues.append(DiscoveryIssue(key, "; ".join(problems), paths))
+            continue
+        video, ad = video_matches[0], ad_matches[0]
+        if video.samefile(ad):
+            result.issues.append(DiscoveryIssue(key, "Video and AD input are the same file", paths))
+            continue
+        result.pairs.append(EpisodePair(key, video, ad, output_dir / f"Season {key.season:02d}" / f"{video.stem}.AD.mkv"))
+
+
 def discover_season(
     video_root: str | Path,
     ad_root: str | Path,
@@ -317,51 +371,7 @@ def discover_season(
                 "Use --season N to supply season context explicitly."
             )
 
-    blocked: set[EpisodeKey] = set()
-
-    def index(items: list[_Evidence], role: str) -> dict[EpisodeKey, list[Path]]:
-        grouped: dict[EpisodeKey, list[Path]] = defaultdict(list)
-        for item in items:
-            known_seasons = item.season_tags | {key.season for key in item.keys}
-            if selected and known_seasons and not (known_seasons & selected):
-                continue
-            if item.reason:
-                blocked.update(item.keys)
-                key = next(iter(item.keys)) if len(item.keys) == 1 else None
-                result.issues.append(DiscoveryIssue(key, item.reason, (item.path,)))
-            elif len(item.keys) == 1:
-                grouped[next(iter(item.keys))].append(item.path)
-            else:
-                reason = f"Cannot determine episode number and season for {role}; use numbered names or --season N"
-                result.issues.append(DiscoveryIssue(None, reason, (item.path,)))
-        return grouped
-
-    by_video, by_audio = index(videos, "video"), index(audio, "AD track")
-    for key in sorted(by_video.keys() | by_audio.keys()):
-        if key in blocked:
-            others = tuple(sorted(by_video.get(key, []) + by_audio.get(key, []), key=_sort_path))
-            result.issues.append(DiscoveryIssue(
-                key, "Episode skipped: a multi-episode or conflicting file also claims it", others))
-            continue
-        video_matches, ad_matches = by_video.get(key, []), by_audio.get(key, [])
-        paths = tuple(sorted(video_matches + ad_matches, key=_sort_path))
-        problems = []
-        if len(video_matches) > 1:
-            problems.append("Multiple video files match this episode")
-        if len(ad_matches) > 1:
-            problems.append("Multiple AD tracks match this episode")
-        if not video_matches:
-            problems.append("No matching video file")
-        if not ad_matches:
-            problems.append("No matching AD track")
-        if problems:
-            result.issues.append(DiscoveryIssue(key, "; ".join(problems), paths))
-            continue
-        video, ad = video_matches[0], ad_matches[0]
-        if video.samefile(ad):
-            result.issues.append(DiscoveryIssue(key, "Video and AD input are the same file", paths))
-            continue
-        result.pairs.append(EpisodePair(key, video, ad, output_dir / f"Season {key.season:02d}" / f"{video.stem}.AD.mkv"))
+    _match_episodes(videos, audio, selected, output_dir, result)
     result.issues.sort(key=lambda issue: (
         issue.key is None, issue.key or EpisodeKey(0, 0),
         tuple(_sort_path(path) for path in issue.paths), issue.reason,

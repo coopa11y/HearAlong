@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
 import json
 import math
-from pathlib import Path
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from hearalong_companion_engine.media.output import validate_output_path
@@ -22,6 +22,7 @@ FADE_SECONDS = 0.08
 class AudioMetadata:
     language: str = "und"
     title: str = "Audio Description"
+    described: bool = True
 
 
 @dataclass(frozen=True)
@@ -47,8 +48,13 @@ def linear_spans(report: dict, duration: float) -> list[Span]:
             raise ValueError("Unsupported linear timing segment.")
         visible_start, visible_end = max(0, start), min(duration, end)
         if visible_end > visible_start:
-            spans.append(Span(visible_start, visible_end,
-                              lambda t, start=start, source=source, stretch=stretch: source + (t - start) / stretch))
+            spans.append(
+                Span(
+                    visible_start,
+                    visible_end,
+                    lambda t, start=start, source=source, stretch=stretch: source + (t - start) / stretch,
+                )
+            )
     return spans
 
 
@@ -62,8 +68,14 @@ def warp_spans(report: dict, duration: float) -> list[Span]:
         x = np.asarray(fitted["x"], dtype=np.float64)
         c = np.asarray(fitted["c"], dtype=np.float64)
         lo, hi = map(finite, bounds)
-        if not (2 <= len(x) <= 100_000 and c.shape == (4, len(x) - 1) and np.isfinite(c).all()
-                and np.isfinite(x).all() and np.all(np.diff(x) > 0) and 0 <= lo < hi <= 43_200):
+        if not (
+            2 <= len(x) <= 100_000
+            and c.shape == (4, len(x) - 1)
+            and np.isfinite(c).all()
+            and np.isfinite(x).all()
+            and np.all(np.diff(x) > 0)
+            and 0 <= lo < hi <= 43_200
+        ):
             raise ValueError("Invalid fitted warp map.")
         forward = PPoly(c, x)
         # Breakpoints plus a fixed grid preserve the exact fitted map to sub-ms precision.
@@ -85,19 +97,48 @@ def metadata(layout: str, tags: AudioMetadata) -> list[str]:
     # AAC's program configuration for side surrounds can decode as an unknown
     # layout. AC-3 preserves the side layout; browser delivery handles AAC.
     codec = ["-c:a", "ac3", "-b:a", "640k"] if layout == "5.1(side)" else ["-c:a", "aac", "-b:a", "384k"]
-    return ["-metadata:s:a:0", f"language={tags.language}", "-metadata:s:a:0", f"title={tags.title}",
-            "-disposition:a:0", "visual_impaired", *codec]
+    return [
+        "-metadata:s:a:0",
+        f"language={tags.language}",
+        "-metadata:s:a:0",
+        f"title={tags.title}",
+        "-disposition:a:0",
+        "visual_impaired" if tags.described else "0",
+        *codec,
+    ]
 
 
-def direct_offset(ad: Path, index: int, span: Span, duration: float, destination: Path, layout: str, tags: AudioMetadata) -> None:
+def direct_offset(
+    ad: Path, index: int, span: Span, duration: float, destination: Path, layout: str, tags: AudioMetadata
+) -> None:
     source_start = round(float(span.source_at(span.start)) * RATE)
     source_end = round(float(span.source_at(span.end)) * RATE)
     delay = round(span.start * RATE)
     frames = round(duration * RATE)
-    filters = (f"aresample={RATE},atrim=start_sample={source_start}:end_sample={source_end},"
-               f"asetpts=PTS-STARTPTS,adelay={delay}S:all=1,apad=whole_len={frames},atrim=end_sample={frames}")
-    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(ad), "-map", f"0:{index}",
-                    "-vn", "-sn", "-dn", "-af", filters, *metadata(layout, tags), str(destination)], check=True)
+    filters = (
+        f"aresample={RATE},atrim=start_sample={source_start}:end_sample={source_end},"
+        f"asetpts=PTS-STARTPTS,adelay={delay}S:all=1,apad=whole_len={frames},atrim=end_sample={frames}"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            str(ad),
+            "-map",
+            f"0:{index}",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-af",
+            filters,
+            *metadata(layout, tags),
+            str(destination),
+        ],
+        check=True,
+    )
 
 
 def sample_block(source, positions, channels: int):
@@ -136,15 +177,18 @@ def blocks(source, spans: list[Span], duration: float):
                 continue
             t = times[left:right]
             positions = span.source_at(t) * RATE
-            if not np.isfinite(positions).all() or (len(positions) > 1 and np.any((np.diff(positions) < 0.97) | (np.diff(positions) > 1.03))):
+            if not np.isfinite(positions).all() or (
+                len(positions) > 1 and np.any((np.diff(positions) < 0.97) | (np.diff(positions) > 1.03))
+            ):
                 raise ValueError("Timing map requires an unverified pitch-changing stretch.")
             valid = (positions >= 0) & (positions < source.frames)
             if not np.any(valid):
                 continue
             target = np.arange(left, right)[valid]
             t = t[valid]
-            weight = np.minimum(np.clip((t - span.start) / FADE_SECONDS, 0, 1),
-                                np.clip((span.end - t) / FADE_SECONDS, 0, 1)).astype(np.float32)
+            weight = np.minimum(
+                np.clip((t - span.start) / FADE_SECONDS, 0, 1), np.clip((span.end - t) / FADE_SECONDS, 0, 1)
+            ).astype(np.float32)
             mixed[target] += sample_block(source, positions[valid], channels) * weight[:, None]
             weights[target] += weight
         mixed /= np.maximum(1, weights[:, None])
@@ -152,18 +196,58 @@ def blocks(source, spans: list[Span], duration: float):
         yield mixed.astype("<f4", copy=False).tobytes()
 
 
-def encode_windows(ad: Path, index: int, spans: list[Span], duration: float, destination: Path, layout: str, tags: AudioMetadata) -> None:
+def encode_windows(
+    ad: Path, index: int, spans: list[Span], duration: float, destination: Path, layout: str, tags: AudioMetadata
+) -> None:
     import soundfile as sf
 
     cache = destination.with_name("source.flac")
-    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(ad), "-map", f"0:{index}",
-                    "-vn", "-sn", "-dn", "-ar", str(RATE), "-c:a", "flac", "-compression_level", "0", str(cache)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            str(ad),
+            "-map",
+            f"0:{index}",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ar",
+            str(RATE),
+            "-c:a",
+            "flac",
+            "-compression_level",
+            "0",
+            str(cache),
+        ],
+        check=True,
+    )
     with sf.SoundFile(cache) as source:
         if not (1 <= source.channels <= 8) or not layout or source.samplerate != RATE:
             raise ValueError("Unsupported or unknown channel layout for bounded rendering.")
-        with subprocess.Popen(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE),
-                               "-ac", str(source.channels), "-channel_layout", layout, "-i", "pipe:0",
-                               *metadata(layout, tags), str(destination)], stdin=subprocess.PIPE) as encoder:
+        with subprocess.Popen(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "f32le",
+                "-ar",
+                str(RATE),
+                "-ac",
+                str(source.channels),
+                "-channel_layout",
+                layout,
+                "-i",
+                "pipe:0",
+                *metadata(layout, tags),
+                str(destination),
+            ],
+            stdin=subprocess.PIPE,
+        ) as encoder:
             try:
                 for block in blocks(source, spans, duration):
                     encoder.stdin.write(block)
@@ -175,9 +259,17 @@ def encode_windows(ad: Path, index: int, spans: list[Span], duration: float, des
                 raise ValueError("Audio-only encoder failed.")
 
 
-def _render_map(ad: Path, index: int, layout: str, report: dict, duration: float,
-                output: Path, allow_warp: bool, verified_through: float | None,
-                tags: AudioMetadata) -> None:
+def _render_map(
+    ad: Path,
+    index: int,
+    layout: str,
+    report: dict,
+    duration: float,
+    output: Path,
+    allow_warp: bool,
+    verified_through: float | None,
+    tags: AudioMetadata,
+) -> None:
     if not 0 < duration <= 43_200 or abs(finite(report.get("speed_stretch") or 1) - 1) > 1e-6:
         raise ValueError("Duration or global speed correction is not supported by the audio-only renderer.")
     mode = report["mode"]
@@ -199,10 +291,17 @@ def _render_map(ad: Path, index: int, layout: str, report: dict, duration: float
         encode_windows(ad, index, spans, duration, output, layout, tags)
 
 
-
-def render_audio(ad: Path, report_path: Path, output: Path, *, stream_index: int, duration: float,
-                 allow_warp: bool = False, verified_through: float | None = None,
-                 tags: AudioMetadata = AudioMetadata()) -> None:
+def render_audio(
+    ad: Path,
+    report_path: Path,
+    output: Path,
+    *,
+    stream_index: int,
+    duration: float,
+    allow_warp: bool = False,
+    verified_through: float | None = None,
+    tags: AudioMetadata = AudioMetadata(),
+) -> None:
     """Encode a previously accepted report without opening or remuxing video."""
     validate_output_path(output, (ad, report_path))
     if output.suffix.lower() != ".mka" or output.exists() or output.is_symlink():
@@ -218,13 +317,18 @@ def render_audio(ad: Path, report_path: Path, output: Path, *, stream_index: int
     # Encode and verify in an isolated scratch directory; failed attempts leave no output.
     with TemporaryDirectory(prefix=".hearalong_companion_engine-audio-", dir=output.parent) as scratch:
         stage = Path(scratch) / output.name
-        _render_map(ad, stream.index, stream.channel_layout, report, duration,
-                    stage, allow_warp, verified_through, tags)
+        _render_map(
+            ad, stream.index, stream.channel_layout, report, duration, stage, allow_warp, verified_through, tags
+        )
         rendered = probe(stage)
-        if (rendered.video_streams or len(rendered.audio_streams) != 1
-                or rendered.audio_streams[0].channels != stream.channels
-                or rendered.audio_streams[0].channel_layout != stream.channel_layout
-                or rendered.duration is None or abs(rendered.duration - duration) > 0.12):
+        if (
+            rendered.video_streams
+            or len(rendered.audio_streams) != 1
+            or rendered.audio_streams[0].channels != stream.channels
+            or rendered.audio_streams[0].channel_layout != stream.channel_layout
+            or rendered.duration is None
+            or abs(rendered.duration - duration) > 0.12
+        ):
             raise ValueError("Rendered audio did not preserve the stream layout or duration.")
         if output.exists() or output.is_symlink():
             raise FileExistsError(output)

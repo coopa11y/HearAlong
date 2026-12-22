@@ -2,31 +2,65 @@
 
 ## Local quality gates
 
-Run the complete baseline before submitting a change:
+Run the complete baseline before submitting a change. The worker tests require Linux with FFmpeg, FFprobe and symlink support. The image workflow runs them inside the built worker with its own codecs.
 
-Use a disposable Linux amd64 CPython 3.15 environment for the Python checks. Install its shared policy dependencies once before running the tests:
+Use a disposable Linux amd64 CPython 3.15 environment for the Python checks. Install the development-only Ruff tool and shared policy dependencies once:
 
 ```sh
+python -m pip install --only-binary=:all: --no-deps ruff==0.17.8
 python -m pip install --only-binary=:all: --require-hashes -r ops/preparation/policy-wheels-linux-amd64-cp315.lock
 ```
 
-```powershell
+```sh
+export CI=true
 pnpm lint
+pnpm lint:python
+pnpm format:check
+python scripts/release/check_python_complexity.py
 pnpm docs:check
 pnpm typecheck
 pnpm test
 pnpm test:tooling
-python -m unittest discover -s scripts/release -p 'test_*.py'
-python -m unittest discover -s ops/preparation -p 'test_*.py'
-python -m unittest discover -s test/fixtures/emby -p 'test_*.py'
+python scripts/release/strict_unittest.py -s scripts/release -p 'test_*.py'
+python scripts/release/strict_unittest.py -s ops/preparation -p 'test_*.py'
+python scripts/release/strict_unittest.py -s test/fixtures/emby -p 'test_*.py'
 pnpm build
 node test/smoke/smoke-built-server.mjs
 docker build -t hearalong:test .
+docker build -f ops/preparation/Dockerfile --target engine-test -t hearalong-engine-test:local .
+docker run --rm --network none --cpus 2 --memory 4g hearalong-engine-test:local
 ```
+
+### Required and platform-specific tests
+
+CI rejects skipped tests. Set `CI=true` for full Vitest, Playwright and Node runs, including pending tests. Use the strict Python discovery commands above. The engine runs offline using [recorded CC0 speech](../../vendor/companion-engine/tests/fixtures/README.md) and deterministic mixes. Restore missing fixtures from the checkout instead of disabling the test.
+
+The ordinary engine suite exercises CPU behavior and fallback handling. Two additional standalone suites require a specific host. From `vendor/companion-engine` in an isolated Python 3.15 environment:
+
+- **Native Windows:** install with `python -m pip install -e ".[dev]"`, then run `python -m pytest -q platform/test_windows.py` for network paths, byte-range locks and child process cleanup.
+- **NVIDIA CUDA:** on a compatible NVIDIA driver and GPU, install with `python -m pip install -e ".[dev,cuda]"`, then run `python -m pytest -q -x hardware/test_cuda.py` to check GPU results against CPU without fallback.
+
+Run the corresponding suite when changing that integration. A missing prerequisite fails the requested suite. Record unavailable hardware as unverified, never as a passing hardware check.
 
 Add focused regression coverage for every bug fix. Use deterministic synthetic media rather than copyrighted samples. For documentation-only changes, run `pnpm docs:check`. If Compose examples changed, also run `pnpm docs:check-compose`; it resolves the [Docker samples](../../examples/docker/README.md) with placeholder values without pulling images or starting containers.
 
+The Compose check imports the worker's mapping parser. Set `PYTHON` to the interpreter in your development environment if needed. Otherwise it uses `python`, falling back to `python3` only if the first command is missing.
+
 `pnpm lint` runs Oxlint with its native TypeScript linting backend. `pnpm typecheck` runs the workspace's pinned TypeScript compiler across the shared package, server, and web app. Run both: lint rules and compiler diagnostics check different things.
+
+### Formatting baseline
+
+Run `pnpm lint:python` and `pnpm format:check` from the repository root. These checks do not rewrite source. CI runs the same commands on pull requests. Use `pnpm format:write` to apply both formatters, inspect the diff, then rerun the checks and `pnpm lint`.
+
+Prettier covers JavaScript, TypeScript and CSS. Ruff covers the worker, Companion Engine, scripts and Python tests. Use the pinned Ruff version from `scripts/release/schedule-ruff.toml` in your Python environment, or set `RUFF_BIN` to its executable. Both commands scan the source tree, including new files and source archives without Git metadata. The [complexity checks](local-development.md#python-maintainability) and Oxlint run independently.
+
+`scripts/release/style-debt.json` records exact LF-normalized fingerprints of pre-existing formatting or lint debt. An edit or rename automatically puts that file under the full checks. Never refresh a fingerprint to hide a violation. Remove resolved entries when cleaning up a module. Keep unrelated reformatting separate from behavior changes.
+
+For separate JS and Python environments use `pnpm run prettier:baseline --check` and `python -m ruff format --check --no-cache --config scripts/release/schedule-ruff.toml ops/preparation scripts test`. To apply just one formatter, replace Prettier's `--check` with `--write` or remove Ruff's `--check`.
+
+### Startup performance
+
+After `pnpm build`, run `node test/smoke/smoke-built-server.mjs` to compare uncompressed, gzip and Brotli entry scripts. The production server must return the same code for all three. Run `pnpm --filter @hearalong/web test:browser` to check that Now playing stays under 375,000 decoded JavaScript bytes, including preloads. The browser checks also cover navigation during playback, a delayed page, and recovery after an unavailable page.
 
 ## Accessibility expectations
 
@@ -67,6 +101,6 @@ Backend-only, deployment, data-processing, and documentation changes do not requ
 State exactly which automated and physical checks ran. Do not describe a UI change as accessibility-tested when the required screen-reader environment was unavailable. Record a blocker instead.
 ### Listener catalog capacity
 
-Run `pnpm --filter @hearalong/server test library-scope` to measure 20 sequential searches and 20 sequential page loads at 1,000, 10,000, and 50,000 visible titles. The test uses generated provider responses and a real SQLite catalog; it does not include network or provider response latency. One local run measured search/next-page p95 of 16.4/11.3 ms, 82.7/26.1 ms, and 344.0/111.5 ms, respectively. Each request made 2, 11, or 51 provider calls, plus identity verification when configured. Scope enumeration has a 25-second budget.
+Run `pnpm --filter @hearalong/server test library-scope` to measure 20 sequential searches and 20 sequential page loads at 1,000, 10,000 and 50,000 visible titles. The test reports p95 timings with generated provider responses and a real SQLite catalog, without network latency. With 5,000 items per page, these fixtures require 2, 4 and 12 provider calls per request, respectively, plus identity verification when configured. Multi-page reads check the profile again after the last page. Scope enumeration has a 25-second budget.
 
 Do not replace a fresh permission check with a timed cache. Provider-side title search cannot alone preserve HearAlong's cross-track facets, prepared-audio filters, ordering, or exact counts. An optimization that skips enumeration needs an authoritative revision for visibility changes, including disabled profiles and removed items. Until there is one, the security boundary stays fresh on each request; overlapping reads may share work.

@@ -56,5 +56,6 @@ small { font-size: .875rem; }
   button:is(:disabled,[aria-disabled="true"]) { color: GrayText; border-color: GrayText; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  button, a { transition: background-color .15s, border-color .15s, color .15s; }
+  /* Keep text and surfaces in the same theme throughout a light/dark change. */
+  button, a { transition: border-color .15s; }
 }

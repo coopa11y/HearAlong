@@ -12,33 +12,39 @@ export async function authorizePluginAction(capability: PluginCapability, reply:
   return false;
 }
 
+export function authorizePluginOwner(auth: SetupAuth, request: FastifyRequest, reply: FastifyReply): boolean {
+  if (auth.account(request)?.owner) return true;
+  reply.code(403).send({ error: "Only the HearAlong owner can manage plugins." });
+  return false;
+}
+
+export function pluginOwnerGuard(auth: SetupAuth, request: FastifyRequest, guard?: () => void): () => void {
+  return () => {
+    if (!auth.account(request)?.owner) throw new PluginConfigurationError("Owner access changed. Refresh and sign in again.");
+    guard?.();
+  };
+}
+
 export function registerPluginRoutes(app: FastifyInstance, auth: SetupAuth) {
   app.addHook("onReady", async () => {
     await initializePluginPolicy().catch(() => app.log.warn("Could not initialize the plugin policy; managed plugins will stay disabled."));
   });
-  function isOwner(request: FastifyRequest, reply: FastifyReply) {
-    if (auth.account(request)?.owner) return true;
-    reply.code(403).send({ error: "Only the HearAlong owner can manage plugins." });
-    return false;
-  }
   app.get("/api/setup/plugins", async (request, reply) => {
-    if (!isOwner(request, reply)) return;
+    if (!authorizePluginOwner(auth, request, reply)) return;
     reply.header("Cache-Control", "no-store");
     return readPluginSettings();
   });
   app.put<{ Params: { capability: string }; Body: { enabled?: unknown } }>("/api/setup/plugins/:capability", {
     bodyLimit: 1024, ...securityAction("change-plugin-policy"),
   }, async (request, reply) => {
-    if (!isOwner(request, reply)) return;
+    if (!authorizePluginOwner(auth, request, reply)) return;
     const { capability } = request.params;
     const body = request.body;
     if (!isPluginCapability(capability) || typeof body?.enabled !== "boolean" || Object.keys(body).length !== 1) {
       return reply.code(400).send({ error: "Choose a supported plugin and whether to enable it." });
     }
     try {
-      await setPluginEnabled(capability, body.enabled, () => {
-        if (!auth.account(request)?.owner) throw new PluginConfigurationError("Owner access changed. Refresh and sign in again.");
-      });
+      await setPluginEnabled(capability, body.enabled, pluginOwnerGuard(auth, request));
       return readPluginSettings();
     } catch (error) {
       if (error instanceof PluginConfigurationError) return reply.code(409).send({ error: error.message });

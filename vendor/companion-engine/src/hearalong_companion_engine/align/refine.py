@@ -12,6 +12,24 @@ from hearalong_companion_engine.align.fingerprint import _terminal_waveform_supp
 log = logging.getLogger("hearalong_companion_engine")
 
 
+def _boundary_support(left_fn, right_fn, low, high, y_vid, y_ad, sr):
+    """Collect only windows where one side clearly beats the competing fit."""
+    left_support, right_support = [], []
+    for start in np.arange(np.ceil(low), np.floor(high) + .1, 1):
+        scores = []
+        for fn in (left_fn, right_fn):
+            offset = float(fn(start + .5) - start - .5)
+            scores.append(_terminal_waveform_support(y_vid, y_ad, sr, start, start + 1, offset))
+        a, b = scores
+        # Ambiguous repeated music cannot pick a boundary. One hypothesis
+        # must be clearly supported and beat the other at the same time.
+        if a is not None and (b is None or a > b + .15):
+            left_support.append((float(start), float(a)))
+        if b is not None and (a is None or b > a + .15):
+            right_support.append((float(start), float(b)))
+    return left_support, right_support
+
+
 def refine_warp_boundaries(warp_fns, segment_ranges, warp_path, y_vid, y_ad, sr) -> list[dict]:
     """Measure both sides of each cut; mutate ranges and report points together.
 
@@ -33,19 +51,7 @@ def refine_warp_boundaries(warp_fns, segment_ranges, warp_path, y_vid, y_ad, sr)
             continue
         low = max(left_start, boundary - 30)
         high = min(right_end - 1, boundary + 30)
-        left_support, right_support = [], []
-        for start in np.arange(np.ceil(low), np.floor(high) + .1, 1):
-            scores = []
-            for fn in (left_fn, right_fn):
-                offset = float(fn(start + .5) - start - .5)
-                scores.append(_terminal_waveform_support(y_vid, y_ad, sr, start, start + 1, offset))
-            a, b = scores
-            # Ambiguous repeated music cannot pick a boundary. One hypothesis
-            # must be clearly supported and beat the other at the same time.
-            if a is not None and (b is None or a > b + .15):
-                left_support.append((float(start), float(a)))
-            if b is not None and (a is None or b > a + .15):
-                right_support.append((float(start), float(b)))
+        left_support, right_support = _boundary_support(left_fn, right_fn, low, high, y_vid, y_ad, sr)
         record = {"original_boundary_sec": boundary, "jump_sec": jump,
                   "left_support": left_support, "right_support": right_support,
                   "status": "unresolved"}

@@ -43,6 +43,12 @@ The web client is organized by responsibility:
 
 Keep browser APIs in the media layer and network calls in the API layer. Prefer small modules and pure policy functions over large UI components or orchestration functions.
 
+## Python maintainability
+
+Run `python scripts/release/check_python_complexity.py` from the repository root with Python 3.15. This standard-library check runs in CI before image builds. It parses worker and Companion Engine sources without importing the audio stack.
+
+Keep each function within 100 code lines and a complexity score of 30. Blank lines and comments do not count. Nested functions are measured separately. The score starts at one and counts branches, loops, exception handlers, short-circuit operators, comprehension loops and filters. When a function grows, separate responsibilities rather than compressing code. The same limits apply to all production functions in both Python trees. TypeScript uses Oxlint with a complexity limit of 25 and a 155-line function limit.
+
 ## Documentation site
 
 The Markdown in `docs/` and the other project guides listed in [`scripts/docs/catalog.mjs`](../../scripts/docs/catalog.mjs) form the source for the **Wiki** in the **Account and settings** menu. The web build renders static HTML into `apps/web/dist/docs/`; the development server generates its preview at startup. Restart it after editing a guide.

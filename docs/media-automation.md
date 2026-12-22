@@ -14,7 +14,7 @@ Separate sources may not share the primary video's exact edit or timing. The pre
 
 ## Enable managed preparation
 
-Start the preparation services only after configuring the mappings and writable state directories described in the [configuration reference](reference/configuration.md). For the stock single-root layout, set `MEDIA_PATH` and `COMPANION_MEDIA_PATH` on the host, keep the same relative path and filename for each pair, and assign aligned-audio group `Media` to the primary mapping in Settings. Use the [split-library example](../examples/docker/README.md#separate-movie-and-tv-libraries) if movies and television have separate roots.
+Start the preparation services only after configuring the mappings and writable state directories described in the [configuration reference](reference/configuration.md#path-mapping-environment-variables). For the stock single-root layout, set `MEDIA_PATH` and `COMPANION_MEDIA_PATH` on the host. Set `PROVIDER_MEDIA_PATH` to the folder your primary media server reports, keep the same relative path and filename for each pair, and assign prepared audio subfolder `Media` to the primary mapping in Settings. Use the [split-library example](../examples/docker/README.md#separate-movie-and-tv-libraries) if movies and television have separate roots.
 
 ```powershell
 docker compose -f compose.example.yaml up -d --build hearalong preparation-worker
@@ -33,7 +33,7 @@ HearAlong accepts a prepared result only when its source path, hashes, pinned wo
 
 ## Optional Sonarr and Radarr integration
 
-Follow the [Sonarr and Radarr guide](arr-integration.md) for read-only companion inventory or a separate, manual search. Preparation and retries do not need Arr credentials.
+Follow the [Sonarr and Radarr guide](arr-integration.md) for read-only inventory, one-way catalog sync, a single companion search or [scheduled searches](arr-integration.md#7-scheduled-searches). Retrying preparation uses existing files. It does not need Arr credentials or request a new release.
 
 ## Source retention and failed matches
 

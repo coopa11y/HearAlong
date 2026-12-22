@@ -14,11 +14,14 @@
     "build": "pnpm --filter @hearalong/shared build && pnpm --filter @hearalong/web build && pnpm --filter @hearalong/server build",
     "dev": "concurrently -n shared,server,web -c yellow,blue,cyan \"pnpm --filter @hearalong/shared dev\" \"pnpm --filter @hearalong/server dev\" \"pnpm --filter @hearalong/web dev\"",
     "lint": "oxlint --type-aware apps packages scripts test",
+    "lint:python": "node scripts/release/style.mjs lint",
+    "format:check": "node scripts/release/style.mjs check",
+    "format:write": "node scripts/release/style.mjs write",
     "docs:build": "node scripts/docs/build.mjs --standalone",
     "docs:check": "node scripts/check-doc-links.mjs",
     "docs:check-compose": "node scripts/check-compose-examples.mjs",
     "test": "pnpm --filter @hearalong/shared build && pnpm -r --if-present test",
-    "test:tooling": "node --test \"test/**/*.test.mjs\" \"scripts/release/*.test.mjs\" \"scripts/docs/*.test.mjs\"",
+    "test:tooling": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/release/require-tooling-tests.mjs --test-reporter-destination=stderr \"test/**/*.test.mjs\" \"scripts/release/*.test.mjs\" \"scripts/docs/*.test.mjs\"",
     "typecheck": "pnpm -r --if-present typecheck"
   },
   "devDependencies": {

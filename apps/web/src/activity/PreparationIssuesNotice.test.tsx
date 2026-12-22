@@ -13,6 +13,11 @@ const attention: AudioPreparationStatus = {
 
 afterEach(cleanup);
 
+it("reports the full review count even if only the first page is loaded", () => {
+  render(<PreparationIssuesNotice status={{ ...attention, reviewRequired: 127 }} onRetry={vi.fn()} />);
+  expect(screen.getByText("127 preparation issues")).toBeVisible();
+});
+
 it("only puts the preparation action up front when there are issues, and returns focus on close", () => {
   const onRetry = vi.fn(async () => undefined);
   const view = render(<PreparationIssuesNotice status={healthy} onRetry={onRetry} />);

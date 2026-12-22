@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { SessionStatus } from "@hearalong/shared";
 import { sampleAge } from "../media/playbackSupport.js";
+import { samePlaybackTarget } from "./playbackCommand.js";
 
 const MAX_SAMPLE_AGE_MS = 4_000;
 
@@ -14,22 +15,21 @@ export function useStatusContinuity({ joined, status, reconnecting, joining, hol
   leave: () => void;
 }) {
   const [expired, setExpired] = useState(false);
-  const interrupted = useRef<{ session: string; item: string } | null>(null);
+  const interrupted = useRef<SessionStatus | null>(null);
 
   useEffect(() => {
     if (!joined) { interrupted.current = null; setExpired(false); return; }
     if (!status.sessionId || !status.nowPlaying) return;
-    const target = { session: status.sessionId, item: status.nowPlaying.id };
     if (!reconnecting && sampleAge(status) < MAX_SAMPLE_AGE_MS) {
       setExpired(false);
       const previous = interrupted.current;
       interrupted.current = null;
-      if (previous && previous.session !== target.session) { leave(); return; }
-      if (previous?.item === target.item) void repair("reconnecting to the TV");
+      if (previous && previous.sessionId !== status.sessionId) { leave(); return; }
+      if (samePlaybackTarget(previous, status)) void repair("reconnecting to the TV");
     }
     const expire = () => {
       if (interrupted.current) return;
-      interrupted.current = target;
+      interrupted.current = status;
       if (joining.current) { leave(); return; }
       hold();
       setExpired(true);

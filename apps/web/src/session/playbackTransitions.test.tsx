@@ -3,14 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.js";
 
 const ready = {
-  state: "ready", sessionId: "receiver", deviceName: "Receiver",
+  state: "ready",
+  sessionId: "receiver",
+  deviceName: "Receiver",
   availableSessions: [{ id: "receiver", deviceName: "Receiver", title: "Prairie", paused: false }],
   nowPlaying: { id: "movie", title: "Prairie", positionMs: 1_000, durationMs: 60_000, paused: false },
   televisionAudio: { selectedIndex: 1, streams: [] },
-  companionAudio: { available: true, streamIndex: 2, streamTitle: "Spanish", streams: [
-    { index: 2, label: "Spanish", language: "es", audioDescription: false },
-    { index: 4, label: "Commentary", language: "en", audioDescription: false },
-  ] },
+  companionAudio: {
+    available: true,
+    streamIndex: 2,
+    streamTitle: "Spanish",
+    streams: [
+      { index: 2, label: "Spanish", language: "es", audioDescription: false },
+      { index: 4, label: "Commentary", language: "en", audioDescription: false },
+    ],
+  },
 };
 
 class TestAudio extends EventTarget {
@@ -23,7 +30,9 @@ class TestAudio extends EventTarget {
   rejectCommentary = false;
   blocked = false;
   buffered = { length: 1, start: () => 0, end: () => 60 };
-  canPlayType() { return "probably"; }
+  canPlayType() {
+    return "probably";
+  }
   load() {}
   async play() {
     if (this.blocked || (this.rejectCommentary && this.src.includes("streamIndex=4"))) {
@@ -31,8 +40,12 @@ class TestAudio extends EventTarget {
     }
     this.paused = false;
   }
-  pause() { this.paused = true; }
-  removeAttribute() { this.src = ""; }
+  pause() {
+    this.paused = true;
+  }
+  removeAttribute() {
+    this.src = "";
+  }
 }
 
 describe("headphone source transitions", () => {
@@ -42,11 +55,30 @@ describe("headphone source transitions", () => {
     localStorage.clear();
     samples.current = () => Response.json(ready);
     audio = new TestAudio();
-    vi.stubGlobal("Audio", class { constructor() { return audio; } });
-    vi.stubGlobal("fetch", vi.fn(async () => samples.current()));
-    vi.stubGlobal("MediaMetadata", class { constructor(data: object) { Object.assign(this, data); } });
-    Object.defineProperty(navigator, "mediaSession", { configurable: true,
-      value: { setActionHandler() {}, setPositionState() {}, metadata: null, playbackState: "none" } });
+    vi.stubGlobal(
+      "Audio",
+      class {
+        constructor() {
+          return audio;
+        }
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => samples.current()),
+    );
+    vi.stubGlobal(
+      "MediaMetadata",
+      class {
+        constructor(data: object) {
+          Object.assign(this, data);
+        }
+      },
+    );
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: { setActionHandler() {}, setPositionState() {}, metadata: null, playbackState: "none" },
+    });
   });
   afterEach(() => {
     cleanup();
@@ -67,8 +99,13 @@ describe("headphone source transitions", () => {
     localStorage.setItem("hearalong-session-id", "missing");
     vi.mocked(fetch).mockImplementation(async input => {
       if (String(input).includes("sessionId=receiver")) return Response.json(ready);
-      return Response.json({ ...ready, state: "idle", sessionId: null, nowPlaying: null,
-        companionAudio: { available: false, streams: [], streamIndex: null, reason: "Select a device." } });
+      return Response.json({
+        ...ready,
+        state: "idle",
+        sessionId: null,
+        nowPlaying: null,
+        companionAudio: { available: false, streams: [], streamIndex: null, reason: "Select a device." },
+      });
     });
     render(<App nextEpisodePreference="always" />);
     fireEvent.click(await screen.findByRole("button", { name: "Audio options…" }));
@@ -88,15 +125,20 @@ describe("headphone source transitions", () => {
     expect(screen.getByText("No timing adjustment")).toBeVisible();
   });
 
-  it("undoes an optimistic headphone pause when the TV rejects the command", async () => {
+  it.each([
+    [409, "The player did not accept the pause request. Check the selected playback device and use its remote."],
+    [403, "TV control access ended. Sign in again or ask an administrator to check playback access."],
+    [503, "The server could not confirm the pause request. Check the TV before using its remote."],
+  ] as const)("restores headphones and explains a failed TV pause (%i)", async (status, message) => {
     await join();
     const button = await screen.findByRole("button", { name: "Pause TV" });
-    vi.mocked(fetch).mockImplementation(async input => String(input).endsWith("/control")
-      ? Response.json({ error: "Rejected" }, { status: 409 }) : Response.json(ready));
+    vi.mocked(fetch).mockImplementation(async input =>
+      String(input).endsWith("/control") ? Response.json({ error: "Rejected" }, { status }) : Response.json(ready),
+    );
     fireEvent.click(button);
     expect(audio.paused).toBe(true);
     await waitFor(() => expect(button).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByRole("alert")).toHaveTextContent("HearAlong could not control primary playback.");
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(audio.paused).toBe(false);
   });
 
@@ -119,13 +161,43 @@ describe("headphone source transitions", () => {
     audio.readyState = 0;
     fireEvent.change(tracks, { target: { value: "4" } });
     expect(tracks).toHaveValue("2");
-    samples.current = () => Response.json({ ...ready, nowPlaying: { ...ready.nowPlaying, paused: true, positionMs: 14_000 } });
+    samples.current = () =>
+      Response.json({ ...ready, nowPlaying: { ...ready.nowPlaying, paused: true, positionMs: 14_000 } });
     await screen.findByText(/Receiver · Paused/, {}, { timeout: 2_500 });
     audio.readyState = 4;
-    await act(async () => { audio.dispatchEvent(new Event("loadedmetadata")); });
+    await act(async () => {
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    });
     await waitFor(() => expect(tracks).toHaveValue("4"));
     expect(audio.paused).toBe(true);
     expect(audio.currentTime).toBeCloseTo(14);
+  });
+
+  it("pins the joined file and prompts a rejoin only when that file is replaced", async () => {
+    let replacement = 0;
+    samples.current = () =>
+      Response.json({
+        ...ready,
+        deviceName: replacement ? "Updated receiver" : "Receiver",
+        companionAudio: {
+          ...ready.companionAudio,
+          streams: ready.companionAudio.streams.map(track => ({
+            ...track,
+            generation: track.index === replacement ? "new" : "original",
+          })),
+        },
+      });
+    const state = await join();
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("listening"));
+    expect(audio.src).toContain("generation=original");
+    replacement = 4;
+    await screen.findByText(/Updated receiver · Playing/, {}, { timeout: 2500 });
+    expect(state).toHaveBeenLastCalledWith("listening");
+    expect(audio.src).toContain("generation=original");
+    replacement = 2;
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("idle"), { timeout: 2_500 });
+    expect(audio.src).toBe("");
+    expect(screen.getByRole("alert")).toHaveTextContent("The headphone audio file changed");
   });
 
   it.each(["track", "permission"])("releases the player when the server withdraws the %s", async reason => {
@@ -133,8 +205,13 @@ describe("headphone source transitions", () => {
     expect(await screen.findByRole("button", { name: "Stop headphone audio" })).toHaveFocus();
     await waitFor(() => expect(state).toHaveBeenLastCalledWith("listening"));
     expect(audio.paused).toBe(false);
-    samples.current = () => reason === "permission" ? Response.json({}, { status: 403 }) :
-      Response.json({ ...ready, companionAudio: { ...ready.companionAudio, available: false, reason: "Track removed." } });
+    samples.current = () =>
+      reason === "permission"
+        ? Response.json({}, { status: 403 })
+        : Response.json({
+            ...ready,
+            companionAudio: { ...ready.companionAudio, available: false, reason: "Track removed." },
+          });
     // The audio element is cleared before React publishes the idle state.
     await waitFor(() => expect(state).toHaveBeenLastCalledWith("idle"), { timeout: 2_500 });
     expect(audio.src).toBe("");
@@ -155,7 +232,9 @@ describe("headphone source transitions", () => {
     expect(audio.src).toContain("streamIndex=2");
     fireEvent.click(dialog.getByRole("button", { name: "Cancel connecting headphones" }));
     audio.readyState = 4;
-    await act(async () => { audio.dispatchEvent(new Event("loadedmetadata")); });
+    await act(async () => {
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    });
     expect(audio.paused).toBe(true);
     expect(audio.src).toBe("");
     expect(screen.getByRole("button", { name: "Audio options…" })).toHaveFocus();
@@ -192,7 +271,9 @@ describe("headphone source transitions", () => {
     audio.pause();
     audio.blocked = true;
     const resume = vi.spyOn(audio, "play");
-    await act(async () => { fireEvent(window, new Event("online")); });
+    await act(async () => {
+      fireEvent(window, new Event("online"));
+    });
     await screen.findByRole("button", { name: "Resume headphone audio" });
     expect(resume).toHaveBeenCalled();
     expect(state).toHaveBeenLastCalledWith("interrupted");
@@ -211,12 +292,16 @@ describe("headphone source transitions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Audio options…" }));
     const dialog = within(screen.getByRole("dialog"));
     let release!: (response: Response) => void;
-    const pending = new Promise<Response>(resolve => { release = resolve; });
+    const pending = new Promise<Response>(resolve => {
+      release = resolve;
+    });
     const recoveryRequest = vi.fn(() => pending);
     vi.mocked(fetch).mockImplementationOnce(recoveryRequest);
     // Explicit repair runs independently of visibility, connectivity and the
     // periodic poll. Stop only after the repair has a real request in flight.
-    await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Repair companion audio" })); });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: "Repair companion audio" }));
+    });
     expect(recoveryRequest).toHaveBeenCalledOnce();
     expect(state).toHaveBeenLastCalledWith("resuming");
     fireEvent.click(dialog.getByRole("button", { name: "Close" }));
@@ -233,8 +318,14 @@ describe("headphone source transitions", () => {
   it("rebuilds a source when the same title returns, without claiming sync until time advances", async () => {
     const state = await join();
     await screen.findByRole("button", { name: "Stop headphone audio" });
-    samples.current = () => Response.json({ ...ready, sessionId: null, nowPlaying: null, availableSessions: [],
-      companionAudio: { ...ready.companionAudio, available: false, streams: [] } });
+    samples.current = () =>
+      Response.json({
+        ...ready,
+        sessionId: null,
+        nowPlaying: null,
+        availableSessions: [],
+        companionAudio: { ...ready.companionAudio, available: false, streams: [] },
+      });
     await waitFor(() => expect(state).toHaveBeenLastCalledWith("waiting"), { timeout: 2_500 });
     expect(audio.paused).toBe(true);
     expect(screen.getByRole("button", { name: "Stop headphone audio" })).toBeVisible();

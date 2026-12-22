@@ -32,7 +32,7 @@ export function ManageArrConnectionDialog({
   busy: boolean;
   opener: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
-  onSave: (values: ArrConnectionEdits) => Promise<boolean>;
+  onSave: (values: ArrConnectionEdits, resetInventory: boolean) => Promise<boolean>;
   onReset: () => void;
   onRemove?: (() => Promise<boolean>) | undefined;
   children: ReactNode;
@@ -44,6 +44,7 @@ export function ManageArrConnectionDialog({
     closeHint="Save changes before selecting Done.">
     <SettingsDisclosure title="Connections" description="Configure the primary and companion instances together." active>
       {editable ? <ArrConnectionForm connections={connections} integration={integration}
+        inventoryConflict={settings.lastResult?.inventoryConflict === integration.kind ? settings.lastResult.revision : null}
         busy={busy} canTest={canTest === true} onSave={onSave} onReset={onReset} /> : <>
         <p>Connection editing is unavailable. Start or enable the Arr controller to make changes.</p>
         <dl>{integration.roles.map(role => {

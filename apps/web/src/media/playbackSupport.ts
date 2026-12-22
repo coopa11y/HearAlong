@@ -29,7 +29,7 @@ export async function repairAudioSession(signal?: AbortSignal): Promise<void> {
   const session = audioSession();
   if (!session) return;
   setAudioSessionType("ambient");
-  await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+  await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   if (!signal?.aborted) setAudioSessionType("playback");
 }
 
@@ -55,8 +55,12 @@ const samples = new WeakMap<SessionStatus, number>();
 export function observePosition(status: SessionStatus, requestedAt: number, receivedAt: number): void {
   const elapsed = Math.max(0, receivedAt - requestedAt);
   const reported = status.positionSampleAgeMs;
-  const serverAge = typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, Math.min(elapsed, reported)) : 0;
-  const networkAllowance = Math.min(250, (elapsed - serverAge) / 2);
+  // A coalesced provider read may predate our own HTTP request. Only the
+  // transport portion, not time spent on an earlier access check, is round trip.
+  const serverAge = typeof reported === "number" && Number.isFinite(reported) ? Math.max(0, reported) : 0;
+  const handled = status.serverElapsedMs;
+  const processing = typeof handled === "number" && Number.isFinite(handled) ? Math.max(0, handled) : serverAge;
+  const networkAllowance = Math.min(250, Math.max(0, elapsed - processing) / 2);
   samples.set(status, receivedAt - serverAge - networkAllowance);
 }
 
@@ -89,7 +93,11 @@ export function clearMediaSession(): void {
   if (!("mediaSession" in navigator)) return;
   navigator.mediaSession.metadata = null;
   navigator.mediaSession.playbackState = "none";
-  try { navigator.mediaSession.setPositionState(); } catch { /* optional browser API */ }
+  try {
+    navigator.mediaSession.setPositionState();
+  } catch {
+    /* optional browser API */
+  }
 }
 
 export function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal, timeout = 300_000): Promise<void> {
@@ -109,7 +117,10 @@ export function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal, ti
     };
     const fail = () => finish(new Error("The seekable companion audio could not load."));
     const cancel = () => finish(signal.reason);
-    const timer = window.setTimeout(() => finish(new Error("The seekable companion audio did not become ready in time.")), timeout);
+    const timer = window.setTimeout(
+      () => finish(new Error("The seekable companion audio did not become ready in time.")),
+      timeout,
+    );
     audio.addEventListener("loadedmetadata", check);
     audio.addEventListener("durationchange", check);
     audio.addEventListener("error", fail);

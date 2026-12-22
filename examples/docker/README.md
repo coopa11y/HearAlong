@@ -17,7 +17,7 @@ PROVIDER_MOVIES_PATH=/library/movies
 PROVIDER_TV_PATH=/library/tv
 ```
 
-The four host paths are on the Docker server, not the browser device. The two provider paths must match what Emby or Jellyfin reports, even when it runs on another machine. Use absolute POSIX paths with no trailing slash, quotes, or backslashes in the provider paths.
+The four host paths are on the Docker server, not the browser device. The two provider paths must match what Emby, Jellyfin or Plex reports, even when it runs on another machine. Use absolute POSIX paths with no trailing slash, quotes, or backslashes in the provider paths.
 
 In **Admin settings → Media servers → Manage → Primary media folders**, map the movie provider path to `/library-movies` with aligned-audio group `Movies`, and the TV path to `/library-tv` with group `TV`. If using separate companion copies, pair those container roots with `/companion-movies` and `/companion-tv` under **Companion audio → Audio sources**. See [first-run setup](../../docs/getting-started.md#complete-first-run-setup).
 
@@ -26,7 +26,13 @@ docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml c
 docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml up -d --build hearalong preparation-worker
 ```
 
-For [optional Arr searches](../../docs/arr-integration.md), add [external-arr-network.yaml](external-arr-network.yaml) if the Arr services are on an existing Docker network. Set `MEDIA_NETWORK_NAME` to that exact network. The override does not attach the main app, decoder, or preparation worker to Arr's network.
+## Optional Radarr and Sonarr automation
+
+Use [the controller setup guide](../../docs/arr-integration.md#1-configure-the-controller) to connect a primary and companion pair for movies, TV or both. The [binding template](arr-bindings.example.json) uses the split-library paths. If you use the base Compose file for movies alone, remove the Sonarr entries and set the Radarr `localRoot` values to `/media` and `/media-companion`. The `arrRoot` values are the paths each Radarr instance sees.
+
+Add [external-arr-network.yaml](external-arr-network.yaml) if the Arr services are on an existing Docker network. Set `MEDIA_NETWORK_NAME` to that exact network. The override does not attach the main app, decoder, or preparation worker to Arr's network.
+
+Start with [read-only inventory](../../docs/arr-integration.md#5-opt-in-to-companion-inventory). [Catalog sync](../../docs/arr-integration.md#6-sync-a-companion-catalog) and [scheduled searches](../../docs/arr-integration.md#7-scheduled-searches) have separate opt-ins. Updating a Compose flag does not approve a schedule. Preserve the controller state and both search volumes when recreating containers.
 
 ## Run pinned images
 
@@ -62,6 +68,6 @@ docker build --build-arg VERSION="$version" -f ops/preparation/Controller.Docker
 
 - [App and decoder Dockerfile](../../Dockerfile): one image, two services. Compose starts the decoder on a private Unix socket with no network.
 - [Companion preparation worker Dockerfile](../../ops/preparation/Dockerfile): optional audio preparation with no network at runtime.
-- [Arr controller Dockerfile](../../ops/preparation/Controller.Dockerfile): optional search and import handoff, off by default.
+- [Arr controller Dockerfile](../../ops/preparation/Controller.Dockerfile): optional inventory, companion catalog sync, manual and scheduled searches, and import handoff.
 
 Do not start just the application image with `docker run` and no decoder. Use Compose to give both services the socket and matching read-only media paths. See [architecture](../../docs/reference/architecture.md) and [release verification](../../docs/development/releases.md) for details.

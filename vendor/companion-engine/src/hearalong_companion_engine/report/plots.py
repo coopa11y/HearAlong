@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,18 @@ import numpy as np
 from hearalong_companion_engine.models import Anchor, FeatureBundle, SegmentMap
 
 log = logging.getLogger("hearalong_companion_engine")
+
+
+def plots_available() -> bool:
+    """Do not import the plotting stack unless the debug environment supports it."""
+    try:
+        version("matplotlib")
+        pillow = version("Pillow")
+    except PackageNotFoundError:
+        return False
+    from packaging.version import Version
+
+    return Version(pillow) >= Version("13.1")
 
 
 def plot_features(

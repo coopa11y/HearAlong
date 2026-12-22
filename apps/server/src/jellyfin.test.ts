@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { config } from "./config.js";
 import { activePlaybackSessions, itemDetails, libraryItems } from "./emby.js";
 import { controlSession, prepareTelevisionAudio } from "./playback-control.js";
+import { playbackEdition, playbackTarget } from "./playback-edition.js";
 import { embyConnection } from "./emby-connection.js";
 import { visibleEmbyLibrary } from "./library-scope.js";
+import { currentStatus } from "./status.js";
 import { localMediaPath } from "./media.js";
 
 const server = "http://jellyfin.test/server";
@@ -51,7 +53,7 @@ describe("Jellyfin connection", () => {
     expect(JSON.parse((await visibleEmbyLibrary(profile)).encodedIds)).toEqual(["jellyfin:" + movie.Id]);
     enabled = false;
     fetcher.mockClear();
-    await expect(visibleEmbyLibrary(profile)).rejects.toThrow("profile is unavailable");
+    await expect(visibleEmbyLibrary(profile)).rejects.toThrow("Jellyfin profile is disabled");
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
@@ -68,7 +70,9 @@ describe("Jellyfin connection", () => {
       commands.push({ path, body: init?.body == null ? null : String(init.body) });
       return new Response(null, { status: 204 });
     }));
-    await expect(prepareTelevisionAudio("session", 1)).resolves.toMatchObject({ streamIndex: 1, changed: true });
+    const session = (await activePlaybackSessions())[0]!;
+    const target = playbackTarget(embyConnection(), session, await playbackEdition(session, embyConnection()));
+    await expect(prepareTelevisionAudio("session", 1, target)).resolves.toMatchObject({ streamIndex: 1, changed: true });
     await controlSession("session", { command: "pause" });
     expect(commands).toEqual([
       { path: "/server/Sessions/session/Command", body: JSON.stringify({ Name: "SetAudioStreamIndex", Arguments: { Index: "1" } }) },
@@ -76,7 +80,7 @@ describe("Jellyfin connection", () => {
     ]);
     supportsRemote = false;
     await expect(controlSession("session", { command: "unpause" })).rejects.toThrow("not available");
-    await expect(prepareTelevisionAudio("session", 1)).rejects.toThrow("cannot switch audio tracks");
+    await expect(prepareTelevisionAudio("session", 1, target)).rejects.toThrow("cannot switch audio tracks");
     expect(commands).toHaveLength(2);
     expect(embyConnection("emby", server, "fixture-key").grantSource).not.toBe(embyConnection().grantSource);
   });
@@ -114,13 +118,21 @@ describe("Jellyfin connection", () => {
     vi.stubEnv("PLAYBACK_DEVICE_PATTERN", ".*");
     expect((await activePlaybackSessions(listener)).map((session) => session.Id)).toEqual(["permitted"]);
     await expect(controlSession("excluded", { command: "pause" })).rejects.toThrow("not available");
-    await expect(prepareTelevisionAudio("excluded", 1)).rejects.toThrow("no longer playing");
+    await expect(prepareTelevisionAudio("excluded", 1, "stale")).rejects.toThrow("no longer playing");
     allow.mockReturnValue(new Set());
     expect(await activePlaybackSessions(listener)).toEqual([]);
     allow.mockReturnValue(null);
     disabled = true;
     expect(await activePlaybackSessions(listener)).toEqual([]);
+    const denied = await currentStatus("permitted", listener);
+    expect(denied.status).toMatchObject({
+      state: "unavailable", nowPlaying: null, sessionId: null, availableSessions: [],
+      companionAudio: { available: false, reason: expect.stringMatching(/profile is disabled.*administrator/) },
+    });
+    expect(denied.source.path).toBeNull();
     disabled = false;
+    expect((await currentStatus("absent", listener)).status.state).toBe("idle");
+    expect(await activePlaybackSessions(listener)).toHaveLength(2);
     identity = "replacement-server";
     await expect(activePlaybackSessions(listener)).rejects.toThrow("identity changed");
   });

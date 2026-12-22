@@ -120,60 +120,13 @@ def fit_warp_function(
     all_anchor_points: list[WarpPoint] = []
 
     for seg_idx, seg_points in enumerate(segments):
-        if len(seg_points) < 2:
-            # Single point — extend to a tiny segment with constant offset
-            p = seg_points[0]
-            offset = p.target_time - p.source_time
-            src_start = max(0.0, p.source_time - 5.0)
-            src_end = min(ad_duration, p.source_time + 5.0)
-            fn = PchipInterpolator(
-                [src_start, src_end],
-                [src_start + offset, src_end + offset],
-            )
-            warp_fns.append(fn)
-            segment_ranges.append((src_start, src_end))
-            p_copy = p.model_copy(update={"is_anchor": True})
-            all_anchor_points.append(p_copy)
-            continue
-
-        # ── Step 2: Select anchors by confidence ──────────────────────
-        anchors = _select_anchors(seg_points, anchor_fraction, min_anchor_density)
-
-        # ── Step 3: Enforce monotonicity ──────────────────────────────
-        anchors = _enforce_monotonicity(anchors)
-
-        if len(anchors) < 2:
-            # Couldn't get 2 monotone anchors — use endpoints
-            anchors = [seg_points[0], seg_points[-1]]
-            anchors = _enforce_monotonicity(anchors)
-
-        # ── Step 4: Add virtual boundary points ───────────────────────
-        anchors = _add_boundaries(
-            anchors, seg_idx, len(segments),
-            ad_duration, video_duration,
+        fn, bounds, anchors = _fit_segment(
+            seg_points, seg_idx, len(segments), ad_duration, video_duration,
+            anchor_fraction, min_anchor_density,
         )
-
-        # ── Step 5: Fit PCHIP ─────────────────────────────────────────
-        src_times = np.array([a.source_time for a in anchors])
-        tgt_times = np.array([a.target_time for a in anchors])
-
-        # Deduplicate source times (PCHIP requires strictly increasing x)
-        src_times, unique_idx = np.unique(src_times, return_index=True)
-        tgt_times = tgt_times[unique_idx]
-
-        if len(src_times) < 2:
-            offset = tgt_times[0] - src_times[0]
-            src_times = np.array([max(0, src_times[0] - 5), min(ad_duration, src_times[0] + 5)])
-            tgt_times = src_times + offset
-
-        fn = PchipInterpolator(src_times, tgt_times)
         warp_fns.append(fn)
-        segment_ranges.append((float(src_times[0]), float(src_times[-1])))
-
-        for a in anchors:
-            if not a.is_anchor:
-                a = a.model_copy(update={"is_anchor": True})
-            all_anchor_points.append(a)
+        segment_ranges.append(bounds)
+        all_anchor_points.extend(anchors)
 
     # ── Extend segment ranges to cover full AD duration ───────────────
     if segment_ranges:
@@ -213,6 +166,64 @@ def fit_warp_function(
         len(warp_fns), len(all_anchor_points), mean_conf,
     )
     return warp_fns, segment_ranges, warp_path
+
+
+def _fit_segment(
+    seg_points: list[WarpPoint],
+    seg_idx: int,
+    segment_count: int,
+    ad_duration: float,
+    video_duration: float,
+    anchor_fraction: float,
+    min_anchor_density: float,
+) -> tuple[PchipInterpolator, tuple[float, float], list[WarpPoint]]:
+    """Fit one continuous section and return the exact anchors used for reporting."""
+    if len(seg_points) < 2:
+        # Single point — extend to a tiny segment with constant offset
+        p = seg_points[0]
+        offset = p.target_time - p.source_time
+        src_start = max(0.0, p.source_time - 5.0)
+        src_end = min(ad_duration, p.source_time + 5.0)
+        fn = PchipInterpolator(
+            [src_start, src_end],
+            [src_start + offset, src_end + offset],
+        )
+        return fn, (src_start, src_end), [p.model_copy(update={"is_anchor": True})]
+
+    # ── Step 2: Select anchors by confidence ──────────────────────
+    anchors = _select_anchors(seg_points, anchor_fraction, min_anchor_density)
+
+    # ── Step 3: Enforce monotonicity ──────────────────────────────
+    anchors = _enforce_monotonicity(anchors)
+
+    if len(anchors) < 2:
+        # Couldn't get 2 monotone anchors — use endpoints
+        anchors = [seg_points[0], seg_points[-1]]
+        anchors = _enforce_monotonicity(anchors)
+
+    # ── Step 4: Add virtual boundary points ───────────────────────
+    anchors = _add_boundaries(
+        anchors, seg_idx, segment_count,
+        ad_duration, video_duration,
+    )
+
+    # ── Step 5: Fit PCHIP ─────────────────────────────────────────
+    src_times = np.array([a.source_time for a in anchors])
+    tgt_times = np.array([a.target_time for a in anchors])
+
+    # Deduplicate source times (PCHIP requires strictly increasing x)
+    src_times, unique_idx = np.unique(src_times, return_index=True)
+    tgt_times = tgt_times[unique_idx]
+
+    if len(src_times) < 2:
+        offset = tgt_times[0] - src_times[0]
+        src_times = np.array([max(0, src_times[0] - 5), min(ad_duration, src_times[0] + 5)])
+        tgt_times = src_times + offset
+
+    fn = PchipInterpolator(src_times, tgt_times)
+    bounds = float(src_times[0]), float(src_times[-1])
+    marked = [a if a.is_anchor else a.model_copy(update={"is_anchor": True}) for a in anchors]
+    return fn, bounds, marked
 
 
 def _split_at_discontinuities(
@@ -280,34 +291,9 @@ def _strip_synthetic_edges(
     return out
 
 
-def _vet_and_bridge(
-    segments: list[list[WarpPoint]],
-) -> tuple[list[WarpPoint], int, float]:
-    """Keep the maximum-evidence monotone chain of segments; bridge the rest.
-
-    Eligible segments (long enough, enough real evidence) compete in a
-    weighted longest-increasing-subsequence over the video-time intervals of
-    their **real** points; weight is summed real-point confidence.  Rejected
-    segments and synthetic edge runs are re-timed at low confidence:
-
-    - When the flanking evidence leaves enough video room for the bridged AD
-      content, it coasts on the left offset up to the gap midpoint and on
-      the right offset after (a plain hole in the video is correct when the
-      video carries content the AD lacks).
-    - When there is **no video room** (AD-only content, e.g. a recap
-      insert), the bridge ramps video time monotonically between the flank
-      evidence points, squeezing the unplaceable content instead of letting
-      it overlap either neighbour.
-
-    Returns the rebuilt point list, the dropped-segment count, and the
-    bridged AD seconds.
-    """
-    segments = _strip_synthetic_edges(segments)
+def _monotone_chain(segments: list[list[WarpPoint]], reals: list[list[WarpPoint]]) -> tuple[set[int], int]:
+    """Select the maximum-confidence chain without counting synthetic edge runs."""
     n = len(segments)
-    if n <= 1:
-        return [p for seg in segments for p in seg], 0, 0.0
-
-    reals: list[list[WarpPoint]] = [_real_points(seg) for seg in segments]
     masses = [sum(p.confidence for p in real) for real in reals]
 
     eligible = [
@@ -342,8 +328,38 @@ def _vet_and_bridge(
     while a >= 0:
         keep.add(eligible[a])
         a = prev[a]
+    return keep, len(eligible) - len(keep)
 
-    n_rejected = len(eligible) - len(keep)
+
+def _vet_and_bridge(
+    segments: list[list[WarpPoint]],
+) -> tuple[list[WarpPoint], int, float]:
+    """Keep the maximum-evidence monotone chain of segments; bridge the rest.
+
+    Eligible segments (long enough, enough real evidence) compete in a
+    weighted longest-increasing-subsequence over the video-time intervals of
+    their **real** points; weight is summed real-point confidence.  Rejected
+    segments and synthetic edge runs are re-timed at low confidence:
+
+    - When the flanking evidence leaves enough video room for the bridged AD
+      content, it coasts on the left offset up to the gap midpoint and on
+      the right offset after (a plain hole in the video is correct when the
+      video carries content the AD lacks).
+    - When there is **no video room** (AD-only content, e.g. a recap
+      insert), the bridge ramps video time monotonically between the flank
+      evidence points, squeezing the unplaceable content instead of letting
+      it overlap either neighbour.
+
+    Returns the rebuilt point list, the dropped-segment count, and the
+    bridged AD seconds.
+    """
+    segments = _strip_synthetic_edges(segments)
+    n = len(segments)
+    if n <= 1:
+        return [p for seg in segments for p in seg], 0, 0.0
+
+    reals: list[list[WarpPoint]] = [_real_points(seg) for seg in segments]
+    keep, n_rejected = _monotone_chain(segments, reals)
     if len(keep) == n:
         return [p for seg in segments for p in seg], 0, 0.0
 

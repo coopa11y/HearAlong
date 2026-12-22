@@ -84,6 +84,8 @@ async function createLeasedApp(setupStore: SetupStore, release: () => void) {
   await app.register(fastifyStatic, {
     root: config.webRoot,
     wildcard: false,
+    preCompressed: true,
+    globIgnore: ["assets/*.br", "assets/*.gz"],
   });
 
   app.setNotFoundHandler((request, reply) => {

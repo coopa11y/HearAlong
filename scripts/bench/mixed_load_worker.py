@@ -3,8 +3,8 @@
 import hashlib
 import json
 import os
-import signal
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -36,16 +36,61 @@ def generate():
     with sf.SoundFile(wave, "w", samplerate=rate, channels=1, subtype="FLOAT") as output:
         for second in range(0, FIXTURE_SECONDS, 8):
             t = second + np.arange(rate * min(8, FIXTURE_SECONDS - second)) / rate
-            samples = (rng.normal(0, 0.06, t.size) * (0.7 + 0.25 * np.sin(t))
-                       + 0.04 * np.sin(2 * np.pi * (110 * t + 3 * t * t))).astype(np.float32)
+            samples = (
+                rng.normal(0, 0.06, t.size) * (0.7 + 0.25 * np.sin(t))
+                + 0.04 * np.sin(2 * np.pi * (110 * t + 3 * t * t))
+            ).astype(np.float32)
             output.write(samples)
-    ffmpeg("-f", "lavfi", "-i", f"color=black:s=160x90:r=1:d={FIXTURE_SECONDS}", "-i", wave, "-i", wave,
-           "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "ac3", "-ac", "6", "-ar", "48000",
-           "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=eng",
-           "-metadata:s:a:1", "title=English Audio Description", "-disposition:a:1", "visual_impaired",
-           MEDIA / "Fixture.mkv")
-    ffmpeg("-i", wave, "-c:a", "ac3", "-ac", "6", "-ar", "48000", "-metadata:s:a:0", "language=eng",
-           "-metadata:s:a:0", "title=English Audio Description", "-disposition:a:0", "visual_impaired", AD / "Fixture.mkv")
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=black:s=160x90:r=1:d={FIXTURE_SECONDS}",
+        "-i",
+        wave,
+        "-i",
+        wave,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "ac3",
+        "-ac",
+        "6",
+        "-ar",
+        "48000",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-metadata:s:a:1",
+        "title=English Audio Description",
+        "-disposition:a:1",
+        "visual_impaired",
+        MEDIA / "Fixture.mkv",
+    )
+    ffmpeg(
+        "-i",
+        wave,
+        "-c:a",
+        "ac3",
+        "-ac",
+        "6",
+        "-ar",
+        "48000",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-metadata:s:a:0",
+        "title=English Audio Description",
+        "-disposition:a:0",
+        "visual_impaired",
+        AD / "Fixture.mkv",
+    )
     wave.unlink()
     for title in TITLES[1:]:
         for directory in (MEDIA, AD):
@@ -64,7 +109,8 @@ def poll(predicate, timeout=120):
 
 
 def receipt(title):
-    return OUT / f"{title}.hearalong.json"
+    source = (MEDIA / f"{title}.mkv").as_posix()
+    return OUT / f"v2-{hashlib.sha256(source.encode()).hexdigest()}.hearalong.json"
 
 
 def snapshot(title):
@@ -119,21 +165,46 @@ def main():
     assert idle["prepared"] == 0 and idle["searches"] == 0
 
     invalid = AD / "new-untagged.mkv"
-    ffmpeg("-i", AD / "Fixture.mkv", "-map", "0:a", "-map_metadata", "-1", "-metadata:s:a:0", "language=und",
-           "-metadata:s:a:0", "title=", "-disposition:a:0", "0", "-c", "copy", invalid)
+    ffmpeg(
+        "-i",
+        AD / "Fixture.mkv",
+        "-map",
+        "0:a",
+        "-map_metadata",
+        "-1",
+        "-metadata:s:a:0",
+        "language=und",
+        "-metadata:s:a:0",
+        "title=",
+        "-disposition:a:0",
+        "0",
+        "-c",
+        "copy",
+        invalid,
+    )
     invalid.replace(AD / "Fixture.mkv")
     rejected = cycle()
     assert rejected["prepared"] == 0 and rejected["searches"] == 0
-    assert (OUT / "Fixture.hearalong.attempt.json").is_file()
+    assert receipt("Fixture").with_suffix(".attempt.json").is_file()
     assert [snapshot(title) for title in TITLES] == fixed
     referenced_audio = {json.loads(data)["audioFile"] for data, _ in fixed}
     published_audio = {track.name for track in OUT.glob("*.mka") if track.is_file()}
     assert len(referenced_audio) == len(TITLES) and published_audio == referenced_audio, (
-        "Expected one published audio artifact per ready receipt", sorted(referenced_audio), sorted(published_audio))
-    report = {"crashRecovered": True, "abandonedJobsCleaned": recovered["stagingCleaned"],
-              "publishedExactlyOnce": True,
-              "lastGoodByteIdentical": True, "arrSearches": 0, "batchSeconds": round(time.time() - started, 2),
-              "cgroupPeakBytes": int(Path("/sys/fs/cgroup/memory.peak").read_text()) if Path("/sys/fs/cgroup/memory.peak").is_file() else None}
+        "Expected one published audio artifact per ready receipt",
+        sorted(referenced_audio),
+        sorted(published_audio),
+    )
+    report = {
+        "crashRecovered": True,
+        "abandonedJobsCleaned": recovered["stagingCleaned"],
+        "publishedExactlyOnce": True,
+        "lastGoodByteIdentical": True,
+        "arrSearches": 0,
+        "batchSeconds": round(time.time() - started, 2),
+        "cgroupPeakBytes": int(Path("/sys/fs/cgroup/memory.peak").read_text())
+        if Path("/sys/fs/cgroup/memory.peak").is_file()
+        else None,
+    }
     (ROOT / "worker-result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report), flush=True)
 

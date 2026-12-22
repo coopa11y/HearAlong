@@ -4,6 +4,8 @@ x-media-mappings: &media-mappings >-
 
 services:
   hearalong:
+    environment:
+      HEARALONG_PREPARATION_MAPPINGS: *media-mappings
     volumes: &library-mounts
       - "${MOVIES_HOST_PATH:?Set MOVIES_HOST_PATH}:/library-movies:ro"
       - "${TV_HOST_PATH:?Set TV_HOST_PATH}:/library-tv:ro"

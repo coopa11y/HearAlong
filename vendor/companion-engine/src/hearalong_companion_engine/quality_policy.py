@@ -97,36 +97,7 @@ def _bounded_context(window: dict, *, duration: float, tolerance: float,
     return True, "Short unmeasured interval bracketed by independent consistent local measurements"
 
 
-def evaluate_quality_policy(
-    evidence: dict,
-    *,
-    cut_times: Iterable[float] = (),
-    max_context_gap_sec: float = 5.0,
-    max_flank_disagreement_sec: float = .035,
-) -> dict:
-    """Return a copied QC record with an explicit local publication decision.
-
-    There is no global quota for narration or bounded uncertainty. Every such
-    interval must independently pass the same finite local continuity test.
-    Overlapping gaps are joined, and unmeasured intervals cannot be recycled
-    as one another's flanks. Coherent failures, wrong content, unresolved edges,
-    large unsupported regions and missing distributed corroboration still gate
-    publication. No narration sentence is semantically validated by this policy.
-    """
-    result = deepcopy(evidence)
-    duration = float(result.get("duration_sec", 0))
-    tolerance = float(result.get("tolerance_sec", .150))
-    if not all(math.isfinite(value) and value > 0 for value in
-               (duration, tolerance, max_context_gap_sec, max_flank_disagreement_sec)):
-        raise ValueError("QC duration and policy tolerances must be finite and positive")
-    cuts = [float(value) for value in cut_times]
-    if not all(math.isfinite(value) for value in cuts):
-        raise ValueError("Edit locations must be finite")
-    windows = result.get("windows") or []
-    for window in windows:
-        start, end = float(window["start_sec"]), float(window["end_sec"])
-        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= duration):
-            raise ValueError("QC window lies outside the rendered timeline")
+def _initial_reasons(result: dict) -> tuple[list[str], list[str]]:
     failures = list(result.get("failures") or [])
     # Replace only the old aggregator's derived messages. Preserve all other
     # review reasons, including conflicting evidence and decoder diagnostics.
@@ -139,7 +110,13 @@ def evaluate_quality_policy(
         failures.extend(identity.get("reasons") or ["Distributed content identity failed"])
     elif identity.get("status") != "pass":
         reviews.extend(identity.get("reasons") or ["Distributed content identity is unresolved"])
+    return failures, reviews
 
+
+def _assess_windows(windows: list[dict], failures: list[str], reviews: list[str], *,
+                    duration: float, tolerance: float, cuts: list[float],
+                    max_context_gap_sec: float, max_flank_disagreement_sec: float) -> set[int]:
+    """Classify the copied windows and return thirds with direct timing evidence."""
     uncertain_windows = [row for row in windows if row.get("status") not in {"pass", "silent", "fail"}]
     uncertainty = _merge((float(row["start_sec"]), float(row["end_sec"])) for row in uncertain_windows)
     independent_thirds: set[int] = set()
@@ -173,6 +150,44 @@ def evaluate_quality_policy(
                                             "directly_measured": False, "reason": reason}
             if not accepted:
                 reviews.append(f"Unresolved local timing at {start:.3f}-{end:.3f} s: {reason}")
+    return independent_thirds
+
+
+def evaluate_quality_policy(
+    evidence: dict,
+    *,
+    cut_times: Iterable[float] = (),
+    max_context_gap_sec: float = 5.0,
+    max_flank_disagreement_sec: float = .035,
+) -> dict:
+    """Return a copied QC record with an explicit local publication decision.
+
+    There is no global quota for narration or bounded uncertainty. Every such
+    interval must independently pass the same finite local continuity test.
+    Overlapping gaps are joined, and unmeasured intervals cannot be recycled
+    as one another's flanks. Coherent failures, wrong content, unresolved edges,
+    large unsupported regions and missing distributed corroboration still gate
+    publication. No narration sentence is semantically validated by this policy.
+    """
+    result = deepcopy(evidence)
+    duration = float(result.get("duration_sec", 0))
+    tolerance = float(result.get("tolerance_sec", .150))
+    if not all(math.isfinite(value) and value > 0 for value in
+               (duration, tolerance, max_context_gap_sec, max_flank_disagreement_sec)):
+        raise ValueError("QC duration and policy tolerances must be finite and positive")
+    cuts = [float(value) for value in cut_times]
+    if not all(math.isfinite(value) for value in cuts):
+        raise ValueError("Edit locations must be finite")
+    windows = result.get("windows") or []
+    for window in windows:
+        start, end = float(window["start_sec"]), float(window["end_sec"])
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= duration):
+            raise ValueError("QC window lies outside the rendered timeline")
+    failures, reviews = _initial_reasons(result)
+    independent_thirds = _assess_windows(
+        windows, failures, reviews, duration=duration, tolerance=tolerance, cuts=cuts,
+        max_context_gap_sec=max_context_gap_sec, max_flank_disagreement_sec=max_flank_disagreement_sec,
+    )
     if result.get("status") == "fail" and not failures:
         failures.append("The signal verifier reported a failure without a localized explanation")
     if len(independent_thirds) < 3:

@@ -51,7 +51,14 @@ docker compose -f compose.example.yaml start hearalong
 
 The configuration directory contains `setup-state.json` (the current atomic configuration and secret generation), a setup-initialized marker, the account database (`accounts.sqlite`, including personal preferences and listening history), and the rebuildable library catalog. Back up the directory while the service is stopped and protect it like an API key. Do not delete the account database to refresh the catalog. Back up prepared audio and worker state separately.
 
-For installations using optional preparation or Arr integration, back up the worker policy and aligned audio if you need to restore them without reprocessing. Keep the Arr search journal if you use it: losing the journal loses deduplication history. Back up the controller-only `arr-active` volume separately, as it contains credentials. Stop the relevant services before copying writable state. Keep both source libraries.
+For optional preparation, back up the worker policy and aligned audio to avoid reprocessing. Keep both source libraries.
+
+For Arr, stop the app, controller and preparation worker before copying writable state. Keep these volumes from the same backup:
+
+- `worker-policy` and `arr-state`: saved plugin, catalog sync and inventory policies, inventory progress and the catalog write journal.
+- `arr-search` and `search-requests`: duplicate protection, pending imports, search schedule, pause state and attempt counts.
+
+Protect `arr-active` and the host directory containing the bindings separately because they can contain credentials. When restoring, leave the Compose sync and search switches off until you reconcile recent Arr activity and review the saved rules. A restored schedule may already be due.
 
 ## Update
 
@@ -134,11 +141,13 @@ If initialized owner state is missing or invalid, HearAlong does not issue a fre
 
 ## Change configuration
 
-Use **Settings** for deployment configuration and the all-server library refresh schedule. Use **Server activity** for individual provider health and refreshes, worker heartbeat and retries, inventory findings, and explicitly requested searches. Settings tabs retain edits while you switch between them; leaving Settings discards unsaved edits. Acknowledging a shared notification clears it for every administrator. A personal notification clears only for its recipient. Neither action resolves the underlying problem.
+Use **Admin settings** for deployment configuration and the all-server library refresh schedule. Use **Server activity** for individual provider health and refreshes, worker heartbeat and retries, inventory findings and search requests. Settings tabs retain edits while you switch between them. If you leave a form with unsaved changes, choose **Keep editing** or **Discard changes**. If a save is in progress, wait for its result before leaving. Acknowledging a shared notification clears it for every administrator. A personal notification clears only for its recipient. Neither action resolves the underlying problem.
+
+Under **Server activity → This installation → Scheduled searches**, administrators can preview candidates, request one run, or pause and resume the [shared search schedule](arr-integration.md#7-scheduled-searches). These controls affect all selected companion apps, regardless of which media server is open.
 
 Under **Server activity**, choose **Refresh now** to refresh the selected server, or open **Browse → Library actions → Refresh library**. The app reports when a refresh starts, completes, or fails. In **Inventory findings**, **Refresh findings** reads the latest controller report; it does not request a search or start a new backfill.
 
-Follow [Getting started](getting-started.md#connect-another-media-server) to use Emby, Jellyfin, and Plex in the same installation. Changing a connection's provider or URL requires a new credential, library access selection, and path verification. Listener grants are tied to the provider, URL, and reported server identity. To grant access to a replacement server, select **Settings → Users and access → Manage** for the listener, then **Change playback access** under that server.
+Follow [Getting started](getting-started.md#connect-another-media-server) to use Emby, Jellyfin, and Plex in the same installation. Changing a connection's provider or URL requires a new credential, library access selection, and path verification. Listener grants are tied to the provider, URL, and reported server identity. If a save would replace that identity, **Keep editing** returns to the form without making changes. **Replace connection** removes access for that server and resets its playback profile, devices and folder mappings. Rotating an API key for the same verified server does not remove listener access. To grant access to a replacement server, select **Settings → Users and access → Manage** for the listener, then **Change playback access** under that server.
 
 ## Manage accounts
 

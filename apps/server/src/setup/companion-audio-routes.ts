@@ -51,9 +51,12 @@ export function registerCompanionAudioRoutes(app: FastifyInstance, store: SetupS
     }
   });
 
-  app.get(`${base}/status`, async (request, reply) => {
+  app.get<{ Querystring: { offset?: string } }>(`${base}/status`, async (request, reply) => {
     if (!authorized(request, reply)) return;
-    return audioPreparationStatus(store);
+    const offset = Number(request.query.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset % 25) return reply.code(400).send({ error: "Invalid issue page." });
+    reply.header("Cache-Control", "no-store");
+    return audioPreparationStatus(store, offset);
   });
 
   app.put<{ Body: Body }>("/api/setup/plugins/preparation/settings", { bodyLimit: 1024 }, async (request, reply) => {

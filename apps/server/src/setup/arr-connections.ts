@@ -54,18 +54,23 @@ async function publishArrConnections(input: unknown, guard: () => void): Promise
   const state = process.env.HEARALONG_ARR_STATE_PATH;
   if (!root || !state || !await controllerReady(state)) throw new ArrConnectionConflict("The Arr controller is offline. No keys were saved.");
   await expireArrIntake(root);
-  const { kind, roles: rawRoles, expectedRevision } = (input ?? {}) as Partial<ArrConnectionUpdate>;
+  const { kind, roles: rawRoles, expectedRevision, resetInventory } = (input ?? {}) as Partial<ArrConnectionUpdate>;
   if ((kind !== "radarr" && kind !== "sonarr") || (expectedRevision !== null && !validRevision(expectedRevision))) throw new Error("Choose one integration and provide its current revision.");
   const roles = parseArrPair(kind, rawRoles, true);
   if (await pendingArrEdit(root) || await exists(join(root, "pending.json")) || await exists(join(root, "handoff.json"))) {
     throw new ArrConnectionConflict("Arr verification is already in progress. Refresh connection status before saving.");
   }
-  if (expectedRevision !== ((await lastArrResult())?.revision ?? null)) {
+  const last = await lastArrResult();
+  if (expectedRevision !== (last?.revision ?? null)) {
     throw new ArrConnectionConflict("Arr settings changed in another tab. Close this editor and refresh connection status before saving.");
+  }
+  if (resetInventory !== undefined && (resetInventory !== true || last?.inventoryConflict !== kind || !Object.keys(roles).length)) {
+    throw new ArrConnectionConflict("Refresh connection status and review the affected inventory before replacing it.");
   }
   const revision = randomUUID();
   try {
-    await atomicText(join(root, "pending.json"), JSON.stringify({ version: 2, revision, kind, roles, expectedRevision }), 0o600, guard, true);
+    const request = { version: 2, revision, kind, roles, expectedRevision, resetInventory };
+    await atomicText(join(root, "pending.json"), JSON.stringify(request), 0o600, guard, true);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ArrConnectionConflict("Arr verification is already in progress. Refresh connection status before saving.");
     throw error;
@@ -77,8 +82,10 @@ async function lastArrResult(): Promise<ArrConnectionSettings["lastResult"]> {
   const state = process.env.HEARALONG_ARR_STATE_PATH;
   const result = state && await readRegularJson<ArrConnectionSettings["lastResult"]>(
     join(dirname(state), "arr-settings-result.json"), 4096).catch(() => null);
-  return result && validRevision(result.revision) && (result.result === "applied" || result.result === "rejected")
-    ? { revision: result.revision, result: result.result } : null;
+  if (!result || !validRevision(result.revision) || (result.result !== "applied" && result.result !== "rejected")) return null;
+  const { revision, result: status, inventoryConflict } = result;
+  return status === "rejected" && (inventoryConflict === "radarr" || inventoryConflict === "sonarr")
+    ? { revision, result: status, inventoryConflict } : { revision, result: status };
 }
 
 async function pendingArrEdit(root: string | undefined): Promise<{ revision: string; stage: "staged" | "claimed" } | null> {

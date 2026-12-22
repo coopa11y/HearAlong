@@ -1,4 +1,4 @@
-import type { ControlRequest, SessionStatus } from "@hearalong/shared";
+import type { ControlRequest, SessionStatus, TelevisionTrackRequest } from "@hearalong/shared";
 import { hearAlongFetch } from "./request.js";
 import { observePosition } from "../media/playbackSupport.js";
 
@@ -7,6 +7,7 @@ interface ApiErrorBody {
 }
 
 export class PlaybackAccessError extends Error {}
+export class TelevisionCommandError extends Error {}
 
 async function errorMessage(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as ApiErrorBody | null;
@@ -25,11 +26,11 @@ export async function fetchSessionStatus(sessionId: string | null, signal?: Abor
   return status;
 }
 
-export async function prepareTelevisionAudio(sessionId: string, streamIndex: number): Promise<void> {
+export async function prepareTelevisionAudio(sessionId: string, selection: TelevisionTrackRequest): Promise<void> {
   const response = await hearAlongFetch(`/api/session/${encodeURIComponent(sessionId)}/prepare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ streamIndex }),
+    body: JSON.stringify(selection),
     signal: AbortSignal.timeout(8_000),
   });
   if (!response.ok) {
@@ -42,6 +43,15 @@ export async function controlSession(sessionId: string, command: ControlRequest[
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ command }),
+    signal: AbortSignal.timeout(8_000),
   });
-  if (!response.ok) throw new Error("HearAlong could not control primary playback.");
+  if (response.ok) return;
+  if (response.status === 401 || response.status === 403) {
+    throw new TelevisionCommandError("TV control access ended. Sign in again or ask an administrator to check playback access.");
+  }
+  const action = command === "pause" ? "pause" : "resume";
+  if (response.status === 404 || response.status === 409) {
+    throw new TelevisionCommandError(`The player did not accept the ${action} request. Check the selected playback device and use its remote.`);
+  }
+  throw new TelevisionCommandError(`The server could not confirm the ${action} request. Check the TV before using its remote.`);
 }

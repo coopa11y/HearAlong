@@ -64,7 +64,7 @@ class ActivityAlerts {
     if (outage) alerts.push(this.alert("worker:heartbeat", { ...target, title: "Preparation worker status unavailable",
       message: "The enabled worker has not reported recently. Check its heartbeat in Server activity.", occurredAt: outage }));
     if (status.available && status.reviewRequired > 0) {
-      const group = createHash("sha256").update(JSON.stringify([status.reviewRequired,
+      const group = status.issueRevision ?? createHash("sha256").update(JSON.stringify([status.reviewRequired,
         (status.issues ?? []).map(issue => [issue.id, issue.attempts]).sort()])).digest("hex");
       const opened = condition.since("worker:review", true)!;
       alerts.push(this.alert(`worker:review:${group}`, { ...target, title: "Companion preparation needs review",

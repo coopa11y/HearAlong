@@ -53,6 +53,56 @@ describe("routed setup and authentication", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
+  it("lets a listener retry incomplete setup and sign out without opening administrator settings", async () => {
+    let loggedOut = false;
+    let fail = false;
+    window.history.replaceState(null, "", "/?settingsTab=security#settings");
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      if (input === "/api/auth/logout") { loggedOut = true; return new Response(null, { status: 204 }); }
+      if (loggedOut) return json({ ...initialStatus(true), ownerPasswordConfigured: true });
+      if (fail) return new Response(JSON.stringify({ error: "Service offline" }), { status: 503 });
+      return json({ ...initialStatus(), ownerPasswordConfigured: true,
+        account: { id: "listener", username: "Listener", role: "listener", owner: false },
+        mediaServers: [{ id: "another", provider: "jellyfin", name: "Other", ready: true }] });
+    }));
+    render(<RootApp />);
+    expect(await screen.findByRole("heading", { name: "Waiting for media server setup" })).toHaveFocus();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("button", { name: /Choose a server/ })).toBeVisible();
+    const retry = screen.getByRole("button", { name: "Check again" });
+    fail = true;
+    fireEvent.click(retry);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service offline");
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText("Setup is still incomplete.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("textbox", { name: "Username" })).toHaveFocus();
+  });
+
+  it("offers an exit from an unfinished server without unusable workspace or access links", async () => {
+    window.history.replaceState(null, "", "/?server=other&settingsTab=accounts#settings");
+    vi.stubGlobal("fetch", vi.fn(async () => json({ ...initialStatus(), mode: "ready", ownerPasswordConfigured: true,
+      account: { id: "admin", username: "Administrator", role: "admin", owner: false },
+      mediaServers: [{ id: "default", provider: "emby", name: "Main", ready: true },
+        { id: "other", provider: "jellyfin", name: "Other", ready: false, nextStep: "access" }] })));
+    render(<RootApp />);
+    expect(await screen.findByRole("tab", { name: "Media servers", selected: true })).toHaveFocus();
+    expect(screen.getByText(/Close settings to return to the default server/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Close settings" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Now Playing" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Users and access" })).toBeNull();
+  });
+
+  it("does not offer the owner-only security tab to other administrators during setup", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ ...initialStatus(), ownerPasswordConfigured: true, completedSteps: ["security"],
+      account: { id: "admin", username: "Administrator", role: "admin", owner: false } })));
+    render(<RootApp />);
+    expect(await screen.findByRole("tab", { name: "Media servers", selected: true })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Owner security" })).toBeNull();
+  });
+
   it("clears private Settings after sign-out even when public status fails", async () => {
     let loggedOut = false;
     let reachable = false;

@@ -3,27 +3,60 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedAccount } from "@hearalong/shared";
 import { config } from "./config.js";
 import { registerPlaybackRoutes } from "./playback-routes.js";
-import { playbackIdentity, type StatusWithSource } from "./status.js";
+import type { StatusWithSource } from "./status.js";
+import { embyConnection } from "./emby-connection.js";
+import type { EmbySession } from "./emby.js";
+import { playbackEdition, playbackIdentity, playbackTarget } from "./playback-edition.js";
 import { trustedProxyRanges } from "./proxy-trust.js";
 
-const session = { Id: "session", DeviceId: "stable-id", NowPlayingItem: { Id: "item" } };
+const session = {
+  Id: "session",
+  DeviceId: "stable-id",
+  PlayState: { MediaSourceId: "source" },
+  NowPlayingItem: { Id: "item" },
+};
 const audio = { available: true, reason: null, streamIndex: 1, streamTitle: "Fixture audio", streams: [] };
 const resolved: StatusWithSource = {
-  status: { state: "ready", sessionId: "session", deviceName: "Device", availableSessions: [],
-    nowPlaying: { id: "item", title: "Fixture", subtitle: null, seriesName: null, positionMs: 0, durationMs: 10000, paused: false },
-    companionAudio: audio, televisionAudio: { selectedIndex: null, streams: [] }, checkedAt: new Date(0).toISOString() },
+  status: {
+    state: "ready",
+    sessionId: "session",
+    playbackTarget: "a".repeat(64),
+    deviceName: "Device",
+    availableSessions: [],
+    nowPlaying: {
+      id: "item",
+      title: "Fixture",
+      subtitle: null,
+      seriesName: null,
+      positionMs: 0,
+      durationMs: 10000,
+      paused: false,
+    },
+    companionAudio: audio,
+    televisionAudio: { selectedIndex: null, streams: [] },
+    checkedAt: new Date(0).toISOString(),
+  },
   source: { ...audio, path: "/fixture/audio", inputs: new Map([[1, { path: "/fixture/audio", streamIndex: 1 }]]) },
   playbackIdentity: playbackIdentity(session),
 };
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((success, failure) => { resolve = success; reject = failure; });
+  const promise = new Promise<T>((success, failure) => {
+    resolve = success;
+    reject = failure;
+  });
   return { promise, resolve, reject };
 }
 const listener: ManagedAccount = {
-  id: "listener", username: "Listener", role: "listener", enabled: true, owner: false,
-  embyUserId: "profile", embyDeviceId: null, grantSource: "fixture-source",
+  id: "listener",
+  username: "Listener",
+  role: "listener",
+  enabled: true,
+  owner: false,
+  embyUserId: "profile",
+  embyDeviceId: null,
+  grantSource: "fixture-source",
 };
 
 describe("playback admission and authorization", () => {
@@ -32,7 +65,7 @@ describe("playback admission and authorization", () => {
   let revision: number;
   const deps = {
     currentStatus: vi.fn(async () => resolved),
-    activePlaybackSessions: vi.fn(async () => [session]),
+    activePlaybackSessions: vi.fn(async (): Promise<EmbySession[]> => [session]),
     streamAudio: vi.fn(),
     ensureBrowserAudio: vi.fn(async () => "test.m4a"),
     browserAudioSegment: vi.fn(async () => Buffer.from([11, 22, 33, 44])),
@@ -48,7 +81,11 @@ describe("playback admission and authorization", () => {
     vi.spyOn(config, "setupComplete", "get").mockReturnValue(true);
     registerPlaybackRoutes(app, { account: () => current }, deps);
   });
-  afterEach(async () => { await app.close(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+  afterEach(async () => {
+    await app.close();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
 
   async function clip(index: number) {
     const response = await app.inject("/api/audio/playlist.m3u8?sessionId=session&itemId=item");
@@ -57,23 +94,68 @@ describe("playback admission and authorization", () => {
     return route.replace(/&segment=\d+$/, `&segment=${index}`);
   }
 
-  it.each(["/api/session", "/api/audio", "/api/audio/file.m4a", "/api/audio/playlist.m3u8", "/api/audio/segment.ts"])("blocks %s after entitlement changes during metadata lookup", async (url) => {
-    deps.currentStatus.mockImplementationOnce(async () => {
-      current = { ...listener, grantSource: "new-grant" };
-      return resolved;
-    });
-    expect((await app.inject(url)).statusCode).toBe(403);
-    expect(deps.streamAudio).not.toHaveBeenCalled();
-    expect(deps.ensureBrowserAudio).not.toHaveBeenCalled();
-    expect(deps.browserAudioSegment).not.toHaveBeenCalled();
-  });
+  it.each(["/api/session", "/api/audio", "/api/audio/file.m4a", "/api/audio/playlist.m3u8", "/api/audio/segment.ts"])(
+    "blocks %s after entitlement changes during metadata lookup",
+    async url => {
+      deps.currentStatus.mockImplementationOnce(async () => {
+        current = { ...listener, grantSource: "new-grant" };
+        return resolved;
+      });
+      expect((await app.inject(url)).statusCode).toBe(403);
+      expect(deps.streamAudio).not.toHaveBeenCalled();
+      expect(deps.ensureBrowserAudio).not.toHaveBeenCalled();
+      expect(deps.browserAudioSegment).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["admin", false, 30000, 1700],
+    ["listener", true, 51000, 120],
+    ["listener", false, 9000, 120],
+  ] as const)(
+    "keeps the authorized %s sample and its actual age after a seek or pause (%s)",
+    async (role, paused, expected, age) => {
+      current = { ...listener, role };
+      let clock = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      deps.currentStatus.mockImplementationOnce(async () => {
+        clock = 1800;
+        return {
+          ...resolved,
+          sampledAt: 100,
+          status: { ...resolved.status, nowPlaying: { ...resolved.status.nowPlaying!, positionMs: 30000 } },
+        };
+      });
+      if (role === "listener")
+        deps.activePlaybackSessions.mockImplementationOnce(async () => {
+          clock = 2100;
+          return [
+            {
+              ...session,
+              sampledAt: 1980,
+              PlayState: { ...session.PlayState, PositionTicks: expected * 10_000, IsPaused: paused },
+            },
+          ];
+        });
+      const response = await app.inject("/api/session");
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        serverElapsedMs: clock,
+        positionSampleAgeMs: age,
+        nowPlaying: { paused, positionMs: expected },
+      });
+      expect(response.json()).not.toHaveProperty("sampledAt");
+    },
+  );
 
   it("describes the whole seekable timeline without converting any audio", async () => {
     const response = await app.inject("/api/audio/playlist.m3u8?sessionId=session&itemId=item&startMs=9700");
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(response.body).toContain("#EXT-X-START:TIME-OFFSET=9.700,PRECISE=YES");
-    expect(response.body).toMatch(/#EXTINF:9\.600,\n\/api\/audio\/segment\.ts\?sessionId=session&itemId=item&streamIndex=1&playing=[a-f0-9]{64}&segment=0/);
+    expect(response.body).toMatch(
+      /#EXTINF:9\.600,\n\/api\/audio\/segment\.ts\?sessionId=session&itemId=item&streamIndex=1&playing=[a-f0-9]{64}&segment=0/,
+    );
     expect(response.body).toContain("#EXTINF:0.400,\n");
     expect(response.body).toContain("#EXT-X-ENDLIST");
     expect(deps.browserAudioSegment).not.toHaveBeenCalled();
@@ -89,7 +171,9 @@ describe("playback admission and authorization", () => {
     expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(deps.browserAudioSegment).toHaveBeenCalledExactlyOnceWith(
       { type: "segment", input: "/fixture/audio", stream: 1, start: 9600, duration: 400 },
-      "listener", expect.any(AbortSignal));
+      "listener",
+      expect.any(AbortSignal),
+    );
     expect((await app.inject(url.replace("segment=1", "segment=2"))).statusCode).toBe(416);
     expect((await app.inject(url.replace("segment=1", "segment=1.5"))).statusCode).toBe(400);
     expect(deps.browserAudioSegment).toHaveBeenCalledOnce();
@@ -109,19 +193,56 @@ describe("playback admission and authorization", () => {
 
   it("rejects a stale playlist rendition even when the item ID has not changed", async () => {
     const url = await clip(0);
-    deps.currentStatus.mockResolvedValueOnce({ ...resolved, source: { ...resolved.source, path: "/fixture/changed",
-      inputs: new Map([[1, { path: "/fixture/changed", streamIndex: 1 }]]) } });
+    deps.currentStatus.mockResolvedValueOnce({
+      ...resolved,
+      source: {
+        ...resolved.source,
+        path: "/fixture/changed",
+        inputs: new Map([[1, { path: "/fixture/changed", streamIndex: 1 }]]),
+      },
+    });
     expect((await app.inject(url)).statusCode).toBe(409);
     expect(deps.browserAudioSegment).not.toHaveBeenCalled();
   });
 
-  it.each(["logout", "provider-change", "item-change"])("does not deliver a prepared file after %s", async (mode) => {
+  it("withholds a converted segment after a same-item cut change without a media source ID", async () => {
+    const receiver = (Path: string) => ({
+      ...session,
+      PlayState: {},
+      NowPlayingItem: {
+        Id: "item",
+        MediaSources: [{ Path, MediaStreams: [{ Index: 1, Type: "Audio" }] }],
+      },
+    });
+    const original = receiver("/original.mkv");
+    const connection = embyConnection();
+    const target = playbackTarget(connection, original, await playbackEdition(original, connection, true));
+    const initial = {
+      ...resolved,
+      playbackIdentity: playbackIdentity(original),
+      status: { ...resolved.status, playbackTarget: target },
+    };
+    deps.currentStatus.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial);
+    deps.activePlaybackSessions.mockResolvedValueOnce([original]);
+    const url = await clip(0);
+    deps.browserAudioSegment.mockImplementationOnce(async () => {
+      deps.activePlaybackSessions.mockResolvedValueOnce([receiver("/replacement.mkv")]);
+      return Buffer.from([11, 22]);
+    });
+    const response = await app.inject(url);
+    expect(response.statusCode).toBe(409);
+    expect(response.headers["content-type"]).toContain("application/json");
+    expect(deps.browserAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it.each(["logout", "provider-change", "item-change"])("does not deliver a prepared file after %s", async mode => {
     deps.ensureBrowserAudio.mockImplementationOnce(async () => {
       if (mode === "logout") current = null;
       if (mode === "provider-change") revision++;
       return "test.m4a";
     });
-    if (mode === "item-change") deps.activePlaybackSessions.mockResolvedValueOnce([{ ...session, NowPlayingItem: { Id: "next-item" } }]);
+    if (mode === "item-change")
+      deps.activePlaybackSessions.mockResolvedValueOnce([{ ...session, NowPlayingItem: { Id: "next-item" } }]);
     const response = await app.inject("/api/audio/file.m4a?sessionId=session&itemId=item");
     expect(response.statusCode).toBe(mode === "item-change" ? 409 : 403);
     expect(response.body).not.toContain("test.m4a");
@@ -133,11 +254,14 @@ describe("playback admission and authorization", () => {
     current = { ...listener, role: "admin" };
     const result = deferred<{ Id: string; Name: string }>();
     const started = deferred<void>();
-    deps.verifiedEmbyUser.mockImplementationOnce(() => { started.resolve(); return result.promise; });
+    deps.verifiedEmbyUser.mockImplementationOnce(() => {
+      started.resolve();
+      return result.promise;
+    });
     const requests = Array.from({ length: 15 }, () => app.inject("/api/media-server/health"));
     await started.promise;
     result.resolve({ Id: "ok", Name: "Fixture" });
-    expect((await Promise.all(requests)).every((response) => response.statusCode === 200)).toBe(true);
+    expect((await Promise.all(requests)).every(response => response.statusCode === 200)).toBe(true);
     expect((await app.inject("/api/media-server/health")).statusCode).toBe(200);
     expect(deps.verifiedEmbyUser).toHaveBeenCalledOnce();
     revision++;
@@ -145,7 +269,19 @@ describe("playback admission and authorization", () => {
     expect((await app.inject("/api/media-server/health")).statusCode).toBe(503);
     const health = await app.inject("/api/health");
     expect(health.statusCode).toBe(503);
-    expect(health.json()).toEqual({ status: "error", reason: "decoder-unavailable", error: "The isolated media decoder is unavailable." });
+    expect(health.json()).toEqual({
+      status: "error",
+      reason: "decoder-unavailable",
+      error: "The isolated media decoder is unavailable.",
+    });
+  });
+
+  it.each(["file.m4a", "playlist.m3u8"])("rejects a stale edition before starting %s", async mode => {
+    const response = await app.inject(
+      "/api/audio/" + mode + "?sessionId=session&itemId=item&playbackTarget=" + "b".repeat(64),
+    );
+    expect(response.statusCode).toBe(409);
+    expect(deps.ensureBrowserAudio).not.toHaveBeenCalled();
   });
 
   it("never sends an implicit TV track change", async () => {
@@ -153,20 +289,29 @@ describe("playback admission and authorization", () => {
     const send = (payload: object) => app.inject({ method: "POST", url: "/api/session/session/prepare", payload });
     expect((await send({})).statusCode).toBe(400);
     expect((await send({ streamIndex: null })).statusCode).toBe(400);
+    expect((await send({ streamIndex: 2 })).statusCode).toBe(400);
+    expect((await send({ streamIndex: 2, playbackTarget: [] })).statusCode).toBe(400);
     expect(deps.prepareTelevisionAudio).not.toHaveBeenCalled();
     deps.prepareTelevisionAudio.mockResolvedValueOnce({ streamIndex: 2, streamTitle: "Spanish", changed: true });
-    expect((await send({ streamIndex: 2 })).json()).toMatchObject({ streamIndex: 2, changed: true });
-    expect(deps.prepareTelevisionAudio).toHaveBeenCalledExactlyOnceWith("session", 2, expect.any(Function));
+    const playbackTarget = resolved.status.playbackTarget;
+    expect((await send({ streamIndex: 2, playbackTarget })).json()).toMatchObject({ streamIndex: 2, changed: true });
+    expect(deps.prepareTelevisionAudio).toHaveBeenCalledExactlyOnceWith(
+      "session",
+      2,
+      playbackTarget,
+      expect.any(Function),
+    );
   });
 
   it("rejects excess work per account and recovers its slots after faults", async () => {
     const pending = deferred<StatusWithSource>();
     const started = deferred<void>();
     let inside = 0;
-    for (let index = 0; index < 3; index++) deps.currentStatus.mockImplementationOnce(() => {
-      if (++inside === 3) started.resolve();
-      return pending.promise;
-    });
+    for (let index = 0; index < 3; index++)
+      deps.currentStatus.mockImplementationOnce(() => {
+        if (++inside === 3) started.resolve();
+        return pending.promise;
+      });
     const requests = Array.from({ length: 3 }, () => app.inject("/api/session"));
     await started.promise;
     const busy = await app.inject("/api/session");
@@ -182,9 +327,15 @@ it("ignores forwarded identity and protocol from untrusted immediate peers", asy
   expect(() => trustedProxyRanges("true")).toThrow();
   expect(() => trustedProxyRanges("0.0.0.0/0")).toThrow();
   const app = Fastify({ trustProxy: trustedProxyRanges("192.0.2.0/28") });
-  app.get("/", (request) => ({ ip: request.ip, protocol: request.protocol }));
+  app.get("/", request => ({ ip: request.ip, protocol: request.protocol }));
   const headers = { "x-forwarded-for": "203.0.113.30", "x-forwarded-proto": "https" };
-  expect((await app.inject({ url: "/", remoteAddress: "192.0.2.5", headers })).json()).toEqual({ ip: "203.0.113.30", protocol: "https" });
-  expect((await app.inject({ url: "/", remoteAddress: "192.0.2.50", headers })).json()).toEqual({ ip: "192.0.2.50", protocol: "http" });
+  expect((await app.inject({ url: "/", remoteAddress: "192.0.2.5", headers })).json()).toEqual({
+    ip: "203.0.113.30",
+    protocol: "https",
+  });
+  expect((await app.inject({ url: "/", remoteAddress: "192.0.2.50", headers })).json()).toEqual({
+    ip: "192.0.2.50",
+    protocol: "http",
+  });
   await app.close();
 });

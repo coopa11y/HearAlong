@@ -3,13 +3,14 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { createSyntheticPlayback } from "./synthetic-playback-fixture.mjs";
 import { createSettingsFixture, fixturePlaybackPreferences } from "./settings-ui-fixture.mjs";
-import { fixturePreparationOutcome, fixturePreparationRetry } from "./preparation-ui-fixture.mjs";
+import { preparationStatus, preparationPage, fixturePreparationOutcome, fixturePreparationRetry } from "./preparation-ui-fixture.mjs";
 import { createActivityFixture } from "./activity-ui-fixture.mjs";
 
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 4175);
 const webRoot = path.resolve(process.argv[2] ?? "apps/web/dist");
-const ownerMode = process.env.HEARALONG_FIXTURE_OWNER_MODE === "1";
+const adminMode = process.env.HEARALONG_FIXTURE_ADMIN_MODE === "1";
+const ownerMode = !adminMode && process.env.HEARALONG_FIXTURE_OWNER_MODE === "1";
 const activityFixture = createActivityFixture(json);
 
 const tracks = {
@@ -99,6 +100,7 @@ const setupStatus = {
   ownerPasswordConfigured: !fixtureClaim, currentStep: fixtureClaim ? "security" : initialSettings ? "emby" : "review",
   completedSteps: fixtureClaim ? [] : initialSettings && !canFinishSetup ? ["security"] : ["security", "emby", "access", "media", "companion-audio", "review"],
   ...(ownerMode && !passwordScreen ? { account: { id: "owner", username: "QA", role: "admin", owner: true } } : {}),
+  ...(adminMode && !passwordScreen ? { account: { id: "fixture-admin", username: "Fixture administrator", role: "admin", owner: false } } : {}),
   ...(passwordScreen === "reset" ? { passwordResetRequired: true } : {}),
   draft: {
     ownerName: "QA", emby: { url: "", serverName: "QA", apiKeyConfigured: true },
@@ -111,20 +113,6 @@ const setupStatus = {
     },
     playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" }, library: { refreshIntervalMinutes: 360 },
   },
-};
-
-const preparationStatus = {
-  available: process.env.HEARALONG_FIXTURE_WORKER_OFFLINE !== "1",
-  configuredPairs: 2,
-  ready: 7,
-  reviewRequired: 2,
-  errors: 1,
-  lastCycle: "2026-11-24T15:00:00.000Z",
-  message: process.env.HEARALONG_FIXTURE_WORKER_OFFLINE === "1" ? "The preparation worker has not reported recently." : "2 items need preparation review.",
-  issues: [
-    { id: "a".repeat(64), title: "Prairie Signal", reason: "Timing confidence was too low.", attempts: 1, error: false, actionPending: false },
-    { id: "b".repeat(64), title: "Cedar Valley S01E02", reason: "No matching release was found.", attempts: 3, error: true, actionPending: false },
-  ],
 };
 
 const endingRules = preparationStatus.issues.map(({ id, title }) => ({
@@ -193,9 +181,9 @@ async function setupFixture(request, response, url) {
     fixtureListener = { ...fixtureListener, embyUserId: null, needsRelink: true };
     return json(response, fixtureListener);
   }
-  if (ownerMode && url.pathname === "/api/admin/accounts") return json(response, [
+  if ((ownerMode || adminMode) && url.pathname === "/api/admin/accounts") return json(response, [
     { id: "owner", username: "QA", role: "admin", owner: true, enabled: true },
-    { id: "fixture-admin", username: "Fixture administrator", role: "admin", owner: false, enabled: false },
+    { id: "fixture-admin", username: "Fixture administrator", role: "admin", owner: false, enabled: adminMode },
     fixtureListener,
   ]);
   if (url.pathname === "/api/setup/media-server/options") {
@@ -209,7 +197,7 @@ async function setupFixture(request, response, url) {
     });
   }
   if (url.pathname === "/api/preferences/playback") return fixturePlaybackPreferences(request, response, setupStatus.draft.playback, json);
-  if (url.pathname === "/api/setup/companion-audio/status") return json(response, preparationStatus);
+  if (url.pathname === "/api/setup/companion-audio/status") return json(response, preparationPage(url));
   if (url.pathname.startsWith("/api/setup/companion-audio/retries/")) return fixturePreparationOutcome(url, response, json);
   if (url.pathname === "/api/account/history" && request.method === "GET") return json(response, []);
   if (url.pathname === "/api/account/history" && ["POST", "DELETE"].includes(request.method)) return response.writeHead(204).end();
@@ -245,6 +233,12 @@ createServer(async (request, response) => {
     televisionAudio: { selectedIndex: null, streams: [] }, companionAudio: { available: false, reason: null, streamIndex: null, streamTitle: null, streams: [] }, checkedAt: new Date().toISOString() });
   if (url.pathname.startsWith("/api/")) return json(response, { error: `No fixture for ${request.method} ${url.pathname}` }, 404);
 
+  await serveAsset(url, response);
+}).listen(port, host, function () {
+  process.stdout.write(`HEARALONG_UI_FIXTURE=http://${host}:${this.address().port}/#browse\n`);
+});
+
+async function serveAsset(url, response) {
   const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
   let filePath = path.resolve(webRoot, requested);
   if (!filePath.startsWith(`${webRoot}${path.sep}`) && filePath !== path.join(webRoot, "index.html")) {
@@ -263,6 +257,4 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404).end();
   }
-}).listen(port, host, function () {
-  process.stdout.write(`HEARALONG_UI_FIXTURE=http://${host}:${this.address().port}/#browse\n`);
-});
+}

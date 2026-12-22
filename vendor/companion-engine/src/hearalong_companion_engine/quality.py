@@ -16,13 +16,12 @@ import tempfile
 from typing import Any, Iterable
 
 import numpy as np
-from scipy.signal import butter, fftconvolve, sosfiltfilt, resample_poly
-from scipy.ndimage import uniform_filter1d
 
 from hearalong_companion_engine.align.fingerprint import FingerprintResult, fingerprint_align
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
 from hearalong_companion_engine.quality_policy import QC_DECISION_POLICY_REVISION, evaluate_quality_policy
 from hearalong_companion_engine.quality_targets import QC_TARGETS_REVISION, raw_offset_windows
+from hearalong_companion_engine.quality_waveform import _agreeing_group, _waveform_window, waveform_correlation
 from hearalong_companion_engine.utils.subprocesses import ffmpeg_prefix, run_tool
 
 
@@ -183,78 +182,6 @@ def dominant_offset_cluster(
     return result
 
 
-def waveform_correlation(
-    main: np.ndarray, ad: np.ndarray, sr: int, *, guard_sec: float = 2.0,
-    absolute_rms_floor: float = 1e-6, relative_energy_floor: float = 1e-6,
-    template_bounds: tuple[int, int] | None = None,
-) -> dict[str, Any]:
-    """Independent Pearson lag; positive lag means main time minus AD time.
-
-    The central main template searches the AD guard. Numerically suspect and
-    near-silent positions are rejected before normalization, not score-clipped
-    into spurious matches. The relative floor is based on local signal energy.
-    """
-    x, y = np.asarray(main, dtype=np.float64), np.asarray(ad, dtype=np.float64)
-    guard = int(round(guard_sec * sr))
-    weak: dict[str, Any] = {"status": "weak", "reason": "insufficient samples", "lag_sec": None, "score": 0.0}
-    start, end = template_bounds if template_bounds is not None else (guard, len(x) - guard)
-    if not (0 <= start < end <= len(x)) or end - start < max(round(sr * 0.5), 2) or not np.isfinite(x).all() or not np.isfinite(y).all():
-        return weak
-    template = x[start:end].copy()
-    template -= template.mean()
-    # Removing a large DC component before cumulative sums avoids cancellation
-    # of almost equal squared totals for a quiet template in an offset signal.
-    y = y - np.mean(y)
-    n = len(template)
-    energy = float(np.dot(template, template))
-    reference_power = max(float(np.mean((x - x.mean()) ** 2)), float(np.mean(y * y)))
-    floor_power = max(absolute_rms_floor ** 2, reference_power * relative_energy_floor)
-    weak.update(template_rms=float(np.sqrt(energy / n)), energy_floor_rms=float(np.sqrt(floor_power)))
-    if energy / n <= floor_power or len(y) < n:
-        return {**weak, "reason": "template energy below absolute or relative floor"}
-    prefix = np.r_[0.0, np.cumsum(y, dtype=np.float64)]
-    square = np.r_[0.0, np.cumsum(y * y, dtype=np.float64)]
-    sums = prefix[n:] - prefix[:-n]
-    energies = square[n:] - square[:-n] - sums * sums / n
-    usable = energies > n * floor_power
-    numerators = fftconvolve(y, template[::-1], mode="valid")
-    scores = np.full(len(numerators), -np.inf)
-    scores[usable] = numerators[usable] / np.sqrt(energy * energies[usable])
-    # Rounding excursions of a few ULPs are benign; a physically impossible
-    # correlation signals bad normalization and is excluded, never accepted.
-    scores[np.abs(scores) > 1.0 + 1e-6] = -np.inf
-    if not np.isfinite(scores).any():
-        return {**weak, "reason": "search energy below floor or normalization unstable"}
-    peak = int(np.argmax(scores))
-    score = min(1.0, float(scores[peak]))
-    fractional = 0.0
-    if 0 < peak < len(scores) - 1 and np.isfinite(scores[peak - 1:peak + 2]).all():
-        before, at, after = scores[peak - 1:peak + 2]
-        denominator = before - 2 * at + after
-        if abs(denominator) > 1e-12:
-            fractional = float(np.clip(0.5 * (before - after) / denominator, -0.5, 0.5))
-    outside = scores.copy()
-    exclude = round(0.15 * sr)
-    outside[max(0, peak - exclude):min(len(scores), peak + exclude + 1)] = -np.inf
-    competing = max(0.0, float(np.max(outside)))
-    ratio = score / max(competing, 1e-12)
-    # Diagnostic only: alignment callers retain the original score/ratio gate.
-    # QC can combine weak but statistically distinctive peaks across separate
-    # frequency bands when loud narration suppresses normalized amplitude.
-    background = outside[np.isfinite(outside)]
-    median = float(np.median(background)) if len(background) else 0.0
-    noise = float(1.4826 * np.median(np.abs(background - median))) if len(background) else 0.0
-    peak_z = (score - median) / noise if noise > 1e-12 else 0.0
-    bounded_zero = abs(peak - start) <= 1
-    strong = score >= 0.30 and ratio >= 1.08 and (0 < peak < len(scores) - 1 or bounded_zero)
-    return {"status": "strong" if strong else "weak", "reason": "" if strong else "ambiguous waveform peak",
-            "lag_sec": -(peak + fractional - start) / sr, "score": score, "peak_ratio": ratio,
-            "template_rms": weak["template_rms"], "search_rms": float(np.sqrt(max(energies[peak], 0) / n)),
-            "energy_floor_rms": weak["energy_floor_rms"], "competing_score": competing,
-            "peak_z": float(peak_z), "background_median": median, "background_mad_sigma": noise,
-            "usable_peak": bool(0 < peak < len(scores) - 1 or bounded_zero)}
-
-
 def targeted_windows(
     duration: float, *, cut_times: Iterable[float] = (),
     sparse_intervals: Iterable[tuple[float, float]] = (),
@@ -292,167 +219,9 @@ def targeted_windows(
     return sorted(windows.values(), key=lambda w: (w["start_sec"], w["end_sec"]))
 
 
-def _agreeing_group(rows: list[dict[str, Any]], *, min_count: int = 2,
-                    max_disagreement_sec: float = .035) -> tuple[list[dict[str, Any]], bool]:
-    groups = [tuple(i for i, other in enumerate(rows)
-                    if row["lag_sec"] <= other["lag_sec"] <= row["lag_sec"] + max_disagreement_sec)
-              for row in rows]
-    # Every member must agree with every other member. Center-radius grouping
-    # could otherwise chain distant modes through a middle band.
-    groups = sorted(set(groups), key=lambda group: (-len(group), -sum(rows[i].get("score", 0) for i in group), group))
-    ambiguous = bool(len(groups) > 1 and len(groups[0]) == len(groups[1]) and set(groups[0]).isdisjoint(groups[1]))
-    return ([rows[i] for i in groups[0]] if groups and len(groups[0]) >= min_count and not ambiguous else []), ambiguous
-
-
-def _waveform_window(main: np.ndarray, ad: np.ndarray, sr: int, start: float, end: float, *, search_radius_sec: float = 2.0) -> dict[str, Any]:
-    # Shift the bounded search at the ends so the template itself still covers
-    # the requested short tail; guards never require extrapolated audio.
-    size = min(len(main), len(ad))
-    from hearalong_companion_engine.quality_signal import signal_levels, raw_peak_supported, reassess_envelope_conflict
-    signal = signal_levels(main, ad, sr, start, end)
-    left, right = max(0, round((start - search_radius_sec) * sr)), min(size, round((end + search_radius_sec) * sr))
-    x, y = main[left:right], ad[left:right]
-    guard = min(2.0, max(0.0, (len(x) / sr - 2.0) / 4))
-    bounds = (max(0, round(start * sr) - left), min(len(x), round(end * sr) - left))
-    bands: dict[str, dict[str, Any]] = {"full": waveform_correlation(x, y, sr, guard_sec=guard, template_bounds=bounds)}
-    filtered = [("full", x, y)]
-    for name, lo, hi in (("low", 80.0, 250.0), ("mid", 250.0, 1200.0), ("high", 1200.0, min(7000.0, sr * 0.45))):
-        if hi <= lo or hi >= sr / 2 or len(x) < sr:
-            continue
-        sos = butter(4, (lo, hi), btype="bandpass", fs=sr, output="sos")
-        xx, yy = sosfiltfilt(sos, x), sosfiltfilt(sos, y)
-        filtered.append((name, xx, yy))
-        bands[name] = waveform_correlation(xx, yy, sr, guard_sec=guard, template_bounds=bounds)
-    # Full-band and low-band correlation can reflect the very same decaying
-    # rumble. Require two disjoint frequency bands rather than counting that
-    # single physical feature twice.
-    strong = [row for name, row in bands.items() if name != "full" and row["status"] == "strong"]
-    agreeing, competing_groups = _agreeing_group(strong)
-    # One extremely clear full-band result is sufficient independent evidence;
-    # ambiguous narration normally needs agreement between two filtered bands.
-    full = bands["full"]
-    if not agreeing and not competing_groups and full["status"] == "strong" and full["score"] >= 0.85 and full["peak_ratio"] >= 1.5:
-        agreeing = [full]
-    method = "waveform" if agreeing else None
-    statistical_consensus = []
-    if not agreeing and not competing_groups and signal["state"] != "near_silent":
-        statistical = [{"name": name, **row} for name, row in bands.items() if name != "full"
-                       and raw_peak_supported(row)]
-        # These are carrier waveform peaks after identical zero-phase filters,
-        # not coarse energy-envelope events. Require sample-timing agreement
-        # within five milliseconds; a broad fifteen-ms coincidence admitted
-        # unrelated narration peaks in different frequency bands.
-        statistical_consensus, ambiguous = _agreeing_group(statistical, max_disagreement_sec=.005)
-        # One specific band identifies the lag; the other disjoint band's
-        # statistically distinctive peak independently corroborates it, even
-        # when that band's repeated musical notes admit several alternatives.
-        if statistical_consensus and not ambiguous and any(raw_peak_supported(r, require_unique=True) for r in statistical_consensus):
-            agreeing = statistical_consensus
-            method = "cross_band_waveform"
-        else:
-            statistical_consensus = []
-    envelopes = {}
-    envelope_audio = {}
-    chunks: list[dict[str, Any]] = []
-    chunk_consensus: list[dict[str, Any]] = []
-    if not agreeing and not competing_groups and end - start >= 3:
-        # Remixed/pitch-processed tracks can share timed sound events while
-        # individual carrier samples decorrelate. Envelopes provide a separate
-        # estimator with stricter multiband agreement and peak specificity.
-        for name, xx, yy in filtered:
-            a = np.sqrt(np.maximum(uniform_filter1d(np.asarray(xx, dtype=np.float64) ** 2, max(1, round(.02 * sr))), 0))
-            b = np.sqrt(np.maximum(uniform_filter1d(np.asarray(yy, dtype=np.float64) ** 2, max(1, round(.02 * sr))), 0))
-            a, b = resample_poly(a, 100, sr), resample_poly(b, 100, sr)
-            envelope_audio[name] = (a, b)
-            envelope_bounds = (round(bounds[0] / sr * 100), min(len(a), round(bounds[1] / sr * 100)))
-            envelopes[name] = waveform_correlation(a, b, 100, template_bounds=envelope_bounds)
-        clear = [r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30]
-        agreeing, _ = _agreeing_group(clear)
-        if not agreeing:
-            clear = [r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.40 and r["peak_ratio"] >= 1.15]
-            agreeing, _ = _agreeing_group(clear, min_count=3)
-        if agreeing:
-            method = "band_energy_envelope"
-        elif end - start >= 8:
-            # Intermittent narration can dominate a long energy template.
-            # Search disjoint shorter pieces without any expected-zero bias;
-            # require three separate pieces, each backed by two bands, to
-            # agree. A single lucky short peak cannot approve the region.
-            count = max(3, int((end - start) // 3))
-            for chunk_start in np.linspace(bounds[0] / sr, bounds[1] / sr - 2.0, count):
-                a0, b0 = round(chunk_start * 100), round((chunk_start + 2.0) * 100)
-                chunk_bands = {}
-                for name, (a, b) in envelope_audio.items():
-                    lo, hi = max(0, a0 - 200), min(len(a), b0 + 200)
-                    row = waveform_correlation(a[lo:hi], b[lo:hi], 100, template_bounds=(a0 - lo, b0 - lo))
-                    chunk_bands[name] = row
-                clear = [r for r in chunk_bands.values() if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30]
-                agreed, ambiguous = _agreeing_group(clear)
-                chunks.append({"start_sec": left / sr + chunk_start, "end_sec": left / sr + chunk_start + 2.0,
-                               "status": "strong" if agreed and not ambiguous else "weak",
-                               "lag_sec": float(np.median([r["lag_sec"] for r in agreed])) if agreed else None,
-                               "bands": chunk_bands})
-            strong_chunks = [r for r in chunks if r["status"] == "strong"]
-            chunk_consensus, ambiguous = _agreeing_group(strong_chunks, min_count=3)
-            # Any other independently strong chunk outside the consensus is a
-            # local inconsistency, even if the majority of the window agrees.
-            if chunk_consensus and (ambiguous or any(abs(r["lag_sec"] - np.median([c["lag_sec"] for c in chunk_consensus])) > .10 for r in strong_chunks)):
-                chunk_consensus = []
-            if chunk_consensus:
-                agreeing = chunk_consensus
-                method = "separated_envelope_chunks"
-    conflict = None
-    if agreeing and method in {"band_energy_envelope", "separated_envelope_chunks"}:
-        envelope_lag = float(np.median([r["lag_sec"] for r in agreeing]))
-        reassessment = reassess_envelope_conflict({"status": "strong", "lag_sec": envelope_lag,
-                                                  "method": method, "bands": bands})
-        if reassessment["decision"] == "conflict":
-            # Narration can share another scene's amplitude pattern without
-            # sharing its waveform. Such an envelope peak does not establish
-            # a rendered delay when surviving, distinctive bed audio disagrees.
-            conflict = reassessment["waveform"]["conflict"]
-            agreeing, method = [], None
-        elif reassessment["decision"] == "remeasure":
-            conflict = {"reason": "Raw carrier statistics are incomplete", "missing_statistics": reassessment["missing_statistics"]}
-            agreeing, method = [], None
-    if agreeing and method in {"waveform", "cross_band_waveform"}:
-        consensus_lag = float(np.median([r["lag_sec"] for r in agreeing]))
-        contrary_raw = [{"name": name, **row} for name, row in bands.items() if name != "full"
-                        and raw_peak_supported(row, require_unique=True)
-                        and abs(row["lag_sec"] - consensus_lag) > .10]
-        if contrary_raw:
-            conflict = {"kind": "mixed_raw_lags", "reason": "Disjoint frequency bands support incompatible local lags",
-                        "consensus_lag_sec": consensus_lag, "consensus_method": method,
-                        "raw_bands": contrary_raw,
-                        "suggested_windows": [{"start_sec": float(t), "end_sec": min(end, float(t + 2))}
-                                              for t in np.arange(start, max(start, end - 1), 1.0)]}
-            agreeing, method = [], None
-    return {"status": "strong" if agreeing else "weak",
-            "lag_sec": float(np.median([r["lag_sec"] for r in agreeing])) if agreeing else None,
-            "method": method, "bands": bands, "envelopes": envelopes,
-            "chunks": chunks, "chunk_consensus": chunk_consensus,
-            "conflict": conflict,
-            "statistical_consensus": statistical_consensus, "signal": signal,
-            "template_start_sec": start, "template_end_sec": end,
-            "sample_start_sec": left / sr, "sample_end_sec": right / sr}
-
-
-def verify_audio_sync(
-    main: np.ndarray, ad: np.ndarray, sr: int, *, fingerprint: FingerprintResult | None = None,
-    cut_times: Iterable[float] = (), sparse_intervals: Iterable[tuple[float, float]] = (),
-    terminal_intervals: Iterable[tuple[float, float]] = (), tolerance_sec: float = 0.150,
-) -> dict[str, Any]:
-    """Verify rendered shared audio at local windows, retaining all evidence."""
-    main, ad = np.asarray(main), np.asarray(ad)
-    if main.ndim != 1 or ad.ndim != 1 or sr <= 0:
-        raise ValueError("QC expects mono arrays and a positive sample rate")
-    duration = min(len(main), len(ad)) / sr
-    if duration <= 0:
-        return {"status": "fail", "failures": ["Empty rendered audio"], "review_reasons": [], "windows": []}
-    fp = fingerprint if fingerprint is not None else fingerprint_align(main, ad, sr)
-    identity = assess_content_identity(fp, duration, video_duration=len(main) / sr)
-    times, offsets = _pairs(fp)
-    supplied_cuts = list(cut_times)
+def _verification_windows(fp, times, offsets, duration, tolerance_sec,
+                          supplied_cuts, sparse_intervals, terminal_intervals):
+    """Combine distributed probes, edits, missing local support, and raw votes."""
     rendered_cuts = [value for span in fp.spans if abs(span.offset) > tolerance_sec
                      for value in (span.ad_start, span.ad_end) if 0 < value < duration]
     suspect_ranges = [(s.ad_start, s.ad_end) for s in fp.spans if abs(s.offset) > tolerance_sec]
@@ -493,6 +262,97 @@ def verify_audio_sync(
     # would hide the very short error that produced the minority raw votes.
     windows.extend(raw_targets)
     windows.sort(key=lambda window: (window["start_sec"], window["end_sec"]))
+    return windows, len(raw_targets)
+
+
+def _probe_window(main, ad, sr, window):
+    start, end = window["start_sec"], window["end_sec"]
+    waveform = _waveform_window(main, ad, sr, start, end)
+    if waveform["status"] != "strong" and "short_support_gap" in window["reasons"]:
+        # If the AD briefly contains earlier/later audio, the correct main
+        # template may be absent from that AD interval. Reverse the query
+        # over a wider bounded search before allowing flanking context.
+        reverse = _waveform_window(ad, main, sr, start, end, search_radius_sec=8.0)
+        window["reverse_search"] = reverse
+        if reverse["status"] == "strong":
+            waveform = {**reverse, "lag_sec": -reverse["lag_sec"], "orientation": "AD template in main"}
+            waveform["bands"] = {name: {**row, "lag_sec": -row["lag_sec"] if row["lag_sec"] is not None else None}
+                                 for name, row in reverse["bands"].items()}
+    return waveform
+
+
+def _gap_supported(main, ad, sr, window, tolerance_sec, supplied_cuts):
+    start, end = window["start_sec"], window["end_sec"]
+    duration = min(len(main), len(ad)) / sr
+    if ("short_support_gap" in window["reasons"] and end - start <= 5
+            and start >= 8 and end <= duration - 8
+            and not any(start - 4 <= cut <= end + 4 for cut in supplied_cuts)):
+        before = _waveform_window(main, ad, sr, start - 6, start - 2)
+        after = _waveform_window(main, ad, sr, end + 2, end + 6)
+        context_good = (before["status"] == after["status"] == "strong"
+                        and max(abs(before["lag_sec"]), abs(after["lag_sec"])) <= tolerance_sec
+                        and abs(before["lag_sec"] - after["lag_sec"]) <= .035)
+        window["context"] = {"before": before, "after": after,
+                             "limitation": "Timing inside this short narration/sparse gap is bounded by measured flanks, not directly measured"}
+        return context_good
+    return False
+
+
+def _judge_window(main, ad, sr, window, cluster, tolerance_sec, supplied_cuts):
+    """Adjudicate one independent measurement; never promote a weak match to a pass."""
+    start, end = window["start_sec"], window["end_sec"]
+    waveform = _probe_window(main, ad, sr, window)
+    fp_good = cluster["strong"] and abs(cluster["lag_sec"]) <= tolerance_sec and cluster["p95_abs_sec"] <= tolerance_sec
+    fp_bad = cluster["strong"] and abs(cluster["lag_sec"]) > tolerance_sec
+    wave_good = waveform["status"] == "strong" and abs(waveform["lag_sec"]) <= tolerance_sec
+    wave_bad = waveform["status"] == "strong" and abs(waveform["lag_sec"]) > tolerance_sec
+    local_bands = [r for r in waveform["bands"].values()
+                   if r["status"] == "strong" and abs(r["lag_sec"]) <= tolerance_sec]
+    if (fp_bad and wave_good and waveform["method"] == "waveform" and len(local_bands) >= 3
+            and max(r["score"] for r in local_bands) >= .50):
+        window["adjudication"] = {
+            "reason": "Global fingerprint location conflicts with independently aligned local waveform in at least three bands",
+            "fingerprint_lag_sec": cluster["lag_sec"], "local_lag_sec": waveform["lag_sec"],
+            "limitation": "Repeated soundtrack locations do not identify narration semantics",
+        }
+        fp_bad = False
+    local_main, local_ad = main[round(start * sr):round(end * sr)], ad[round(start * sr):round(end * sr)]
+    silent = (len(local_main) > 0 and len(local_ad) > 0
+              and float(np.sqrt(np.mean(np.asarray(local_main, dtype=np.float64) ** 2))) <= 1e-6
+              and float(np.sqrt(np.mean(np.asarray(local_ad, dtype=np.float64) ** 2))) <= 1e-6)
+    window.update(fingerprint=cluster, waveform=waveform)
+    if fp_bad and wave_good:
+        return "review", f"Conflicting fingerprint and local audio evidence at {start:.3f}-{end:.3f} s"
+    if wave_bad or fp_bad:
+        return "fail", f"Coherent nonzero offset at {start:.3f}-{end:.3f} s"
+    if wave_good or (fp_good and "terminal_last_second" not in window["reasons"]):
+        return "pass", None
+    if silent:
+        return "silent", None
+    if _gap_supported(main, ad, sr, window, tolerance_sec, supplied_cuts):
+        return "supported_context", None
+    return "review", f"Insufficient local shared-audio evidence at {start:.3f}-{end:.3f} s"
+
+
+def verify_audio_sync(
+    main: np.ndarray, ad: np.ndarray, sr: int, *, fingerprint: FingerprintResult | None = None,
+    cut_times: Iterable[float] = (), sparse_intervals: Iterable[tuple[float, float]] = (),
+    terminal_intervals: Iterable[tuple[float, float]] = (), tolerance_sec: float = 0.150,
+) -> dict[str, Any]:
+    """Verify rendered shared audio at local windows, retaining all evidence."""
+    main, ad = np.asarray(main), np.asarray(ad)
+    if main.ndim != 1 or ad.ndim != 1 or sr <= 0:
+        raise ValueError("QC expects mono arrays and a positive sample rate")
+    duration = min(len(main), len(ad)) / sr
+    if duration <= 0:
+        return {"status": "fail", "failures": ["Empty rendered audio"], "review_reasons": [], "windows": []}
+    fp = fingerprint if fingerprint is not None else fingerprint_align(main, ad, sr)
+    identity = assess_content_identity(fp, duration, video_duration=len(main) / sr)
+    times, offsets = _pairs(fp)
+    supplied_cuts = list(cut_times)
+    windows, raw_count = _verification_windows(
+        fp, times, offsets, duration, tolerance_sec, supplied_cuts, sparse_intervals, terminal_intervals,
+    )
     failures: list[str] = []
     reviews: list[str] = []
     passed_thirds: set[int] = set()
@@ -505,72 +365,17 @@ def verify_audio_sync(
         start, end = window["start_sec"], window["end_sec"]
         mask = (times >= start) & (times <= end)
         cluster = dominant_offset_cluster(times[mask], offsets[mask], min_span_sec=min(3.0, (end - start) * 0.5))
-        waveform = _waveform_window(main, ad, sr, start, end)
-        if waveform["status"] != "strong" and "short_support_gap" in window["reasons"]:
-            # If the AD briefly contains earlier/later audio, the correct main
-            # template may be absent from that AD interval. Reverse the query
-            # over a wider bounded search before allowing flanking context.
-            reverse = _waveform_window(ad, main, sr, start, end, search_radius_sec=8.0)
-            window["reverse_search"] = reverse
-            if reverse["status"] == "strong":
-                waveform = {**reverse, "lag_sec": -reverse["lag_sec"], "orientation": "AD template in main"}
-                waveform["bands"] = {name: {**row, "lag_sec": -row["lag_sec"] if row["lag_sec"] is not None else None}
-                                     for name, row in reverse["bands"].items()}
-        fp_good = cluster["strong"] and abs(cluster["lag_sec"]) <= tolerance_sec and cluster["p95_abs_sec"] <= tolerance_sec
-        fp_bad = cluster["strong"] and abs(cluster["lag_sec"]) > tolerance_sec
-        wave_good = waveform["status"] == "strong" and abs(waveform["lag_sec"]) <= tolerance_sec
-        wave_bad = waveform["status"] == "strong" and abs(waveform["lag_sec"]) > tolerance_sec
-        local_bands = [r for r in waveform["bands"].values()
-                       if r["status"] == "strong" and abs(r["lag_sec"]) <= tolerance_sec]
-        if (fp_bad and wave_good and waveform["method"] == "waveform" and len(local_bands) >= 3
-                and max(r["score"] for r in local_bands) >= .50):
-            window["adjudication"] = {
-                "reason": "Global fingerprint location conflicts with independently aligned local waveform in at least three bands",
-                "fingerprint_lag_sec": cluster["lag_sec"], "local_lag_sec": waveform["lag_sec"],
-                "limitation": "Repeated soundtrack locations do not identify narration semantics",
-            }
-            fp_bad = False
-        local_main, local_ad = main[round(start * sr):round(end * sr)], ad[round(start * sr):round(end * sr)]
-        silent = (len(local_main) > 0 and len(local_ad) > 0
-                  and float(np.sqrt(np.mean(np.asarray(local_main, dtype=np.float64) ** 2))) <= 1e-6
-                  and float(np.sqrt(np.mean(np.asarray(local_ad, dtype=np.float64) ** 2))) <= 1e-6)
-        if fp_bad and wave_good:
-            status = "review"
-            reviews.append(f"Conflicting fingerprint and local audio evidence at {start:.3f}-{end:.3f} s")
-        elif wave_bad or fp_bad:
-            status = "fail"
-            failures.append(f"Coherent nonzero offset at {start:.3f}-{end:.3f} s")
-        elif wave_good or (fp_good and "terminal_last_second" not in window["reasons"]):
-            # Dominant statistics remove the old all-retained-p95 false alarm.
-            # We still demand independent evidence somewhere in every third.
-            status = "pass"
+        status, reason = _judge_window(main, ad, sr, window, cluster, tolerance_sec, supplied_cuts)
+        window["status"] = status
+        if status == "fail":
+            failures.append(reason)
+        elif status == "review":
+            reviews.append(reason)
+        elif status == "pass":
             third = min(2, int(window["center_sec"] / duration * 3))
             passed_thirds.add(third)
-            if wave_good:
+            if window["waveform"]["status"] == "strong" and abs(window["waveform"]["lag_sec"]) <= tolerance_sec:
                 independent_thirds.add(third)
-        elif silent:
-            # No shared audible content exists to time here. This cannot count
-            # as a passing measurement, but also is not a timing uncertainty.
-            status = "silent"
-        else:
-            status = "review"
-            if ("short_support_gap" in window["reasons"] and end - start <= 5
-                    and start >= 8 and end <= duration - 8
-                    and not any(start - 4 <= cut <= end + 4 for cut in supplied_cuts)):
-                before = _waveform_window(main, ad, sr, start - 6, start - 2)
-                after = _waveform_window(main, ad, sr, end + 2, end + 6)
-                context_good = (before["status"] == after["status"] == "strong"
-                                and max(abs(before["lag_sec"]), abs(after["lag_sec"])) <= tolerance_sec
-                                and abs(before["lag_sec"] - after["lag_sec"]) <= .035)
-                window["context"] = {"before": before, "after": after,
-                                     "limitation": "Timing inside this short narration/sparse gap is bounded by measured flanks, not directly measured"}
-                if context_good:
-                    status = "supported_context"
-            # Weak terminal/sparse soundtrack evidence is retained explicitly;
-            # no guessed offset is treated as a measured timing failure.
-            if status == "review":
-                reviews.append(f"Insufficient local shared-audio evidence at {start:.3f}-{end:.3f} s")
-        window.update(status=status, fingerprint=cluster, waveform=waveform)
     if len(passed_thirds) < 3:
         reviews.append("Missing reliable alignment evidence in one or more thirds")
     if len(independent_thirds) < 3:
@@ -582,7 +387,7 @@ def verify_audio_sync(
             "supported_context_coverage": context_coverage,
             "identity": identity, "failures": list(dict.fromkeys(failures)), "review_reasons": list(dict.fromkeys(reviews)),
             "windows": windows, "fingerprint_spans": [vars(s).copy() for s in fp.spans],
-            "raw_fingerprint_probe_count": len(raw_targets),
+            "raw_fingerprint_probe_count": raw_count,
             "fingerprint_unmatched": fp.unmatched, "fingerprint_dropped_ranges": fp.dropped_ranges,
             "limitation": "Checks shared soundtrack timing; does not semantically verify each narration sentence."}
     return evaluate_quality_policy(evidence, cut_times=supplied_cuts)

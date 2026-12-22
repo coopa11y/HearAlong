@@ -7,6 +7,8 @@ export type SourceMode = "segmented" | "file";
 type SourceOptions = {
   sessionId: string;
   itemId: string;
+  playbackTarget?: string | undefined;
+  generation?: string | undefined;
   streamIndex: number | null;
   durationMs: number;
   targetSeconds: number;
@@ -19,6 +21,8 @@ type SourceOptions = {
 
 function audioUrl(playlist: boolean, options: SourceOptions): string {
   const query = new URLSearchParams({ sessionId: options.sessionId, itemId: options.itemId });
+  if (options.playbackTarget) query.set("playbackTarget", options.playbackTarget);
+  if (options.generation) query.set("generation", options.generation);
   if (options.streamIndex !== null) query.set("streamIndex", String(options.streamIndex));
   if (playlist) query.set("startMs", String(Math.floor(options.targetSeconds * 1_000)));
   const path = playlist ? "playlist.m3u8" : "file.m4a";
@@ -41,9 +45,16 @@ async function attachSegments(audio: HTMLAudioElement, options: SourceOptions, f
     attachNative(audio, options);
     return () => undefined;
   }
-  const hls = new Hls({ startPosition: options.targetSeconds, defaultAudioCodec: "mp4a.40.2",
-    maxBufferLength: 24, maxMaxBufferLength: 36, backBufferLength: 24 });
-  hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(); });
+  const hls = new Hls({
+    startPosition: options.targetSeconds,
+    defaultAudioCodec: "mp4a.40.2",
+    maxBufferLength: 24,
+    maxMaxBufferLength: 36,
+    backBufferLength: 24,
+  });
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (data.fatal) fail();
+  });
   try {
     hls.attachMedia(audio);
     hls.loadSource(url.slice(0, url.indexOf("#")));
@@ -78,7 +89,10 @@ async function segmentedSource(audio: HTMLAudioElement, options: SourceOptions) 
   try {
     // Native HLS must call play in the original gesture stack (not after an
     // import or other async work) so mobile autoplay rules keep working.
-    if (audio.canPlayType(hlsType) && ("webkitSetPresentationMode" in HTMLVideoElement.prototype || !("MediaSource" in window))) {
+    if (
+      audio.canPlayType(hlsType) &&
+      ("webkitSetPresentationMode" in HTMLVideoElement.prototype || !("MediaSource" in window))
+    ) {
       attachNative(audio, options);
     } else {
       detach = await attachSegments(audio, options, fail);

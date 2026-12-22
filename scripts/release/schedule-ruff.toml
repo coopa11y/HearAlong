@@ -1,0 +1,12 @@
+# Maintained production, tooling and test modules. See style.mjs for the legacy baseline.
+required-version = "==0.17.8"
+target-version = "py315"
+include = ["*.py"]
+line-length = 120
+
+[format]
+line-ending = "lf"
+
+[lint.flake8-bugbear]
+# Typer interprets these as declarative CLI metadata, not mutable values.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]

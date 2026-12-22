@@ -1,47 +1,69 @@
-#!/usr/bin/env python3
 """Regression tests for deployment-configured companion preparation path mappings."""
 
 from __future__ import annotations
 
 import json
 import os
+import unittest
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-
-TEST_MAPPINGS = [{
-    "overlayPath": "/overlay/movies",
-    "normalPath": "/media/movies",
-    "canonicalPath": "/library/movies",
-    "companionCanonicalPath": "/library/movies-ad",
-    "companionPath": "/media/movies-ad",
-    "outputGroup": "Movies",
-    "mediaType": "movie",
-}, {
-    "overlayPath": "/overlay/tv",
-    "normalPath": "/media/tv",
-    "canonicalPath": "/library/tv",
-    "companionCanonicalPath": "/library/tv-ad",
-    "companionPath": "/media/tv-ad",
-    "outputGroup": "TV",
-    "mediaType": "series",
-}]
+TEST_MAPPINGS = [
+    {
+        "overlayPath": "/overlay/movies",
+        "normalPath": "/media/movies",
+        "canonicalPath": "/library/movies",
+        "companionCanonicalPath": "/library/movies-ad",
+        "companionPath": "/media/movies-ad",
+        "outputGroup": "Movies",
+        "mediaType": "movie",
+    },
+    {
+        "overlayPath": "/overlay/tv",
+        "normalPath": "/media/tv",
+        "canonicalPath": "/library/tv",
+        "companionCanonicalPath": "/library/tv-ad",
+        "companionPath": "/media/tv-ad",
+        "outputGroup": "TV",
+        "mediaType": "series",
+    },
+]
 os.environ["HEARALONG_PREPARATION_MAPPINGS"] = json.dumps(TEST_MAPPINGS)
 
-from prepare import PreparationError, discover_pairs, load_mappings, source_details  # noqa: E402
-from preparation_mappings import discover_overlay_pairs  # noqa: E402
+from preparation_mappings import discover_overlay_pairs, mapping_error
+from prepare import PreparationError, discover_pairs, load_mappings, source_details
 
 
 class MappingTests(unittest.TestCase):
+    def test_preflight_compares_each_field_without_granting_new_roots(self) -> None:
+        with (
+            TemporaryDirectory() as folder,
+            patch.dict(os.environ, {"HEARALONG_PREPARATION_MAPPINGS": json.dumps(TEST_MAPPINGS)}),
+        ):
+            mappings = load_mappings()
+            policy = Path(folder) / "policy.json"
+            for field in [None, *TEST_MAPPINGS[0]]:
+                with self.subTest(field=field):
+                    rows = list(reversed(TEST_MAPPINGS))
+                    if field:
+                        rows[1] = {**rows[1], field: "/not-an-authorized-root"}
+                    policy.write_text(json.dumps({"preparation": {"mappings": rows}}))
+                    self.assertEqual(mapping_error(mappings, policy), field)
+                    self.assertEqual(mappings, load_mappings())
+
     def test_legacy_movies_and_series_paths_and_groups(self) -> None:
         with patch.dict(os.environ, {"HEARALONG_ADSYNC_MAPPINGS": json.dumps(TEST_MAPPINGS)}, clear=True):
-            self.assertEqual([(m.primary_root.as_posix(), m.companion_root.as_posix(), m.output_group, m.media_type)
-                              for m in load_mappings()], [
-                ("/media/movies", "/media/movies-ad", "Movies", "movie"),
-                ("/media/tv", "/media/tv-ad", "TV", "series"),
-            ])
+            self.assertEqual(
+                [
+                    (m.primary_root.as_posix(), m.companion_root.as_posix(), m.output_group, m.media_type)
+                    for m in load_mappings()
+                ],
+                [
+                    ("/media/movies", "/media/movies-ad", "Movies", "movie"),
+                    ("/media/tv", "/media/tv-ad", "TV", "series"),
+                ],
+            )
             os.environ["HEARALONG_PREPARATION_MAPPINGS"] = json.dumps([{**TEST_MAPPINGS[0], "outputGroup": "New"}])
             self.assertEqual([mapping.output_group for mapping in load_mappings()], ["New"])
             os.environ["HEARALONG_PREPARATION_MAPPINGS"] = ""
@@ -51,9 +73,12 @@ class MappingTests(unittest.TestCase):
     def test_invalid_explicit_value_does_not_discover_default_roots(self) -> None:
         for name in ("HEARALONG_PREPARATION_MAPPINGS", "HEARALONG_ADSYNC_MAPPINGS"):
             for invalid in ("", "{broken", "{}", "[]", json.dumps([TEST_MAPPINGS[0], 1])):
-                with self.subTest(name=name, invalid=invalid), patch.dict(os.environ, {name: invalid}, clear=True):
-                    with self.assertRaises(RuntimeError):
-                        load_mappings()
+                with (
+                    self.subTest(name=name, invalid=invalid),
+                    patch.dict(os.environ, {name: invalid}, clear=True),
+                    self.assertRaises(RuntimeError),
+                ):
+                    load_mappings()
 
     @unittest.skipUnless(os.name == "posix", "worker mount and symlink behavior")
     def test_overlay_cannot_discover_symlink_target_outside_approved_root(self) -> None:
@@ -103,13 +128,33 @@ class MappingTests(unittest.TestCase):
             for file in (primary / "tv" / relative, film_companion / "tv" / relative, series_companion / relative):
                 file.parent.mkdir(parents=True)
                 file.touch()
-            mappings = [(base / "film-overlay", primary, Path("/catalog"), film_companion, film_companion, "Movies", "movie"),
-                        (base / "tv-overlay", primary / "tv", Path("/catalog/tv"), series_companion, series_companion, "TV", "series")]
-            with patch("prepare.MAPPINGS", mappings), patch.dict(os.environ, {
-                "HEARALONG_PAIR_RELATIVE_PATHS": "1", "HEARALONG_PREPARE_ONLY": "1",
-            }):
+            mappings = [
+                (base / "film-overlay", primary, Path("/catalog"), film_companion, film_companion, "Movies", "movie"),
+                (
+                    base / "tv-overlay",
+                    primary / "tv",
+                    Path("/catalog/tv"),
+                    series_companion,
+                    series_companion,
+                    "TV",
+                    "series",
+                ),
+            ]
+            with (
+                patch("prepare.MAPPINGS", mappings),
+                patch.dict(
+                    os.environ,
+                    {
+                        "HEARALONG_PAIR_RELATIVE_PATHS": "1",
+                        "HEARALONG_PREPARE_ONLY": "1",
+                    },
+                ),
+            ):
                 self.assertEqual(discover_pairs(), [(primary / "tv" / relative, series_companion / relative)])
-                self.assertEqual(source_details("/catalog/tv/Season 01/Title S01E01.mkv"), ("series", PurePosixPath(relative.as_posix())))
+                self.assertEqual(
+                    source_details("/catalog/tv/Season 01/Title S01E01.mkv"),
+                    ("series", PurePosixPath(relative.as_posix())),
+                )
                 (series_companion / relative).unlink()
                 self.assertEqual(discover_pairs(), [])
 
