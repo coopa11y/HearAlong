@@ -8,6 +8,15 @@ body { min-height: 100vh; }
 .preparation-issue-list p { margin: .3rem 0; color: var(--muted); line-height: 1.4; }
 .preparation-issue-list button { border-color: var(--border); background: var(--surface); }
 .preparation-action-status { line-height: 1.45; }
+.preparation-action-status:empty { position: absolute; }
+.preparation-review .dialog-content > p, .preparation-review h3 { margin: 0; }
+.issue-pager { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.catalog-sync-pair .issue-pager { margin-block: 1rem; }
+.issue-pager button { padding-inline: .75rem; min-height: 2.75rem; }
+.issue-pager p { flex-basis: 100%; margin: 0; }
+.issue-pager label { display: flex; align-items: center; gap: .5rem; }
+.issue-pager input { width: 5rem; min-height: 2.75rem; padding: .4rem .6rem; border: 2px solid var(--border); border-radius: .55rem; background: var(--background); color: var(--text); }
+.preparation-issue-list li, .catalog-sync-pair li { overflow-wrap: anywhere; }
 
 .playback-context { padding: clamp(1rem, 5vw, 2rem) 0 1.25rem; }
 .playback-track-summary { display: grid; grid-template-columns: minmax(0,1fr); }
@@ -45,7 +54,7 @@ body { min-height: 100vh; }
 .dialog { width: min(calc(100% - 2rem), 34rem); max-height: min(88dvh, 46rem); margin: auto; padding: 0; overflow: auto; scroll-padding-block-start: 5rem; color: var(--text); border: 2px solid var(--border); border-radius: .75rem; background: var(--surface); box-shadow: 0 -1rem 4rem rgb(0 0 0 / .45); }
 .dialog::backdrop { background: rgb(0 5 12 / .78); }
 .dialog-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 1.25rem .85rem; background: var(--surface-strong); }
-.dialog-header h2 { margin: 0; font-size: 1.25rem; }
+.dialog-header h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
 .dialog-header .dialog-close { flex: none; }
 .dialog-close { min-height: 2.8rem; padding: .45rem .7rem; border: 0; border-radius: .65rem; background: transparent; color: var(--text); font-weight: 800; }
 .dialog-close:hover { background: var(--surface); }
@@ -73,13 +82,14 @@ body { min-height: 100vh; }
 .preference-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .preference-row strong, .preference-row span { display: block; }
 .preference-row div > span { margin-top: .3rem; color: var(--muted); font-size: .95rem; line-height: 1.4; }
-.switch { position: relative; flex: none; }
-.switch input { position: absolute; opacity: 0; inset: 0; }
-.switch > span { width: 3.6rem; height: 2.1rem; border-radius: 999px; background: #53687d; transition: background .15s ease; }
-.switch > span::after { content: ""; position: absolute; top: .25rem; inset-inline-start: .25rem; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: white; transition: transform .15s ease; }
-.switch input:checked + span { background: var(--accent); }
-.switch input:checked + span::after { transform: translateX(1.5rem); }
-.switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.setting-switch { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; width: 100%; min-height: 3rem; padding: .65rem 1rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; font-weight: 700; text-align: start; overflow-wrap: anywhere; }
+.setting-switch-state { display: inline-flex; align-items: center; gap: .6rem; margin-inline-start: auto; color: var(--muted); }
+.setting-switch-state::after { content: ""; box-sizing: border-box; width: 2.75rem; height: 1.625rem; flex: none; border: 2px solid currentColor; border-radius: 2rem; background: radial-gradient(circle at .7rem center, currentColor .49rem, transparent .54rem); }
+.setting-switch[aria-checked="true"] .setting-switch-state { color: var(--link); }
+.setting-switch[aria-checked="true"] .setting-switch-state::after { background: radial-gradient(circle at calc(100% - .7rem) center, var(--surface) .49rem, transparent .54rem) currentColor; }
+.setting-switch:dir(rtl) .setting-switch-state::after { transform: scaleX(-1); }
+.settings-disclosure-trigger::after, .series-group > summary::after, .media-card-tracks > summary::after { content: ""; display: block; flex: none; width: .55rem; height: .55rem; margin: 0 .35rem .25rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.settings-disclosure-trigger[aria-expanded="true"]::after, :is(.series-group,.media-card-tracks)[open] > summary::after { transform: rotate(225deg); margin-block: .25rem 0; }
 
 .sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
 .companion-audio-element { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -89,6 +99,12 @@ body { min-height: 100vh; }
 }
 @media (max-width: 24rem) {
   .timing-controls > div { grid-template-columns: 1fr; }
+  .dialog .dialog-header { flex-wrap: wrap; gap: .35rem; padding: .75rem; position: static; }
+  .dialog-header h2 { flex: 1 1 8rem; }
+  .dialog-header .dialog-close { margin-inline-start: auto; }
+  .dialog { scroll-padding-block-start: .5rem; }
+  .issue-pager label { flex-wrap: wrap; max-inline-size: 100%; }
+  .issue-pager :is(input, button) { max-inline-size: 100%; overflow-wrap: anywhere; }
 }
 @media (max-height: 30rem) {
   .dialog .dialog-header { position: static; }
@@ -118,9 +134,9 @@ body { min-height: 100vh; }
   .working-label, .pending-button-active { gap: 0; }
 }
 .device-label, .audio-choice { min-inline-size: 0; overflow-wrap: anywhere; }
-.switch:dir(rtl) input:checked + span::after { transform: translateX(-1.5rem); }
+.field > .audio-choice[data-wraps="false"] { block-size: 0; margin: 0; visibility: hidden; overflow: hidden; }
+.audio-choice > span { display: block; inline-size: calc(100% - 3rem - 2px); line-height: 1.4; font-weight: 700; }
 @media (forced-colors: active) {
-  .switch > span { border: 1px solid ButtonText; }
-  .switch > span::after { background: ButtonText; }
+  .setting-switch-state::after { forced-color-adjust: none; color: ButtonText; --surface: ButtonFace; }
   .primary-action { border: 1px solid ButtonText; }
 }

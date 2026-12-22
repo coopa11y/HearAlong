@@ -12,7 +12,7 @@ interface EpisodeFollowingOptions {
   status: SessionStatus;
   offsetMs: number;
   companionStreamIndexRef: MutableRefObject<number | null>;
-  joinedItemIdRef: MutableRefObject<string | null>;
+  joinedTargetRef: MutableRefObject<SessionStatus | null>;
   joiningRef: MutableRefObject<boolean>;
   fetchStatus: () => Promise<SessionStatus | null>;
   startAudio: (
@@ -34,25 +34,11 @@ export interface EpisodeFollowingState {
   stopFollowing: () => void;
 }
 
-export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFollowingState {
-  const {
-    joined, recordHistory = false, behavior, status, offsetMs, companionStreamIndexRef,
-    joinedItemIdRef, joiningRef, fetchStatus, startAudio, suspendPlayback,
-    synchronizePhonePlayback, leave, setError,
-  } = options;
+function useEpisodeTransition(options: EpisodeFollowingOptions) {
+  const { recordHistory = false, offsetMs, companionStreamIndexRef, joiningRef, fetchStatus,
+    startAudio, suspendPlayback, synchronizePhonePlayback, leave, setError } = options;
   const transitionRef = useRef<SessionStatus | null>(null);
   const [transitioning, setTransitioning] = useState(false);
-  const sessionRef = useRef<string | null>(null);
-  const gapTimerRef = useRef<number | null>(null);
-  const waitingForNextRef = useRef(false);
-  const [pendingStatus, setPendingStatus] = useState<SessionStatus | null>(null);
-
-  const clearGapTimer = useCallback(() => {
-    if (gapTimerRef.current !== null) {
-      window.clearTimeout(gapTimerRef.current);
-      gapTimerRef.current = null;
-    }
-  }, []);
 
   const follow = useCallback((next: SessionStatus, restarting = false) => {
     if (!next.nowPlaying || !next.sessionId || transitionRef.current) return;
@@ -95,6 +81,41 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     void transition();
   }, [companionStreamIndexRef, fetchStatus, joiningRef, leave, offsetMs, recordHistory, setError, startAudio, suspendPlayback, synchronizePhonePlayback]);
 
+  return { transitionRef, transitioning, setTransitioning, follow };
+}
+
+export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFollowingState {
+  const { joined, behavior, status, joinedTargetRef, joiningRef, suspendPlayback, leave, setError } = options;
+  const { transitionRef, transitioning, setTransitioning, follow } = useEpisodeTransition(options);
+  const gapTimerRef = useRef<number | null>(null);
+  const waitingForNextRef = useRef(false);
+  const [pendingStatus, setPendingStatus] = useState<SessionStatus | null>(null);
+
+  const clearGapTimer = useCallback(() => {
+    if (gapTimerRef.current !== null) {
+      window.clearTimeout(gapTimerRef.current);
+      gapTimerRef.current = null;
+    }
+  }, []);
+
+  const waitForReceiver = useCallback(() => {
+    setPendingStatus(null);
+    if (behavior === "stop") {
+      leave();
+      return;
+    }
+    if (!waitingForNextRef.current) {
+      waitingForNextRef.current = true;
+      suspendPlayback();
+    }
+    if (gapTimerRef.current === null) {
+      gapTimerRef.current = window.setTimeout(() => {
+        gapTimerRef.current = null;
+        leave();
+      }, NEXT_EPISODE_GRACE_MS);
+    }
+  }, [behavior, leave, suspendPlayback]);
+
   const continueFollowing = useCallback(() => {
     const next = pendingStatus;
     setPendingStatus(null);
@@ -109,44 +130,26 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
 
   useEffect(() => {
     // A synchronous leave can invalidate this render before the joined state commits.
-    if (!joined || !joinedItemIdRef.current) {
+    const target = joinedTargetRef.current;
+    if (!joined || !target) {
       clearGapTimer();
       waitingForNextRef.current = false;
       transitionRef.current = null;
-      sessionRef.current = null;
       setTransitioning(false);
       setPendingStatus(null);
       return;
     }
-    if (status.nowPlaying && status.sessionId && sessionRef.current && status.sessionId !== sessionRef.current) {
+    if (status.nowPlaying && status.sessionId !== target.sessionId) {
       // A new receiver playing the same item is not a continuation.
       leave();
       return;
     }
-    if (status.nowPlaying) sessionRef.current = status.sessionId;
     if (joiningRef.current) {
       if (transitionRef.current && (!samePlaybackTarget(status, transitionRef.current) || !status.companionAudio.available)) leave();
       return;
     }
 
-    if (!status.nowPlaying) {
-      setPendingStatus(null);
-      if (behavior === "stop") {
-        leave();
-        return;
-      }
-      if (!waitingForNextRef.current) {
-        waitingForNextRef.current = true;
-        suspendPlayback();
-      }
-      if (gapTimerRef.current === null) {
-        gapTimerRef.current = window.setTimeout(() => {
-          gapTimerRef.current = null;
-          leave();
-        }, NEXT_EPISODE_GRACE_MS);
-      }
-      return;
-    }
+    if (!status.nowPlaying) { waitForReceiver(); return; }
 
     clearGapTimer();
     const suspended = waitingForNextRef.current;
@@ -156,7 +159,12 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
       leave();
       return;
     }
-    if (joinedItemIdRef.current === itemId) {
+    if (target.nowPlaying?.id === itemId) {
+      if (!samePlaybackTarget(target, status)) {
+        leave();
+        setError("The playing edition changed. Join again to hear the current version.");
+        return;
+      }
       if (suspended) {
         setPendingStatus(null);
         follow(status, true);
@@ -171,21 +179,21 @@ export function useEpisodeFollowing(options: EpisodeFollowingOptions): EpisodeFo
     if (behavior === "ask") {
       if (!suspended) suspendPlayback();
       waitingForNextRef.current = true;
-      setPendingStatus((current) => current?.nowPlaying?.id === itemId ? current : status);
+      setPendingStatus((current) => samePlaybackTarget(current, status) ? current : status);
       return;
     }
 
     // The primary player owns watch progress. Confirm its position again after loading.
     follow(status);
   }, [
-    behavior, clearGapTimer, follow, joined, joinedItemIdRef, joiningRef, leave,
-    status, suspendPlayback,
+    behavior, clearGapTimer, follow, joined, joinedTargetRef, joiningRef, leave,
+    setError, setTransitioning, status, suspendPlayback, transitionRef, waitForReceiver,
   ]);
 
   useEffect(() => () => {
     transitionRef.current = null;
     clearGapTimer();
-  }, [clearGapTimer]);
+  }, [clearGapTimer, transitionRef]);
 
   return { pendingStatus, transitioning, continueFollowing, stopFollowing };
 }

@@ -8,7 +8,7 @@ export function PreparationIssuesNotice({ status, onRetry }: {
 }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const count = status?.issues?.length ?? 0;
+  const count = status?.reviewRequired ?? 0;
   return <>
     {count > 0 ? <section className="preparation-status activity-attention" aria-labelledby="activity-attention-title">
       <div>

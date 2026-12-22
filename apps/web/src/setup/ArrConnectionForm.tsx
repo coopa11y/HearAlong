@@ -14,9 +14,10 @@ function toDraft(connections: ArrConnectionInfo[]): Record<ArrRole, ArrConnectio
   })) as Record<ArrRole, ArrConnectionEdit>;
 }
 
-export function ArrConnectionForm({ integration, connections, busy, canTest, onSave, onReset }: {
+export function ArrConnectionForm({ integration, connections, busy, canTest, inventoryConflict, onSave, onReset }: {
   integration: ArrIntegration; connections: ArrConnectionInfo[]; busy: boolean; canTest: boolean;
-  onSave: (values: ArrConnectionEdits) => Promise<boolean>;
+  inventoryConflict: string | null;
+  onSave: (values: ArrConnectionEdits, resetInventory: boolean) => Promise<boolean>;
   onReset: () => void;
 }) {
   const [edit, setEdit] = useState<ReturnType<typeof toDraft>>();
@@ -24,9 +25,12 @@ export function ArrConnectionForm({ integration, connections, busy, canTest, onS
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<ArrConnectionTestResult>();
   const [testError, setTestError] = useState("");
+  const [approvedRevision, setApprovedRevision] = useState<string | null>(null);
+  const resetInventory = Boolean(inventoryConflict && inventoryConflict === approvedRevision);
   const draft = edit ?? toDraft(connections);
   const urlHelpId = useId();
   const testHelpId = useId();
+  const inventoryHelpId = useId();
   const blocked = busy || testing || saving;
 
   function clearTest() {
@@ -48,18 +52,20 @@ export function ArrConnectionForm({ integration, connections, busy, canTest, onS
 
   function change(role: ArrRole, field: keyof ArrConnectionEdit, value: string) {
     clearTest();
+    setApprovedRevision(null);
     setEdit(previous => {
       const current = previous ?? draft;
       return { ...current, [role]: { ...current[role], [field]: value } };
     });
   }
 
-  return <form data-settings-draft={saving ? "saving" : edit ? "dirty" : undefined} onSubmit={(event) => {
+  return <form data-settings-draft={saving ? "saving" : edit || resetInventory ? "dirty" : undefined} onSubmit={(event) => {
     event.preventDefault();
     if (!blocked) {
       clearTest();
       setSaving(true);
-      void onSave(pairValues()).then(queued => {
+      setApprovedRevision(null);
+      void onSave(pairValues(), resetInventory).then(queued => {
         // Show only the last verified values while the controller processes the request.
         if (queued) setEdit(undefined);
       }).finally(() => setSaving(false));
@@ -100,9 +106,19 @@ export function ArrConnectionForm({ integration, connections, busy, canTest, onS
           <li key={role}>{arrRoleLabels[role]}: {arrConnectionTestLabels[status]}</li>)}</ul> : null}
       </div>
     </div>
+    {inventoryConflict ? <fieldset className="path-mappings" disabled={blocked}>
+      <legend>Review the previous {integration.name} inventory</legend>
+      <p id={inventoryHelpId}>The last verified pair did not match the saved inventory. Check both URLs, roots and keys.
+        Leave this off to restore the original pair. Starting fresh clears only {integration.name} findings and scan progress.
+        It does not delete files, clear search history or request searches.</p>
+      <label><input type="checkbox" checked={resetInventory} aria-describedby={inventoryHelpId}
+        onChange={event => setApprovedRevision(event.currentTarget.checked ? inventoryConflict : null)} />
+        <span>Start a fresh {integration.name} inventory on save</span></label>
+    </fieldset> : null}
     <SetupActions busy={blocked} working={saving} pendingLabel="Sending changes…" reset={{ section: `${integration.name} connections`, restore: () => {
       clearTest();
       setEdit(undefined);
+      setApprovedRevision(null);
       onReset();
     } }} />
   </form>;

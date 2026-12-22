@@ -72,10 +72,10 @@ export function PluginSettingsPanel({ status, onStatus, openArr }: {
       onRefresh={() => void act("refresh", () => setupApi.plugins(), "Plugin status refreshed.")} />
     {dialog && settings ? <PluginManageDialog key={dialog.capability} plugin={dialog} settings={settings}
       status={status} onStatus={onStatus} opener={opener} pending={operation === dialog.capability} blocked={operation !== undefined}
-      error={dialogOutcome?.error ?? (policyUnavailable ? issue : "")} message={dialogOutcome?.message ?? ""}
+      error={dialogOutcome?.error ?? (policyUnavailable ? issue : "")}
       onToggle={() => void act(dialog.capability, () => setupApi.setPlugin(dialog.capability, !dialog.enabled),
         `${dialog.name} ${dialog.enabled ? "disabled" : "enabled"}.`)}
-      onClose={() => { opener.current = null; setEditor(undefined); setDeepLinkDismissed(true); }} /> : null}
+      onClose={() => { opener.current = null; setOutcome(undefined); setEditor(undefined); setDeepLinkDismissed(true); }} /> : null}
   </div>;
 }
 

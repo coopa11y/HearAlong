@@ -2,10 +2,24 @@ import { lazy, Suspense, useEffect, useState, type ReactNode, type RefObject } f
 import { mediaProviderName, type MediaServerSummary, type SetupStatus } from "@hearalong/shared";
 import { setupApi } from "../api/setupApi.js";
 import { EmbyStep } from "./EmbyStep.js";
-import { SettingsDialog } from "./SettingsDialog.js";
+import { DraftPrompt, SettingsDialog } from "./SettingsDialog.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { useDraftGuard } from "./useDraftGuard.js";
 
-const ServerSetupSections = lazy(() => import("./ServerSetupSections.js"));
+function ServerSetupUnavailable() {
+  const edits = useDraftGuard();
+  return <div className="connection-check">
+    <p role="alert">Profiles and folders couldn’t load. Check your connection and reload when ready.
+      Reloading stops headphone audio and discards unsaved changes.</p>
+    <button type="button" className="setup-secondary" onClick={event => {
+      edits.guard(event.currentTarget.closest("dialog"), () => window.location.reload(), "Reloading will discard unsaved connection changes.");
+    }}>Reload HearAlong</button>
+    <DraftPrompt {...edits} />
+  </div>;
+}
+
+const ServerSetupSections = lazy(() => import("./ServerSetupSections.js")
+  .catch(() => ({ default: ServerSetupUnavailable })));
 
 export type ServerSetupSection = "access" | "media";
 type ScopedStatus = { status?: SetupStatus; error?: string };
@@ -54,7 +68,7 @@ export function MediaServerManageDialog({ row, current, serverId, initialSection
     {!status && !snapshot.error ? <p role="status">Loading this media server's settings…</p> : null}
     {status ? <>
       <SettingsDisclosure title="Connection" description="Edit the server type, URL, or API key.">
-        <EmbyStep initialIdentity={status.draft.emby.serverIdentity} initialProvider={provider} initialUrl={url} initialServerName={name}
+        <EmbyStep initialProvider={provider} initialUrl={url} initialServerName={name}
           {...(serverId ? { serverId } : {})}
           onComplete={next => {
             saved(next);

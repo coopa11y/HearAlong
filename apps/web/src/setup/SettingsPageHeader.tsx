@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { setupSteps, type SetupStatus } from "@hearalong/shared";
 import { setupApi } from "../api/setupApi.js";
+import { selectedMediaServer } from "../api/mediaServerUrl.js";
 import { SaveInitialConfiguration } from "./SaveInitialConfiguration.js";
 import { StepError } from "./SetupShell.js";
 import { PendingButton } from "../components/PendingButton.js";
@@ -23,6 +24,8 @@ export function SettingsPageHeader({ status, hasNavigation, selectedTab, onTabCh
   onSignedOut: () => Promise<void>;
 }) {
   const initialConfiguration = status.mode === "setup";
+  const selected = status.mediaServers?.find(server => server.id === selectedMediaServer());
+  const unfinished = !initialConfiguration && selected && !selected.ready && selected.id !== "default";
   const incomplete = setupSteps.find(step => step !== "review" && !status.completedSteps.includes(step));
   const next = incomplete && incomplete !== "review" && incomplete !== "security" ? nextSteps[incomplete] : null;
   const setupUnlocked = initialConfiguration && !status.locked && status.ownerPasswordConfigured;
@@ -49,6 +52,12 @@ export function SettingsPageHeader({ status, hasNavigation, selectedTab, onTabCh
           ? <SaveInitialConfiguration status={status} onSaved={onStatus} /> : null}
       </div>
     </header>
+    {unfinished ? <div className="setup-next-step">
+      <p role="status">Finish setting up {selected.name} in Media servers before listening or granting access.
+        Close settings to return to the default server.</p>
+      {selectedTab !== "emby" ? <button type="button" className="setup-secondary"
+        onClick={() => onTabChange("emby")}>Open Media servers</button> : null}
+    </div> : null}
     {setupUnlocked && next ? <div className="setup-next-step">
       <p role="status"><strong>Next:</strong> {next.hint}</p>
       {selectedTab !== next.tab ? <button type="button" className="setup-secondary"

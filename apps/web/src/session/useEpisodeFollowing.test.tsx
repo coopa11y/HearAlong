@@ -27,7 +27,7 @@ describe("next-episode following", () => {
     const next = { ...active, sessionId: receiver };
     const options = {
       joined: true, behavior, offsetMs: 0, companionStreamIndexRef: { current: 2 },
-      joinedItemIdRef: { current: "episode-1" }, joiningRef: { current: false },
+      joinedTargetRef: { current: status("episode-1") }, joiningRef: { current: false },
       fetchStatus: vi.fn(async () => next), startAudio: vi.fn(async () => undefined),
       suspendPlayback: vi.fn(), synchronizePhonePlayback: vi.fn(async () => undefined), leave: vi.fn(), setError: vi.fn(),
     };
@@ -45,6 +45,14 @@ describe("next-episode following", () => {
     expect(fixture.startAudio).toHaveBeenCalledExactlyOnceWith(fixture.next, 0, 2, true);
     expect(fixture.result.current.pendingStatus).toBeNull();
     expect(fixture.leave).not.toHaveBeenCalled();
+  });
+
+  it("stops rather than resuming the old cut after the same title changes editions", () => {
+    const fixture = gapFixture("always");
+    fixture.rerender({ ...fixture.next, playbackTarget: "alternate-cut" });
+    expect(fixture.leave).toHaveBeenCalledOnce();
+    expect(fixture.setError).toHaveBeenCalledWith(expect.stringContaining("Join again"));
+    expect(fixture.startAudio).not.toHaveBeenCalled();
   });
 
   it("does not resume the same title on a different receiver", () => {
@@ -81,9 +89,9 @@ describe("next-episode following", () => {
       requests.push(String(input));
       return new Response(JSON.stringify({ changed: false }), { status: 200, headers: { "Content-Type": "application/json" } });
     }));
-    const joinedItemIdRef: { current: string | null } = { current: "episode-1" };
+    const joinedTargetRef: { current: SessionStatus | null } = { current: status("episode-1") };
     const joiningRef = { current: false };
-    const startAudio = vi.fn(async (next: SessionStatus) => { joinedItemIdRef.current = next.nowPlaying?.id ?? null; });
+    const startAudio = vi.fn(async (next: SessionStatus) => { joinedTargetRef.current = next; });
     const synchronizePhonePlayback = vi.fn(async () => undefined);
     const leave = vi.fn();
     const releasePlayback = vi.fn();
@@ -93,7 +101,7 @@ describe("next-episode following", () => {
       status: status("episode-1"),
       offsetMs: 0,
       companionStreamIndexRef: { current: 2 },
-      joinedItemIdRef,
+      joinedTargetRef,
       joiningRef,
       fetchStatus: vi.fn(async () => status("episode-3")),
       startAudio,
@@ -128,7 +136,7 @@ describe("next-episode following", () => {
       status: status("episode-2"),
       offsetMs: 0,
       companionStreamIndexRef: { current: 2 },
-      joinedItemIdRef: { current: "episode-1" },
+      joinedTargetRef: { current: status("episode-1") },
       joiningRef: { current: false },
       fetchStatus: vi.fn(async () => status("episode-2")),
       startAudio,
@@ -144,7 +152,7 @@ describe("next-episode following", () => {
   });
 
   it("stops from the ask dialog without starting the next companion track", async () => {
-    const joinedItemIdRef: { current: string | null } = { current: "episode-1" };
+    const joinedTargetRef: { current: SessionStatus | null } = { current: status("episode-1") };
     const startAudio = vi.fn(async () => undefined);
     const leave = vi.fn();
     const props = {
@@ -153,7 +161,7 @@ describe("next-episode following", () => {
       status: status("episode-2"),
       offsetMs: 0,
       companionStreamIndexRef: { current: 2 },
-      joinedItemIdRef,
+      joinedTargetRef,
       joiningRef: { current: false },
       fetchStatus: vi.fn(async () => status("episode-2")),
       startAudio,

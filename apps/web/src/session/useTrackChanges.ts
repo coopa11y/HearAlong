@@ -32,7 +32,10 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
   useEffect(() => () => { operation.current = null; }, []);
 
   async function changeTrack(kind: NonNullable<typeof changingTrack>, streamIndex: number) {
-    const target = statusRef.current;
+    // The stream index belongs to the options rendered for this target, not a
+    // later status sample that might have arrived before React committed it.
+    const target = status;
+    if (!samePlaybackTarget(statusRef.current, target)) return;
     if (joiningRef.current || !target.sessionId || !target.nowPlaying || (kind === "TV" && !canControl)) return;
     setTrackError(null);
     if (kind === "headphone" && !joined) { chooseCompanionStream(streamIndex); return; }
@@ -51,7 +54,8 @@ export function useTrackChanges({ session, audio, canControl, offsetMs, setTrack
     setChangingTrack(kind);
     try {
       if (kind === "TV") {
-        await prepareTelevisionAudio(target.sessionId, streamIndex);
+        if (!target.playbackTarget) throw new Error("Refresh playback before choosing a TV track.");
+        await prepareTelevisionAudio(target.sessionId, { streamIndex, playbackTarget: target.playbackTarget });
         const confirmed = await waitForPlaybackState(target, next => next.televisionAudio.selectedIndex === streamIndex, fetchStatus, active);
         if (!confirmed && active()) setTrackError("The TV did not confirm that track. Check the TV audio or try again.");
       } else {

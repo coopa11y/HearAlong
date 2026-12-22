@@ -1,10 +1,55 @@
 import { test, expect } from "./fixture.js";
 
+for (const width of [1280, 390]) {
+  test(`leaving Library protects unsaved and pending edits at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const fixture = await (await page.request.get("/api/setup/status")).json();
+    fixture.draft.library.refreshIntervalMinutes = 360;
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    await page.route("**/api/setup/status", route => route.fulfill({ json: fixture }));
+    await page.route("**/api/setup/library", async route => {
+      await held;
+      fixture.draft.library.refreshIntervalMinutes = 60;
+      await route.fulfill({ json: fixture });
+    });
+    await page.goto("/?settingsTab=library#settings");
+    const schedule = page.getByLabel("Automatic refresh");
+    const close = page.getByRole("button", { name: "Close settings" });
+    await schedule.selectOption("60");
+    await close.click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(close).toBeFocused();
+    await expect(schedule).toHaveValue("60");
+    try {
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
+      await close.click();
+      await expect(page.getByRole("dialog", { name: "Save in progress" })).toBeVisible();
+      await page.keyboard.press("Escape");
+    } finally {
+      finish();
+    }
+    await expect(page.getByText("Refresh schedule saved for all servers.")).toBeVisible();
+    await close.click();
+    await expect(schedule).toHaveCount(0);
+    await page.goBack();
+    await expect(schedule).toHaveValue("60");
+    await schedule.selectOption("1440");
+    await page.goForward();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+    await expect(schedule).toHaveCount(0);
+  });
+}
+
 test("Library keeps a newer draft while saving and resets to the actual acknowledgement", async ({ page }) => {
   const fixture = await (await page.request.get("/api/setup/status")).json();
   const requests: number[] = [];
   let release!: () => void;
-  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const delayed = new Promise<void>(resolve => {
+    release = resolve;
+  });
   await page.route("**/api/setup/status", route => route.fulfill({ json: fixture }));
   await page.route("**/api/setup/library", async route => {
     const { refreshIntervalMinutes } = route.request().postDataJSON();
@@ -90,8 +135,13 @@ test("fast tab changes land on the selected panel and keep account columns align
   await expect(panel).toBeVisible();
   const rows = panel.getByRole("listitem");
   await expect(rows.first()).toBeVisible();
-  const columns = await rows.evaluateAll(items => items.map(row =>
-    Array.from(row.children).slice(0, 4).map(field => Math.round(field.getBoundingClientRect().left))));
+  const columns = await rows.evaluateAll(items =>
+    items.map(row =>
+      Array.from(row.children)
+        .slice(0, 4)
+        .map(field => Math.round(field.getBoundingClientRect().left)),
+    ),
+  );
   expect(columns.length).toBeGreaterThan(1);
   for (const row of columns) expect(row).toEqual(columns[0]);
   await page.keyboard.press("Tab");

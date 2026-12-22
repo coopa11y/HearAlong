@@ -1,14 +1,13 @@
 import { useContext, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { isMediaProvider, mediaProviderName, mediaProviders, type MediaConnectionResult, type MediaProvider, type SetupStatus } from "@hearalong/shared";
-import { setupApi } from "../api/setupApi.js";
+import { setupApi, SetupRequestError } from "../api/setupApi.js";
 import { useDraftGuard } from "./useDraftGuard.js";
-import { DraftPrompt } from "./SettingsDialog.js";
+import { DraftPrompt, SettingsDialog } from "./SettingsDialog.js";
 import { SetupActions, StepError } from "./SetupShell.js";
 import { SettingsFormContext } from "./SettingsFormContext.js";
 import { PendingButton } from "../components/PendingButton.js";
 
-export function EmbyStep({ initialUrl, initialServerName, initialProvider, initialIdentity, onComplete, add = false, serverId }: {
-  initialIdentity?: string | undefined;
+export function EmbyStep({ initialUrl, initialServerName, initialProvider, onComplete, add = false, serverId }: {
   initialProvider?: MediaProvider | undefined;
   initialUrl: string;
   initialServerName: string;
@@ -20,6 +19,7 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
   const [url, setUrl] = useState(initialUrl);
   const urlHelpId = useId();
   const keyHelpId = useId();
+  const replacementWarningId = useId();
   const [provider, setProvider] = useState<MediaProvider>(initialProvider ?? "emby");
   const providerName = mediaProviderName(provider);
   const connectionChanged = provider !== (initialProvider ?? "emby") || url.replace(/\/$/, "") !== initialUrl;
@@ -31,6 +31,8 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
   const [operation, setOperation] = useState<"test" | "save">();
   const busy = Boolean(operation);
   const [saved, setSaved] = useState(false);
+  const [replaced, setReplaced] = useState(false);
+  const [replacement, setReplacement] = useState<{ message: string; confirmation: string }>();
   const draftRevision = useRef(0);
   const revealResult = useRef(false);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -42,6 +44,7 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
       setApiKey("");
       setConnection(null);
       setError(null);
+      setReplacement(undefined);
     }
   }, [active]);
   useLayoutEffect(() => {
@@ -53,6 +56,7 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
   function draftChanged() {
     draftRevision.current++;
     setSaved(false);
+    setReplacement(undefined);
     setConnection(null);
     setError(null);
     revealResult.current = false;
@@ -84,31 +88,29 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
     event.preventDefault();
     if (busy) return;
     const related = event.currentTarget.closest("dialog")?.querySelector<HTMLElement>("[data-server-drafts]") ?? null;
-    if (connectionChanged || related?.querySelector('[data-settings-draft="saving"]')) {
-      edits.guard(related, () => void commit(), "Changing servers replaces unsaved profile and folder edits.");
-    } else void commit(related);
+    if (related?.querySelector('[data-settings-draft="saving"]')) edits.guard(related, () => void commit());
+    else void commit();
   }
 
-  async function commit(related?: HTMLElement | null) {
+  async function commit(replacementConfirmation?: string) {
+    const revision = draftRevision.current;
+    setReplacement(undefined);
     setOperation("save");
     setError(null);
     setSaved(false);
     try {
-      // A different credential can reach an entirely different server behind the same URL.
-      if (apiKey && related?.querySelector('[data-settings-draft="dirty"]')) {
-        const checked = await setupApi.testEmby(url, apiKey, provider, add, serverId);
-        if (!related.isConnected) return;
-        if (!initialIdentity || checked.serverIdentity !== initialIdentity) {
-          edits.guard(related, () => void commit(), "The server identity changed or could not be confirmed. Unsaved profiles and folders may be lost.");
-          return;
-        }
-      }
-      const result = await setupApi.emby(url, apiKey, provider, add, serverId);
+      const result = await setupApi.emby({ url, apiKey, provider, ...(add ? { add } : {}), replacementConfirmation }, serverId);
       setConnection(result.connection);
       setApiKey("");
       setSaved(true);
+      setReplaced(Boolean(replacementConfirmation));
       onComplete(result.status, result.connection);
     } catch (reason) {
+      if (revision !== draftRevision.current) return;
+      if (reason instanceof SetupRequestError && reason.status === 409 && reason.replacementConfirmation) {
+        setReplacement({ message: reason.message, confirmation: reason.replacementConfirmation });
+        return;
+      }
       revealResult.current = true;
       setError(reason instanceof Error ? reason.message : `The ${providerName} connection could not be saved.`);
     } finally {
@@ -120,6 +122,12 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
     <form onSubmit={save} onChange={draftChanged}
       data-settings-draft={operation === "save" ? "saving" : connectionChanged || apiKey ? "dirty" : undefined}>
       <DraftPrompt {...edits} />
+      {replacement ? <SettingsDialog title="Replace media server?" descriptionId={replacementWarningId}
+        onClose={() => setReplacement(undefined)} closeLabel="Keep editing">
+        <p id={replacementWarningId}>{replacement.message}</p>
+        <p>Unsaved profile and folder edits will be lost. After setup, relink listeners in Users and access.</p>
+        <button type="button" className="setup-primary" onClick={() => void commit(replacement.confirmation)}>Replace connection</button>
+      </SettingsDialog> : null}
       {!settings ? <h2>Connect {providerName}</h2> : null}
       <p className="setup-intro">HearAlong uses a dedicated API key to find and control playback.{settings ? " The key field is cleared when you leave this tab." : ""}</p>
       <label className="setup-field"><span>Media server type</span>
@@ -130,7 +138,7 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
           {mediaProviders.map(value => <option key={value} value={value}>{mediaProviderName(value)}</option>)}
         </select>
       </label>
-      {initialServerName && connectionChanged ? <p>Changing servers requires selecting a profile and reviewing paths again. Existing listener grants stay with the original server.</p> : null}
+      {initialServerName && connectionChanged ? <p>Changing the server type or address can remove listener access. HearAlong asks before replacing the connection.</p> : null}
       <label className="setup-field"><span>{providerName} server URL</span><input type="url" inputMode="url" value={url}
         aria-describedby={urlHelpId} readOnly={operation === "save"} onChange={(event) => setUrl(event.target.value)} required /></label>
       <p id={urlHelpId} className="field-hint">Use the URL HearAlong can reach, such as <code>http://{provider}:{provider === "plex" ? 32400 : 8096}</code> on a shared Docker network. Allow the exact origin for private HTTP.</p>
@@ -149,7 +157,9 @@ export function EmbyStep({ initialUrl, initialServerName, initialProvider, initi
           <StepError message={error ? `${error} Check the server address, port, and credential, then try again.` : null} />
         </div>
       </div>
-      <SetupActions busy={busy} working={operation === "save"} saved={saved} />
+      <SetupActions busy={busy} working={operation === "save"} saved={saved} savedMessage={replaced
+        ? "Connection replaced. Set up Profiles and devices and Primary media folders, then relink listeners in Users and access."
+        : "Changes saved."} />
     </form>
   );
 }

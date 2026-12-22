@@ -19,6 +19,7 @@ export function useArrConnectionTransaction() {
     reading.current = request;
     try {
       const result = await setupApi.arrConnections(request.signal);
+      if (!Array.isArray(result?.connections)) throw new Error("Incomplete controller connections.");
       if (request.signal.aborted) return;
       setState(current => reconcileConnectionStatus(current, result));
       return result;

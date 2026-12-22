@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { ITimingObject } from "timing-object";
+import type { SessionStatus } from "@hearalong/shared";
 import { setTimingsrcWithCustomUpdateFunction } from "timingsrc";
 import { clearMediaSession, gentleSyncUpdate } from "./playbackSupport.js";
 
@@ -12,7 +13,7 @@ export function useCompanionAudioResources(offsetMs: number) {
   const disposeSourceRef = useRef<(() => void) | null>(null);
   const failedSegmentRef = useRef(false);
   const recoverSourceRef = useRef<((reason: string) => Promise<void>) | null>(null);
-  const joinedItemIdRef = useRef<string | null>(null);
+  const joinedTargetRef = useRef<SessionStatus | null>(null);
   const lastPausedRef = useRef<boolean | null>(null);
   const lastOffsetRef = useRef(offsetMs);
   const interruptedRef = useRef(false);
@@ -64,10 +65,10 @@ export function useCompanionAudioResources(offsetMs: number) {
       audio.load();
     }
     if (clearSource) {
-      joinedItemIdRef.current = null;
+      joinedTargetRef.current = null;
       clearMediaSession();
     } else if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-  }, [audioGenerationRef, audioRef, detachSynchronization, disposeSourceRef, failedSegmentRef, interruptedRef, joinedItemIdRef, preparationRef, recoveryTimerRef, timingObjectRef]);
+  }, [audioGenerationRef, audioRef, detachSynchronization, disposeSourceRef, failedSegmentRef, interruptedRef, joinedTargetRef, preparationRef, recoveryTimerRef, timingObjectRef]);
 
   const cancelRecovery = useCallback(() => {
     recoveryInFlightRef.current?.abort();
@@ -89,7 +90,7 @@ export function useCompanionAudioResources(offsetMs: number) {
   return {
     audioRef, timingObjectRef, audioGenerationRef, preparationRef,
     disposeSourceRef, failedSegmentRef, recoverSourceRef,
-    joinedItemIdRef, lastPausedRef, lastOffsetRef, interruptedRef,
+    joinedTargetRef, lastPausedRef, lastOffsetRef, interruptedRef,
     recoveryTimerRef, joiningRef,
     driftMs, setDriftMs, progressSampleRef, sourceIndexRef, recoveryInFlightRef,
     resumeRequired, setResumeRequired, announcement, setAnnouncement, recovering, setRecovering,

@@ -11,13 +11,14 @@ function testClock(jump: number, paused: boolean, previousTime: number | null = 
   const state = {
     audioRef: { current: audio }, joined: true,
     progressSampleRef: { current: previousTime },
-    joinedItemIdRef: { current: "item" }, joiningRef: { current: false },
+    joinedTargetRef: { current: { sessionId: "tv", nowPlaying: { id: "item" } } }, joiningRef: { current: false },
     lastOffsetRef: { current: 0 }, lastPausedRef: { current: paused },
     setDriftMs, synchronizePhonePlayback: vi.fn(async () => undefined),
     timingObjectRef: { current: { query: () => ({ position: 30, velocity: paused ? 0 : 1 }), update } },
   } as unknown as ReturnType<typeof useCompanionAudio>;
   const sampledAt = "2026-12-01T12:00:00.000Z";
   const session = {
+    sessionId: "tv",
     nowPlaying: { id: "item", positionMs: (30 + jump) * 1_000, durationMs: 120_000, paused },
     checkedAt: sampledAt,
   } as SessionStatus;

@@ -6,6 +6,7 @@ import { ArrIntegrationSettings } from "../setup/ArrIntegrationSettings.js";
 import { PreparationHealth } from "./PreparationHealth.js";
 import { PreparationIssuesNotice } from "./PreparationIssuesNotice.js";
 import { ServerLibraryActivity } from "./ServerLibraryActivity.js";
+import { SearchScheduleActivity } from "./SearchScheduleActivity.js";
 
 export function ServerActivity({ status, serverId, preparation, retry, navigation, selectServer }: {
   status: SetupStatus;
@@ -37,6 +38,7 @@ export function ServerActivity({ status, serverId, preparation, retry, navigatio
       <PreparationHealth status={preparation} />
       <h3 id="activity-inventory" tabIndex={-1}>Companion inventory and searches</h3>
       <ArrIntegrationSettings view="activity" />
+      {status.account?.role === "admin" ? <SearchScheduleActivity key={status.account.id} owner={status.account.owner} /> : null}
     </section>
     <section className="settings-panel setup-surface" aria-label="About this installation">
       <h2>About this installation</h2><p>HearAlong · Version {__APP_VERSION__}</p>

@@ -53,10 +53,14 @@ function PlaybackContext({ hearAlong, playing }: { hearAlong: HearAlongControlle
 }
 
 export function EmptyPlayback({ hearAlong, noPlaybackGrant = false }: { hearAlong: HearAlongController; noPlaybackGrant?: boolean }) {
+  const heading = noPlaybackGrant ? "No playback access to this server"
+    : hearAlong.status.state === "unavailable" ? "Playback access unavailable"
+    : hearAlong.loading || hearAlong.choosingDevice ? <WorkingLabel>Looking for playback</WorkingLabel>
+    : hearAlong.joined ? "Waiting for playback" : "Nothing is playing";
   return (
     <section className="empty-state" aria-live="polite">
       <HeadphonesIcon />
-      <h1 tabIndex={-1} data-product-view-title>{noPlaybackGrant ? "No playback access to this server" : hearAlong.loading || hearAlong.choosingDevice ? <WorkingLabel>Looking for playback</WorkingLabel> : hearAlong.joined ? "Waiting for playback" : "Nothing is playing"}</h1>
+      <h1 tabIndex={-1} data-product-view-title>{heading}</h1>
       <p>{mediaProviderName(hearAlong.status.provider)}{hearAlong.status.deviceName ? ` · ${hearAlong.status.deviceName}` : ""}</p>
       <p>{noPlaybackGrant ? "Ask a HearAlong administrator to link a media-server profile or shared playback device for your account." : hearAlong.status.companionAudio.reason}</p>
       {hearAlong.joined || hearAlong.connecting ? <button type="button" className="primary-action stop-audio" onClick={hearAlong.leave}>
@@ -77,6 +81,18 @@ function TvPlaybackButton({ paused, toggle }: { paused: boolean; toggle: () => P
   return <PendingButton className="secondary-action" pending={Boolean(command)} icon={resuming ? <PlayIcon /> : <PauseIcon />}
     pendingLabel={resuming ? "Resuming TV…" : "Pausing TV…"}
     onClick={() => void send()}>{resuming ? "Resume TV" : "Pause TV"}</PendingButton>;
+}
+
+function ConnectionIndicators({ hearAlong }: { hearAlong: HearAlongController }) {
+  const syncLabel = Math.abs(hearAlong.driftMs) <= SYNC_TOLERANCE_MS && !hearAlong.recovering && !hearAlong.resumeRequired
+    ? "In sync" : "Adjusting synchronization";
+  const suspended = hearAlong.listeningState === "suspended";
+  return <>
+    <p className="connection-state" role="status">{hearAlong.unconfirmed ? <WorkingLabel>Reconnecting to TV</WorkingLabel>
+      : suspended ? listeningLabels.suspended : hearAlong.resumeRequired ? null : hearAlong.transitioning || hearAlong.changingTrack === "headphone"
+        ? <WorkingLabel>Connecting headphones…</WorkingLabel> : "Companion audio connected"}</p>
+    {!hearAlong.unconfirmed && !hearAlong.resumeRequired && !hearAlong.transitioning && !suspended ? <p className="sync-state">{syncLabel}</p> : null}
+  </>;
 }
 
 function PlaybackAction({ hearAlong, playing }: { hearAlong: HearAlongController; playing: PlayingItem }) {
@@ -113,15 +129,9 @@ function PlaybackAction({ hearAlong, playing }: { hearAlong: HearAlongController
     );
   }
 
-  const syncLabel = Math.abs(hearAlong.driftMs) <= SYNC_TOLERANCE_MS && !hearAlong.recovering && !hearAlong.resumeRequired
-    ? "In sync" : "Adjusting synchronization";
-  const suspended = hearAlong.listeningState === "suspended";
   return (
     <section className="listening-state">
-      <p className="connection-state" role="status">{hearAlong.unconfirmed ? <WorkingLabel>Reconnecting to TV</WorkingLabel>
-        : suspended ? listeningLabels.suspended : hearAlong.resumeRequired ? null : hearAlong.transitioning || hearAlong.changingTrack === "headphone"
-          ? <WorkingLabel>Connecting headphones…</WorkingLabel> : "Companion audio connected"}</p>
-      {!hearAlong.unconfirmed && !hearAlong.resumeRequired && !hearAlong.transitioning && !suspended ? <p className="sync-state">{syncLabel}</p> : null}
+      <ConnectionIndicators hearAlong={hearAlong} />
       <button ref={stopButton} className="primary-action stop-audio" type="button" onClick={(event) => {
         focusAfter.current = document.activeElement === event.currentTarget ? "join" : null;
         hearAlong.leave();

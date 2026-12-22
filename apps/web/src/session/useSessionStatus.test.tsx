@@ -42,6 +42,21 @@ describe("useSessionStatus", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps a disabled-profile notice after device selection and clears it on restored access", async () => {
+    const reason = "Your linked Jellyfin profile is disabled. Ask an administrator to re-enable it.";
+    const disabled = { ...baseStatus, state: "unavailable", availableSessions: [], companionAudio: { ...baseStatus.companionAudio, reason } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(disabled))
+      .mockResolvedValueOnce(Response.json({ ...baseStatus, sessionId: "current" })));
+    const { result } = renderHook(() => useSessionStatus("listener"));
+    act(() => { result.current.chooseSession("current"); });
+    await act(async () => { await result.current.fetchStatus(); });
+    expect(result.current.accessLost).toBe(true);
+    expect(result.current.status.companionAudio.reason).toBe(reason);
+    await act(async () => { await result.current.fetchStatus(); });
+    expect(result.current.accessLost).toBe(false);
+    expect(result.current.status.sessionId).toBe("current");
+  });
+
   it("replaces a stale saved session after preserving a short episode-transition gap", async () => {
     localStorage.setItem("hearalong-session-id", "stale");
     const requests: string[] = [];
@@ -74,13 +89,14 @@ describe("useSessionStatus", () => {
 
   it("uses the preferred headphone track on join and the next title without changing the television", async () => {
     let id = "first";
+    let playbackTarget = "first-cut";
     const companionAudio = { available: true, reason: null, streamIndex: 2, streamTitle: "English description", streams: [
       { index: 2, label: "English description", language: "en", audioDescription: true },
       { index: 3, label: "Spanish", language: "es", audioDescription: false },
       { index: 4, label: "Mexican Spanish description", language: "es-mx", audioDescription: true },
     ] };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-      ...baseStatus, sessionId: "current", state: "ready",
+      ...baseStatus, sessionId: "current", state: "ready", playbackTarget,
       nowPlaying: { id, title: id, positionMs: 1_000, durationMs: 60_000, paused: true },
       televisionAudio: { selectedIndex: 1, streams: [] }, companionAudio,
     })));
@@ -96,6 +112,10 @@ describe("useSessionStatus", () => {
     act(() => { result.current.chooseCompanionStream(3); });
     rerender({ language: "es" });
     act(() => { expect(result.current.companionForJoin()).toBe(3); });
+    playbackTarget = "alternate-cut";
+    await act(async () => { await result.current.fetchStatus(); });
+    expect(result.current.selectedCompanionStreamIndex).toBe(4);
+    act(() => { result.current.chooseCompanionStream(3); });
     id = "next";
     await act(async () => { await result.current.fetchStatus(); });
     expect(result.current.selectedCompanionStreamIndex).toBe(4);

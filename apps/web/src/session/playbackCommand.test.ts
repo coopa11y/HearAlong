@@ -6,6 +6,13 @@ const status = (sessionId: string, itemId: string, paused: boolean) =>
   ({ sessionId, nowPlaying: { id: itemId, paused } }) as SessionStatus;
 
 describe("playback command confirmation", () => {
+  it("rejects a different edition even if the item and session match", async () => {
+    const target = { ...status("tv", "title", false), playbackTarget: "original" };
+    const fetch = vi.fn().mockResolvedValue({ ...target, playbackTarget: "extended" });
+    expect(await waitForPlaybackState(target, false, fetch, () => true)).toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("checks the reported television track, including ignored commands (ignored=%s)", async ignored => {
     const target = status("tv", "episode", false);
     const fetch = vi.fn(async () => ({ ...target, televisionAudio: { streams: [], selectedIndex: ignored ? 1 : 3 } }));

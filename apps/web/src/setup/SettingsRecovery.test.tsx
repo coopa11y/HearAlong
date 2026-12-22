@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ManagedAccount } from "@hearalong/shared";
-import { setupApi } from "../api/setupApi.js";
+import { setupApi, SetupRequestError } from "../api/setupApi.js";
 import { connection, renderSettings, status } from "./settingsTestSupport.js";
 import { AccessStep } from "./AccessStep.js";
 import { ArrIntegrationSettings } from "./ArrIntegrationSettings.js";
@@ -139,7 +139,6 @@ it("retries ending rules and protects a newer edit on save, Escape and Done", as
 it("retains related drafts on a credential refresh and asks before changing the server", async () => {
   const same = { ...status, draft: { ...status.draft, emby: { ...status.draft.emby, serverIdentity: "A" } } };
   const options = vi.spyOn(setupApi, "options").mockResolvedValue(connection);
-  const check = vi.spyOn(setupApi, "testEmby").mockResolvedValue({ ...connection, serverIdentity: "A" });
   const save = vi.spyOn(setupApi, "emby").mockResolvedValue({ status: same, connection });
   renderSettings("media", vi.fn(), same);
   const path = await screen.findByLabelText("Same folder inside HearAlong");
@@ -155,12 +154,22 @@ it("retains related drafts on a credential refresh and asks before changing the 
   await waitFor(() => expect(options).toHaveBeenCalledTimes(2));
   expect(path).toHaveValue("/draft");
   expect(permission).not.toBeChecked();
-  check.mockResolvedValue({ ...connection, serverIdentity: "B" });
+  const challenge = new SetupRequestError("Replacing this connection removes listener access.", 409, "replacement-id");
+  save.mockRejectedValueOnce(challenge).mockRejectedValueOnce(challenge);
   fireEvent.change(key, { target: { value: "synthetic-other" } });
   fireEvent.click(submit);
-  fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
-  expect(save).toHaveBeenCalledOnce();
+  const confirm = await screen.findByRole("dialog", { name: "Replace media server?" });
+  expect(confirm).toHaveAccessibleDescription(/removes listener access/);
+  expect(confirm).toHaveTextContent(/relink listeners in Users and access/);
+  expect(button("Keep editing")).toHaveFocus();
+  fireEvent.click(button("Keep editing"));
+  expect(save).toHaveBeenCalledTimes(2);
   expect(path).toHaveValue("/draft");
+  expect(key).toHaveValue("synthetic-other");
+  fireEvent.click(submit);
+  fireEvent.click(await screen.findByRole("button", { name: "Replace connection" }));
+  expect(await screen.findByText(/Connection replaced\./)).toBeVisible();
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ replacementConfirmation: "replacement-id" }), undefined);
 });
 
 it("does not move the user away from another control when a history clear finishes", async () => {
