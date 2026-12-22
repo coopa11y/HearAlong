@@ -46,11 +46,17 @@ The app requests probing and browser-audio conversion over a private Unix socket
 
 When the media server provides a duration, the browser receives a seekable HLS playlist that does not require encoding any media to build. HearAlong encodes only the roughly ten-second pieces the browser requests and keeps up to 128 recent pieces within a 24 MiB in-memory cache shared by listeners. Each request still checks playback access. Browsers or sources that cannot use segmented playback fall back to the existing seekable M4A file and bounded on-disk cache. Neither path preconverts the library.
 
+Each headphone track has an opaque file generation. The app pins that generation in playlist and direct audio URLs; segment links also bind the selected file, track and receiver timeline. Direct HTTP clients resuming a file must use the selected track's `generation` parameter or send the original response's `ETag` in `If-Range`. A different file at the same path requires a new join. This check does not replace account and playback authorization.
+
 Update the HearAlong app and decoder together. An older decoder cannot generate these segments, so the app will fall back to converting the full track.
 
 ### Media automation
 
-The optional controller can inventory existing or newly eligible monitored media using two independent, read-only opt-ins. Neither calls the search path. An operator can separately opt in to request one manual missing-companion search at a time. Sonarr and Radarr retain release selection, download, and import. The controller records the reservation before submission, verifies the imported pair, and exposes only the pair's relative paths on a read-only worker mount. It can resume the handoff without repeating the search. Blocklisting, replacement, and source retirement aren't part of the integration.
+The optional controller inventories existing or newly eligible monitored media through two independent, read-only opt-ins. Neither starts a search. Administrators can request a single title or authorize [scheduled searches](../arr-integration.md#7-scheduled-searches) separately. Sonarr and Radarr select releases and manage downloads and imports. Blocklisting, replacement and source retirement are outside this integration.
+
+The app and controller share a SQLite request database. The app checks the administrator session, schedule revision and current connection identities before committing an enabled schedule. The controller stores progress, limits and retry history there. It rechecks the policy and live eligibility before dispatch. A changed pair cannot inherit approval.
+
+Manual and scheduled commands use the same submission path and durable reservation in the separate search journal. The controller verifies the imported pair and publishes relative paths for the networkless worker through a read-only mount. It can resume the handoff without repeating the search. Only positive evidence of a missed scheduled search can permit a later retry. An interrupted or uncertain submission stays protected.
 
 ## Data ownership
 
@@ -67,6 +73,8 @@ The browser receives a revocable HearAlong session cookie. Settings does not ret
 Emby and Jellyfin listener Browse fetches permission-scoped IDs in bounded pages. A server with smaller responses can return more IDs per request; large payloads and providers with tighter limits fall back to smaller pages. HearAlong remembers only the page-size hint, never a completed permission decision, and discards a multi-page result if the profile policy changed during the read.
 
 Only the optional Arr controller receives Arr key files and joins the Arr network. The preparation worker has no network or credentials. It reads the controller's import handoff from a read-only mount. Neither service exposes a public HTTP endpoint.
+
+[Catalog sync](../arr-integration.md#6-sync-a-companion-catalog) has its own deployment switch and per-pair policy. The app writes the selected scopes, binding pin and quality profile to the policy volume. The controller checks current credentials, storage markers and profile choices, journals each intent in SQLite and writes only companion titles or single-title monitoring flags. Inventory and search permissions do not grant catalog writes.
 
 HearAlong is designed for a trusted household network with authenticated HTTPS for remote access. It is not a multi-tenant or anonymous streaming service.
 

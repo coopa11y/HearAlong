@@ -111,7 +111,7 @@ HearAlong path:  /media/movies/Example (2026)/Example.mkv
 
 The mapping is therefore `/library/movies` to `/media/movies`. Mount the host directory at `/media/movies:ro` in Compose. Do not map a parent directory more broadly than needed.
 
-For separate companion copies, the default Compose worker pairs exact relative paths and filenames across `MEDIA_PATH` and `COMPANION_MEDIA_PATH`. For example, put the two versions of `Movie/Movie.mkv` in the two respective directories. In **Primary media folders**, set **Prepared audio subfolder** for the default mapping to `Media` so it matches the worker's output group. HearAlong verifies the track and alignment before publishing audio. This mode does not replace or delete either media file and needs no Arr accounts.
+For separate companion copies, the default Compose worker pairs exact relative paths and filenames across `MEDIA_PATH` and `COMPANION_MEDIA_PATH`. For example, put the two versions of `Movie/Movie.mkv` in the two respective directories. On first setup, if your primary server reports `/library` instead of `/media`, set `PROVIDER_MEDIA_PATH=/library` in the Compose project’s `.env` and map `/library` to `/media` in **Primary media folders**. Set **Prepared audio subfolder** to `Media`. See [path mapping examples](reference/configuration.md#path-mapping-environment-variables) for nested folders and additional servers. HearAlong verifies the track and alignment before publishing audio. This mode does not replace or delete either media file and needs no Arr accounts.
 
 ## Verify the installation
 

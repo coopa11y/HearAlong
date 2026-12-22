@@ -12,6 +12,8 @@ This guide is for listeners. Server setup and Docker access are not required.
 
 HearAlong follows an approved playback session. Joining does not start or pause the TV, change its audio track, or update its watch progress. Headphone audio stays joined while you open Browse or Settings on the same media server. Listeners can join but cannot control the TV.
 
+If you see **Playback access unavailable**, check [whether your linked profile is disabled](troubleshooting.md#playback-access-unavailable-linked-profile-is-disabled). If you're an administrator and the TV stops responding to **Pause TV** or **Resume TV**, see [The TV command timed out](troubleshooting.md#the-tv-command-timed-out).
+
 ## Add HearAlong to your phone
 
 You can keep using HearAlong in your browser or add it to your Home Screen as a web app. Open the same HTTPS address supplied by your server owner. No app-store download is needed. Use the browser menu to install; HearAlong does not prompt you when you open the page.
@@ -29,6 +31,8 @@ Open **Audio options** when you need to inspect or change tracks:
 - **Headphone audio** controls which track plays on this device.
 
 The labels come from the media file. A companion track can be any selectable audio stream, including another language, commentary, or audio description. Audio description is a track property, not a language: the same language can have both a regular track and a described track.
+
+If the TV switches to a different cut of the same movie, join the new version again. If the next episode starts during a track change, reopen **Audio options** to check the tracks available on that episode.
 
 ### Play audio description through headphones
 
@@ -51,9 +55,19 @@ Open **Filters** to narrow the catalog by:
 - companion language or availability (**Missing companion audio** includes only titles checked and confirmed missing, not scans in progress, errors, or tracks needing review)
 - companion track type (audio description or not audio description), independently of language
 
-Television is grouped by series and season when the media server identifies the series. Otherwise, each episode shows its series name, episode number, and title directly. After adjusting filters, select **Show results** to collapse the controls, announce the result count, and focus the results heading.
+After adjusting filters, select **Show results** to collapse the controls, announce the result count, and focus the results heading.
+
+If the catalog changes while you’re paging through titles, **Show updates** replaces **Load more**. Select it to start at the first page of the updated results with the same search and filters. Focus returns to **Library results**. If your access changes, HearAlong clears the old results immediately.
+
+Scroll down through the cards, or use headings to find a title. On a phone, cards appear in a single column. Expand a series to see its seasons and episodes. If the server can't group an episode, its card includes the series name and episode number when available. Open **All companion tracks** to compare tracks for that title. You can use **Enter** or **Space** on a series or track list to expand or collapse it.
 
 A general language such as Chinese includes its variants; a specific option such as Traditional Chinese only matches that tag. This applies to both primary and companion filters. If a language combination finds nothing, select **Show all languages** to remove the language and companion track type filters while keeping your search and content type. Browse filters do not change your account, library access, or the TV's audio. Select **Use account defaults** to clear the overrides. Listener filters are remembered for that account in the current browser. **Library actions → Copy Browse link** includes the administrator’s current filters, even when they come from account defaults. Search text is excluded unless you select **Include my search text**. An administrator opening the link still sees only their own authorized catalog.
+
+### Movies with multiple editions: find tracks on the same cut
+
+Both tracks must be available on the same cut. For example, English on the theatrical cut and Spanish on the director's cut alone won't match an English/Spanish filter. Browse lists the title once, even if several editions match.
+
+Look below the track name for the matching version and its runtime, such as **Version 2 (102 min 30 sec)**. If several tracks are listed, expand **All companion tracks** to see which version has each one. The TV may list versions in a different order. Choose the cut by runtime on the TV, or compare its audio tracks if the runtime is missing or identical. Then select **Join companion audio** in HearAlong.
 
 ## Playback preferences
 

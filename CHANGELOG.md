@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+You can now keep a companion catalog in step with your primary library and decide separately whether to search for missing files. Both features start off.
+
+### Highlights
+
+- **Catalog sync:** The owner can sync new titles or backfill existing titles for Radarr, Sonarr or both. [Catalog sync](docs/arr-integration.md#6-sync-a-companion-catalog) never requests searches or deletes primary media.
+- **Scheduled searches:** Administrators can set hours, search limits, queue and disk thresholds, and retry rules. [Preview, pause or request a run](docs/arr-integration.md#run-now-pause-and-resume) from Server activity. A paused schedule still shows candidates. Only confirmed misses qualify for another automatic search.
+- **Browse and playback:** Language filters match tracks on the same edition. A change to a file's audio tracks prompts a fresh availability check. HearAlong rechecks the playing edition before applying a remote track change or serving audio.
+- **Faster startup:** Now playing loads first. Browse, My account, Server activity and Settings load when opened. If a page fails to load, you can return to the player without stopping headphone audio.
+- **Review queues:** Move between inventory pages without losing your place. Search buttons explain what is blocking them. Late imports can clear review when the audio is verified, without repeating the search.
+- **Safer setup:** Add either Arr pair first. When reconnecting, you can confirm a fresh inventory for just that pair. Replacing a media server now asks before removing listener access.
+- **Listening:** Browse identifies matching versions by number and runtime when available. Disabled profiles and timed-out TV controls show a next step instead of leaving you waiting.
+- **Settings and Browse:** Plugin switches take effect immediately. Collapsible sections keep pending edits and show schedule limits at a glance. Browse uses a responsive grid and compact phone rows with keyboard-accessible track lists.
+
+### Before you update
+
+- Back up [controller state, policies and search history](docs/administration.md#back-up). Use app and plugin images from the same build.
+- If HearAlong was open during the update, reload it before switching the TV audio track. An older tab cannot identify the current edition safely. HearAlong leaves the TV unchanged until you select the track again.
+- The bundled Companion Engine is now `0.1.0+hearalong.5`. Existing verified tracks do not need to be prepared again just because the package version changed.
+- The owner manages connections, inventory settings and catalog sync. Other administrators can view inventory, request individual searches and manage the schedule. Check [the setup guide](docs/arr-integration.md) before enabling either automation feature.
+
 ## 1.1.0
 
 This release makes it easier to follow a show while you browse, keep your place when the library changes, and tell which settings affect you or everyone on the server.

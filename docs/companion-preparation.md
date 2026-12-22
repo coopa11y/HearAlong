@@ -1,5 +1,7 @@
 # Companion audio preparation
 
+In **Server activity**, choose **View preparation issues**. The total includes every item, with 25 per page. Use **Previous**, **Next** or, on long lists, **Go to page**. If a prepared track is damaged, choose **Retry preparation**. If the source files are missing, restore them and let the worker scan again before retrying. Briefly disconnecting a share does not reset the automatic retry limit for unchanged files.
+
 The optional preparation worker aligns an alternate soundtrack to the primary video, verifies the match, and publishes only the audio. It works with regular audio or audio description in any supported language. It can prepare tracks without internet access when both source files are mounted locally. Media servers and any optional acquisition tools have their own network requirements. The worker does not replace either input or request a different release when alignment fails.
 
 Preparation accepts any three-letter language code, provided the source track is tagged. Look up common codes in the [Library of Congress language code list](https://www.loc.gov/standards/iso639-2/php/English_list.php) and use its ISO 639-2 column. Browse and the worker use one checked-in [language alias table](../packages/shared/src/language-aliases.json) so matching does not drift across browsers and runtimes. Run `node scripts/generate-language-aliases.mjs --check` to verify the table format. Run it with `--check-runtime` in the production Node image to compare with its ICU data, or with no flags in that image to print a replacement for review. The app and worker run [the same language cases](../ops/preparation/language_contract_cases.json). Unknown codes are matched literally; untagged streams are not guessed.
@@ -14,7 +16,7 @@ The preparation service schedules jobs and invokes `hearalong-companion` for ali
 
 By default, `preparation-worker` waits 15 minutes between passes. It discovers pairs from matching relative paths, configured overlays, or verified Arr import handoffs. Path layouts come from `HEARALONG_PREPARATION_MAPPINGS`. A changed source invalidates the remembered pair signature. A private control volume lets the app queue preparation retries without access to the Docker socket.
 
-When customizing the Compose file, use `HEARALONG_PREPARATION_MAPPINGS` and make sure its mounted roots and output groups match your layout. An empty or invalid explicit mapping stops startup instead of scanning default locations.
+When customizing the Compose file, share [the same mapping](reference/configuration.md#path-mapping-environment-variables) across HearAlong, preparation tools, the worker and the Arr controller. An empty or invalid explicit mapping stops startup instead of scanning default locations. If the services disagree on a field or the [prepared-audio volume is full](prepared-audio-storage.md#capacity-and-recovery), check **Admin settings → Diagnostics** before retrying.
 
 A preparation retry asks the networkless worker to process the pair again and does not submit a search. The [optional Arr controller](arr-integration.md) is separate.
 
@@ -36,7 +38,9 @@ docker compose -f compose.example.yaml --profile media-preparation run --rm prep
 
 The worker builds the MIT-licensed [HearAlong Companion Engine](../vendor/companion-engine/UPSTREAM.md) from this checkout. It uses the engine for signal processing and audio rendering. The worker owns discovery, track selection, verification, publication, and retries. The controller does not install the engine. See [Attribution](../ATTRIBUTION.md) for original notices and [the import reference](../ops/preparation/engine-revision.txt) for source provenance.
 
-Build with `docker build -f ops/preparation/Dockerfile -t hearalong-worker:test .`. The worker and Arr controller use CPython 3.15. Engine changes are reviewed in this repository. Keep the engine distribution version, worker [Dockerfile](../ops/preparation/Dockerfile), and hash-locked [runtime](../ops/preparation/wheels-linux-amd64-cp315.lock), [build](../ops/preparation/build-wheels-linux-amd64-cp315.lock) and [test](../ops/preparation/test-wheels-linux-amd64-cp315.lock) dependencies in sync. The final worker image does not install the build or test tools.
+Build with `docker build -f ops/preparation/Dockerfile -t hearalong-worker:test .`. The worker and Arr controller use CPython 3.15. Engine changes are reviewed in this repository. Keep the engine distribution version, worker [Dockerfile](../ops/preparation/Dockerfile), and hash-locked [runtime](../ops/preparation/wheels-linux-amd64-cp315.lock), [build](../ops/preparation/build-wheels-linux-amd64-cp315.lock) and [test](../ops/preparation/test-wheels-linux-amd64-cp315.lock) dependencies in sync.
+
+The worker ships without build tools, test tools or optional debugging charts. Audio processing and JSON reports do not require plotting libraries. A developer using the engine’s debug mode without the optional plotting packages still gets audio and data files, but no PNG charts.
 
 The engine timing harness generates WAV data, applies precisely known cuts and measures the reported time map. No movie, television, music or third-party sample audio is downloaded or committed. Run it from a source checkout; the worker image does not ship development tools.
 
@@ -48,6 +52,14 @@ docker run --rm --network none \
 ```
 
 The regression gate covers a 0.75-second middle cut and a 10-second terminal cut. It verifies content identity, recovered timing points, and maximum error. Generated WAV files are temporary and must not be committed.
+
+To compare standard-track rendering with the former extra file copy, run the optional synthetic 90-minute 5.1 benchmark in the worker image. Allow at least 2 GiB of disposable disk space. It checks the encoded audio digest, layout, timing, title, language and description flag. The timing and peak child-process RSS measurements cover rendering, not analysis or host-wide memory.
+
+```sh
+docker run --rm --network none --memory 4g --entrypoint python \
+  --mount "type=bind,source=$(pwd)/scripts/bench/standard_track.py,target=/standard_track.py,readonly" \
+  hearalong-worker:test /standard_track.py
+```
 
 Preparation jobs follow this order:
 

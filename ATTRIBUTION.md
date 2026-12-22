@@ -12,4 +12,6 @@ HearAlong is an independent implementation. The following projects informed its 
 - [HLS.js](https://github.com/video-dev/hls.js), Apache-2.0: dynamically loaded for segmented companion playback in browsers without native HLS.
 - [TanStack Query](https://github.com/TanStack/query), MIT: loads profiles and folders in the media-server Settings dialog. The React Query and Query Core notice is included in the app image.
 
-HearAlong's own application and worker integration code are licensed under [GPL-3.0-only](LICENSE). The app and worker images include this license and attribution under `/licenses/hearalong/`. Runtime dependencies retain their own licenses and notices. Media files and audio-description tracks are not distributed by HearAlong.
+HearAlong's own application and worker integration code are licensed under [GPL-3.0-only](LICENSE). The app and worker images include this license and attribution under `/licenses/hearalong/`. Runtime dependencies retain their own licenses and notices. Production images do not include library media or companion tracks.
+
+The source tree and engine test image include a [speech fixture](vendor/companion-engine/tests/fixtures/README.md) derived from [Kathleen's CMU Arctic recordings](https://github.com/rhasspy/dataset-voice-kathleen/tree/c51cb971036a127359b43c621f26ca5081eab13e) (CC0 1.0). It is used only for timing checks.

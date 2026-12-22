@@ -6,7 +6,7 @@ Thank you for helping make companion audio easier to use.
 
 Search existing issues and open a focused issue before beginning a large feature, provider integration, new write-capable integration, or major interface redesign. Small fixes and documentation improvements can go directly to a pull request.
 
-Do not include media, audio tracks, credentials, private server addresses, personal library data, or generated test artifacts.
+Do not include library media, companion tracks, credentials, private server addresses, personal library data, or generated test artifacts. Prefer synthetic fixtures. A recorded test sample must have a documented reason, source and redistribution rights, and stay out of production images. See the [timing test fixture](vendor/companion-engine/tests/fixtures/README.md).
 
 ## Development workflow
 
