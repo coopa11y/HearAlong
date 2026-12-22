@@ -14,6 +14,8 @@ import search_journal as journal
 import ui_search_requests as ui
 from test_ready_index import ready_publication
 
+FIXTURE_BINDING = ("v1:" + "a" * 64, "primary", "companion")
+
 
 class UiSearchTests(unittest.TestCase):
     def test_handoff_reuses_the_existing_dispatch_and_import_workflow_once(self):
@@ -65,7 +67,15 @@ class UiSearchTests(unittest.TestCase):
                 clock.return_value += 62
                 ui.tick(lambda _: None)
                 dispatch.assert_called_once()
-                journal.complete(handoff, "tmdb:42", "movie", "movie.mkv", "companion.mkv")
+                journal.complete(
+                    handoff,
+                    "tmdb:42",
+                    "movie",
+                    "movie.mkv",
+                    "companion.mkv",
+                    pin="fixture-pin",
+                    binding=FIXTURE_BINDING,
+                )
                 clock.return_value += 62
                 ui.tick(lambda _: None)
                 self.assertEqual(phase(), "ready")
@@ -235,7 +245,9 @@ class UiSearchTests(unittest.TestCase):
             journal.reserve(state, "tmdb:10", "pin", 14)
             journal.mark_dispatching(state, "tmdb:10")
             journal.acknowledge(state, "tmdb:10", 41)
-            journal.complete(state, "tmdb:10", "movie", "primary.mkv", "alternate.mkv")
+            journal.complete(
+                state, "tmdb:10", "movie", "primary.mkv", "alternate.mkv", pin="pin", binding=FIXTURE_BINDING
+            )
             with (
                 patch.object(ui.search, "JOURNAL_PATH", state),
                 patch.object(ui, "preparation_phase", side_effect=["preparing", "ready", "ready"]),
@@ -256,26 +268,33 @@ class UiSearchTests(unittest.TestCase):
     def test_ready_status_requires_the_imported_pair_generation(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
-            primary, companion = root / "movie.mkv", root / "alternate.mkv"
+            primary, companion = root / "first" / "movie.mkv", root / "second" / "alternate.mkv"
+            roots = []
+            for index, folder in enumerate((primary.parent, companion.parent)):
+                marker = f"hearalong-identity-{index:032x}"
+                (folder / marker).mkdir(parents=True)
+                roots.append(journal.mount_identity(folder, marker))
             audio, receipt = root / "ready.mka", root / "movie.hearalong.json"
             for candidate in (primary, companion, audio):
                 candidate.write_bytes(b"fixture")
             details = ready_publication(primary, companion, audio, "/movies/movie.mkv")
             proof = details.pop("pairGeneration")
-            pair = ("movie", primary.name, companion.name)
+            pair = ("movie", primary.name, companion.name, *roots)
+            mapping = (None, primary.parent, None, None, companion.parent, None, "movie")
             policy = root / "policy.json"
             with (
                 patch.dict(
                     os.environ,
                     {"HEARALONG_WORKER_POLICY_FILE": str(policy), "HEARALONG_PREPARATION_MINIMUM_CONFIDENCE": "0.9"},
                 ),
-                patch.object(ui, "MAPPINGS", [(None, root, None, None, root, None, "movie")]),
+                patch.object(ui, "MAPPINGS", [mapping]),
                 patch.object(ui, "output_paths", return_value=(audio, receipt, None, details["sourcePath"])),
             ):
                 inspect = lambda name: details if name == receipt else None
                 self.assertEqual(ui.preparation_phase(pair, inspect), "preparing")
                 details["pairGeneration"] = proof
                 self.assertEqual(ui.preparation_phase(pair, inspect), "ready")
+                self.assertEqual(ui.preparation_phase((*pair[:-1], "stale"), inspect), "review")
                 policy.write_text(
                     json.dumps(
                         {

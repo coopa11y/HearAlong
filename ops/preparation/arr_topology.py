@@ -12,8 +12,8 @@ from itertools import combinations
 from pathlib import Path, PurePosixPath
 
 from arr_client import ARRS, _request_api, api, api_key, endpoint_address
+from imported_pairs import MARKER
 
-MARKER = re.compile(r"hearalong-identity-[0-9a-f]{32}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 

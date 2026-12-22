@@ -43,14 +43,18 @@ def inventory_options():
     return tuple(os.environ.get(key) == "1" for key in ("HEARALONG_COMPANION_MONITOR", "HEARALONG_COMPANION_BACKFILL"))
 
 
-def publish_connections(state_dir, manifest=MANIFEST):
+def publish_connections(state_dir, manifest=None):
+    from companion_search import MANIFEST_PATH, refresh_imports
+
     destination = state_dir / "arr-connections.json"
     try:
-        bindings = read_manifest_bindings(load_manifest(manifest))
+        bindings = read_manifest_bindings(load_manifest(manifest or MANIFEST_PATH))
     except OSError, ValueError, RuntimeError:
         bindings = {}
         if not destination.exists():
+            refresh_imports({})
             return
+    refresh_imports(bindings)
     payload = {
         "version": 1,
         "connections": [

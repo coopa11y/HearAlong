@@ -6,6 +6,8 @@ import time
 from contextlib import closing
 from hashlib import sha256
 
+from imported_pairs import mount_identity
+
 
 class SearchHeld(RuntimeError):
     """The reservation cannot safely run with the current Arr configuration."""
@@ -138,14 +140,59 @@ def check_binding(path, identity, pin):
     return row[1]
 
 
-def complete(path, identity, kind, primary, companion):
+def import_binding(bindings, roles):
+    # Completed imports follow the physical library, not a particular credential.
+    # Reservations and pending searches still require the stricter binding_pin.
+    primary, companion = roles
+    proof = []
+    for role in (primary, companion):
+        endpoint, _, root, local, marker, _ = bindings[role]
+        proof.append([role, endpoint, root, mount_identity(local, marker)])
+    scope = sha256(json.dumps(proof, separators=(",", ":")).encode()).hexdigest()
+    return "v1:" + scope, proof[0][-1], proof[1][-1]
+
+
+def refresh_import_bindings(path, scopes):
+    if not path.is_file():
+        return
     with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_bindings'").fetchone():
+            return
+        for kind, current in db.execute("SELECT kind,scope FROM import_bindings").fetchall():
+            if current != scopes.get(kind):
+                db.execute("UPDATE import_bindings SET scope=? WHERE kind=?", (scopes.get(kind), kind))
+
+
+def complete(path, identity, kind, primary, companion, *, pin, binding):
+    scope, primary_id, companion_id = binding
+    with closing(connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS import_bindings (kind TEXT PRIMARY KEY, scope TEXT)")
+        db.execute("INSERT OR IGNORE INTO import_bindings VALUES (?, ?)", (kind, scope))
+        if db.execute("SELECT scope FROM import_bindings WHERE kind=?", (kind,)).fetchone() != (scope,):
+            raise SearchHeld("The active library changed during collection. No pair was published.")
+        changed = db.execute(
+            """UPDATE submitted SET handoff='collected'
+               WHERE identity=? AND binding_pin=? AND handoff IN ('pending','held','collected')""",
+            (identity, pin),
+        )
+        if not changed.rowcount:
+            raise SearchHeld("The search reservation changed during collection. No pair was published.")
         db.execute(
             "CREATE TABLE IF NOT EXISTS imported (identity TEXT PRIMARY KEY, kind TEXT, primary_rel TEXT, companion_rel TEXT)"
         )
-        db.execute("INSERT OR REPLACE INTO imported VALUES (?, ?, ?, ?)", (identity, kind, primary, companion))
-        db.execute("UPDATE submitted SET handoff = 'collected' WHERE identity = ?", (identity,))
+        columns = {row[1] for row in db.execute("PRAGMA table_info(imported)")}
+        for name in ("scope", "primary_root", "companion_root"):
+            if name not in columns:
+                # Legacy filenames do not identify their original roots. Never adopt them on migration.
+                db.execute(f"ALTER TABLE imported ADD COLUMN {name} TEXT")
+        db.execute(
+            """INSERT OR REPLACE INTO imported
+               (identity,kind,primary_rel,companion_rel,scope,primary_root,companion_root)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (identity, kind, primary, companion, scope, primary_id, companion_id),
+        )
 
 
 def pending(path, limit=4):

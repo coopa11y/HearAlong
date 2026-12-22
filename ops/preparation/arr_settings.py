@@ -202,8 +202,11 @@ def stage_edit(state_dir, manifest_path, request):
 
 def finish_edit(root, state_dir, manifest_path, edit):
     from arr_inventory import apply_inventory_rebinds, publish_connections
+    from companion_search import refresh_imports
 
-    # The journal survives either write. A failed second write is retryable, not a rejection.
+    # Suspend old handoffs before switching bindings. The edit journal survives
+    # interruption at any write and publish_connections restores matching scopes.
+    refresh_imports({})
     atomic_json(root / "active.json", edit["active"])
     apply_inventory_rebinds(state_dir / "companion-inventory.sqlite", edit["rebinds"], edit.get("fresh"))
     publish_connections(state_dir, manifest_path)
