@@ -18,7 +18,9 @@ it("acknowledges shared alerts for all admins but never reads or changes another
     expect(store.hidden("personal", privateAlert, "first-admin")).toBe(false);
     expect(store.acknowledge("personal", privateAlert, "first-admin")).toBe(true);
     expect(store.hidden("personal", privateAlert, "first-admin")).toBe(true);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });
 
 it("keeps one timestamp for an ongoing issue and distinguishes a resolved-and-reopened issue", () => {
@@ -29,5 +31,7 @@ it("keeps one timestamp for an ongoing issue and distinguishes a resolved-and-re
     expect(state.since("provider:a", true, 200)).toBe(opened);
     expect(state.since("provider:a", false)).toBeNull();
     expect(state.since("provider:a", true, 300)).not.toBe(opened);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });

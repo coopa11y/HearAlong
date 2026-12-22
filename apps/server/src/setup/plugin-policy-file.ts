@@ -15,16 +15,27 @@ const validatePolicy = new Ajv({ strict: true, ownProperties: true }).compile<Pl
 async function inspectPolicy(filename: string) {
   try {
     const data = await readRegularJson<unknown>(filename, pluginJsonLimit);
-    if (validatePolicy(data)) return { kind: "valid", policy: {
-      version: 1, installationId: data.installationId, enabled: { preparation: data.enabled.preparation, arr: data.enabled.arr },
-    } } as const;
+    if (validatePolicy(data))
+      return {
+        kind: "valid",
+        policy: {
+          version: 1,
+          installationId: data.installationId,
+          enabled: { preparation: data.enabled.preparation, arr: data.enabled.arr },
+        },
+      } as const;
     // Only the app may initialize old files without a binding. Workers still
     // deny them, and explicitly invalid bindings must never be repaired here.
     if (data && typeof data === "object" && !Array.isArray(data) && !Object.hasOwn(data, "installationId")) {
       const legacy = { ...data, installationId: "0".repeat(32) };
-      if (validatePolicy(legacy)) return { kind: "legacy", enabled: {
-        preparation: legacy.enabled.preparation, arr: legacy.enabled.arr,
-      } } as const;
+      if (validatePolicy(legacy))
+        return {
+          kind: "legacy",
+          enabled: {
+            preparation: legacy.enabled.preparation,
+            arr: legacy.enabled.arr,
+          },
+        } as const;
     }
     return { kind: "invalid" } as const;
   } catch (error) {
@@ -43,11 +54,14 @@ export async function initializePluginPolicy(): Promise<void> {
   const inspected = await inspectPolicy(filename);
   if (inspected.kind === "valid") return;
   if (inspected.kind === "invalid") throw new Error("Plugin policy is invalid or unreadable.");
-  const policy: PluginPolicy = { version: 1, installationId: randomUUID().replaceAll("-", ""),
-    enabled: inspected.kind === "legacy" ? inspected.enabled : disabledPlugins };
+  const policy: PluginPolicy = {
+    version: 1,
+    installationId: randomUUID().replaceAll("-", ""),
+    enabled: inspected.kind === "legacy" ? inspected.enabled : disabledPlugins,
+  };
   try {
     await atomicText(filename, `${JSON.stringify(policy, null, 2)}\n`, 0o640, undefined, inspected.kind === "missing");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !await readPluginPolicy(filename)) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await readPluginPolicy(filename))) throw error;
   }
 }

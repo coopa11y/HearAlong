@@ -1,5 +1,12 @@
-import { ALL_BROWSE_LANGUAGES, languageBase, languageKey,
-  type CompanionStatus, type LibraryAudioTrack, type LibraryItem, type LibraryMediaType } from "@hearalong/shared";
+import {
+  ALL_BROWSE_LANGUAGES,
+  languageBase,
+  languageKey,
+  type CompanionStatus,
+  type LibraryAudioTrack,
+  type LibraryItem,
+  type LibraryMediaType,
+} from "@hearalong/shared";
 
 export interface CatalogRow {
   id: string;
@@ -24,7 +31,10 @@ export function rowToItem(row: CatalogRow, primaryLanguage: string = ALL_BROWSE_
   const primary = JSON.parse(row.primary_tracks) as LibraryAudioTrack[];
   let companions = JSON.parse(row.companion_tracks) as LibraryAudioTrack[];
   let status = row.companion_status;
-  if (primaryLanguage !== ALL_BROWSE_LANGUAGES && (row.edition_statuses || companions.some(track => track.edition !== undefined))) {
+  if (
+    primaryLanguage !== ALL_BROWSE_LANGUAGES &&
+    (row.edition_statuses || companions.some(track => track.edition !== undefined))
+  ) {
     const normalize = languageKey(primaryLanguage).includes("-") ? languageKey : languageBase;
     const key = normalize(primaryLanguage);
     const allowed = new Set(primary.filter(track => normalize(track.language) === key).map(track => track.edition));

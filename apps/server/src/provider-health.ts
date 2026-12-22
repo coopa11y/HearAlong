@@ -10,10 +10,19 @@ export class ProviderHealth {
     const revision = config.runtimeRevision;
     let health = this.checks.get(key);
     if (!health || revision !== health.revision || health.expires <= Date.now()) {
-      const pending = { revision, expires: Infinity, result: check().then(() => true, () => false) };
-      this.checks.set(key, health = pending);
-      void pending.result.then(() => { pending.expires = Date.now() + 5_000; });
+      const pending = {
+        revision,
+        expires: Infinity,
+        result: check().then(
+          () => true,
+          () => false,
+        ),
+      };
+      this.checks.set(key, (health = pending));
+      void pending.result.then(() => {
+        pending.expires = Date.now() + 5_000;
+      });
     }
-    return await health.result && revision === config.runtimeRevision;
+    return (await health.result) && revision === config.runtimeRevision;
   }
 }

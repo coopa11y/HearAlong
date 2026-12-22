@@ -4,7 +4,9 @@ import aliases from "@hearalong/shared/language-aliases.json" with { type: "json
 
 // Bump the algorithm revision when languageKey or the indexed row projection
 // changes. Alias-table and ICU updates invalidate membership automatically.
-const revision = createHash("sha256").update(JSON.stringify([2, process.versions.icu, aliases])).digest("hex");
+const revision = createHash("sha256")
+  .update(JSON.stringify([2, process.versions.icu, aliases]))
+  .digest("hex");
 type Side = "p" | "c";
 
 function populate(side: Side, trigger = false) {

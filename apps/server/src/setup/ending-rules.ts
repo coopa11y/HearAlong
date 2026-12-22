@@ -13,7 +13,8 @@ const filePath = () => path.resolve(process.env.HEARALONG_ENDING_POLICY_PATH ?? 
 async function readObject(filename: string): Promise<Record<string, unknown>> {
   try {
     const data: unknown = await readRegularJson(filename, 8 * 1024 * 1024);
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid companion ending settings file.");
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw new Error("Invalid companion ending settings file.");
     return data as Record<string, unknown>;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
@@ -34,20 +35,28 @@ function normalize(value: unknown): EndingRule | null {
 async function loadTitles(rules: Record<string, unknown>): Promise<string[]> {
   const state = await readObject(preparationStateFile());
   const records = state.records && typeof state.records === "object" ? Object.keys(state.records) : [];
-  const ready = state.readySignatures && typeof state.readySignatures === "object" ? Object.keys(state.readySignatures) : [];
-  return [...new Set([...Object.keys(rules), ...records, ...ready])].filter((source) => path.posix.isAbsolute(source));
+  const ready =
+    state.readySignatures && typeof state.readySignatures === "object" ? Object.keys(state.readySignatures) : [];
+  return [...new Set([...Object.keys(rules), ...records, ...ready])].filter(source => path.posix.isAbsolute(source));
 }
 
 async function endingRuleTitles(rules: Record<string, unknown>): Promise<EndingRuleTitle[]> {
-  return (await loadTitles(rules)).map((source) => ({
-    id: issueId(source), title: issueTitle(source), rule: normalize(rules[source]),
-  })).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  return (await loadTitles(rules))
+    .map(source => ({
+      id: issueId(source),
+      title: issueTitle(source),
+      rule: normalize(rules[source]),
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
 }
 
 export async function readEndingSettings(): Promise<EndingRuleSettingsState> {
   const rules = await readObject(filePath());
   const fallback = normalize(rules[defaultKey]);
-  return { defaultPercentage: fallback?.mode === "percentage" ? fallback.value : null, titles: await endingRuleTitles(rules) };
+  return {
+    defaultPercentage: fallback?.mode === "percentage" ? fallback.value : null,
+    titles: await endingRuleTitles(rules),
+  };
 }
 
 function validate(value: unknown): number | { seconds: number } | "strict" | null {
@@ -64,17 +73,19 @@ async function writeRule(id: string, value: unknown, guard: () => void): Promise
   const isDefault = id === "default";
   if (!isDefault && !/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid media title.");
   const rule = validate(value);
-  if (isDefault && rule !== null && typeof rule !== "number") throw new Error("The global rule must be a runtime percentage or off.");
+  if (isDefault && rule !== null && typeof rule !== "number")
+    throw new Error("The global rule must be a runtime percentage or off.");
   const filename = filePath();
   const directory = path.dirname(filename);
   const info = await lstat(directory);
-  const privateOnPosix = process.platform === "win32" || (await realpath(directory) === directory &&
-    info.uid === process.getuid?.() && !(info.mode & 0o022));
+  const privateOnPosix =
+    process.platform === "win32" ||
+    ((await realpath(directory)) === directory && info.uid === process.getuid?.() && !(info.mode & 0o022));
   if (!info.isDirectory() || !privateOnPosix) {
     throw new Error("Ending policies need an app-owned directory that is not writable by workers.");
   }
   const rules = await readObject(filename);
-  const source = isDefault ? defaultKey : (await loadTitles(rules)).find((candidate) => issueId(candidate) === id);
+  const source = isDefault ? defaultKey : (await loadTitles(rules)).find(candidate => issueId(candidate) === id);
   if (!source) throw new Error("This title is no longer available in companion preparation.");
   if (rule === null) delete rules[source];
   else rules[source] = rule;

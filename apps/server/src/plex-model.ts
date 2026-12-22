@@ -2,19 +2,39 @@ import type { EmbyItem, EmbyMediaSource, EmbyMediaStream, EmbySession } from "./
 
 export const plexCatalogProfile = "plex-token-library";
 export interface PlexClient {
-  machineIdentifier?: string; name?: string; title?: string; protocolCapabilities?: string;
+  machineIdentifier?: string;
+  name?: string;
+  title?: string;
+  protocolCapabilities?: string;
 }
 interface PlexStream {
-  id?: number | string; index?: number; streamType?: number; languageCode?: string; title?: string;
-  displayTitle?: string; extendedDisplayTitle?: string; visualImpaired?: boolean; selected?: boolean | number;
+  id?: number | string;
+  index?: number;
+  streamType?: number;
+  languageCode?: string;
+  title?: string;
+  displayTitle?: string;
+  extendedDisplayTitle?: string;
+  visualImpaired?: boolean;
+  selected?: boolean | number;
 }
 interface PlexMedia {
-  id?: number | string; duration?: number; selected?: boolean | number;
+  id?: number | string;
+  duration?: number;
+  selected?: boolean | number;
   Part?: Array<{ id?: number | string; file?: string; duration?: number; Stream?: PlexStream[] }>;
 }
 export interface PlexMetadata {
-  ratingKey?: string; type?: string; title?: string; grandparentTitle?: string; grandparentRatingKey?: string;
-  index?: number; parentIndex?: number; duration?: number; viewOffset?: number; sessionKey?: string;
+  ratingKey?: string;
+  type?: string;
+  title?: string;
+  grandparentTitle?: string;
+  grandparentRatingKey?: string;
+  index?: number;
+  parentIndex?: number;
+  duration?: number;
+  viewOffset?: number;
+  sessionKey?: string;
   Media?: PlexMedia[];
   Session?: { id?: string };
   User?: { id?: number | string };
@@ -25,17 +45,29 @@ export const plexId = (value: unknown): string | undefined => {
   const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
   return typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? id : undefined;
 };
-const ticks = (ms: unknown) => typeof ms === "number" && Number.isSafeInteger(ms) &&
-  ms >= 0 && ms <= Number.MAX_SAFE_INTEGER / 10_000 ? ms * 10_000 : undefined;
+const ticks = (ms: unknown) =>
+  typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 0 && ms <= Number.MAX_SAFE_INTEGER / 10_000
+    ? ms * 10_000
+    : undefined;
 const selected = (value: unknown) => value === true || value === 1;
-const rows = <T>(value: T[] | undefined) => Array.isArray(value) ? value.filter(Boolean) : [];
-const value = <K extends string, T>(key: K, field: T | undefined): Partial<Record<K, T>> => field === undefined ? {} : { [key]: field } as Record<K, T>;
+const rows = <T>(value: T[] | undefined) => (Array.isArray(value) ? value.filter(Boolean) : []);
+const value = <K extends string, T>(key: K, field: T | undefined): Partial<Record<K, T>> =>
+  field === undefined ? {} : ({ [key]: field } as Record<K, T>);
 
 function plexTrack(row: PlexStream): EmbyMediaStream[] {
-  if (row.streamType !== 2 || typeof row.index !== "number" || !Number.isSafeInteger(row.index) || row.index < 0) return [];
-  return [{ Index: row.index, Type: "Audio", ...value("Language", row.languageCode), ...value("Title", row.title),
-    ...value("DisplayTitle", row.extendedDisplayTitle ?? row.displayTitle),
-    ...value("ProviderStreamId", plexId(row.id)), IsVisualImpaired: selected(row.visualImpaired) }];
+  if (row.streamType !== 2 || typeof row.index !== "number" || !Number.isSafeInteger(row.index) || row.index < 0)
+    return [];
+  return [
+    {
+      Index: row.index,
+      Type: "Audio",
+      ...value("Language", row.languageCode),
+      ...value("Title", row.title),
+      ...value("DisplayTitle", row.extendedDisplayTitle ?? row.displayTitle),
+      ...value("ProviderStreamId", plexId(row.id)),
+      IsVisualImpaired: selected(row.visualImpaired),
+    },
+  ];
 }
 
 function plexSource(media: PlexMedia, reportedDuration?: number): EmbyMediaSource | undefined {
@@ -47,7 +79,10 @@ function plexSource(media: PlexMedia, reportedDuration?: number): EmbyMediaSourc
   const streams = rows(part.Stream);
   const selectedTracks = streams.filter(stream => selected(stream.selected)).flatMap(plexTrack);
   const audioStreams = streams.flatMap(plexTrack);
-  return { Id: id, Path: part.file, ...value("RunTimeTicks", ticks(part.duration ?? media.duration ?? reportedDuration)),
+  return {
+    Id: id,
+    Path: part.file,
+    ...value("RunTimeTicks", ticks(part.duration ?? media.duration ?? reportedDuration)),
     ...value("DefaultAudioStreamIndex", selectedTracks.length === 1 ? selectedTracks[0]?.Index : undefined),
     MediaStreams: new Set(audioStreams.map(stream => stream.Index)).size === audioStreams.length ? audioStreams : [],
   };
@@ -61,16 +96,27 @@ export function plexItem(row: PlexMetadata): EmbyItem | undefined {
     return source ? [source] : [];
   });
   return {
-    Id: id, Type: row.type === "movie" ? "Movie" : "Episode", ...value("Name", row.title),
-    ...value("SeriesName", row.grandparentTitle), ...value("SeriesId", plexId(row.grandparentRatingKey)),
-    ...value("IndexNumber", row.index), ...value("ParentIndexNumber", row.parentIndex),
-    ...value("RunTimeTicks", ticks(row.duration)), MediaSources: sources,
+    Id: id,
+    Type: row.type === "movie" ? "Movie" : "Episode",
+    ...value("Name", row.title),
+    ...value("SeriesName", row.grandparentTitle),
+    ...value("SeriesId", plexId(row.grandparentRatingKey)),
+    ...value("IndexNumber", row.index),
+    ...value("ParentIndexNumber", row.parentIndex),
+    ...value("RunTimeTicks", ticks(row.duration)),
+    MediaSources: sources,
     ...value("Path", sources.length === 1 ? sources[0]?.Path : undefined),
   };
 }
 
 export function plexClientCanControl(row: PlexClient | undefined): boolean {
-  return typeof row?.protocolCapabilities === "string" && row.protocolCapabilities.split(",").map(value => value.trim()).includes("playback");
+  return (
+    typeof row?.protocolCapabilities === "string" &&
+    row.protocolCapabilities
+      .split(",")
+      .map(value => value.trim())
+      .includes("playback")
+  );
 }
 
 function playingEdition(row: PlexMetadata): EmbyMediaSource | undefined {
@@ -89,12 +135,21 @@ export function plexSession(row: PlexMetadata, clients: ReadonlyMap<string, Plex
   const edition = playingEdition(row);
   const control = Boolean(device && plexClientCanControl(clients.get(device)));
   return {
-    Id: id, ...value("UserId", plexId(row.User?.id)), ...value("DeviceId", device), ...value("DeviceName", row.Player?.title), ...value("Client", row.Player?.product),
+    Id: id,
+    ...value("UserId", plexId(row.User?.id)),
+    ...value("DeviceId", device),
+    ...value("DeviceName", row.Player?.title),
+    ...value("Client", row.Player?.product),
     SupportsRemoteControl: control,
-    SupportedCommands: control && edition?.MediaStreams?.some(track => track.ProviderStreamId) ? ["SetAudioStreamIndex"] : [],
+    SupportedCommands:
+      control && edition?.MediaStreams?.some(track => track.ProviderStreamId) ? ["SetAudioStreamIndex"] : [],
     // No catalog fallback: its first file might not be the currently playing version.
     NowPlayingItem: { ...item, MediaSources: edition ? [edition] : [], ...value("Path", edition?.Path ?? "") },
-    PlayState: { PositionTicks: position, IsPaused: state !== "playing",
-      ...value("MediaSourceId", edition?.Id), ...value("AudioStreamIndex", edition?.DefaultAudioStreamIndex) },
+    PlayState: {
+      PositionTicks: position,
+      IsPaused: state !== "playing",
+      ...value("MediaSourceId", edition?.Id),
+      ...value("AudioStreamIndex", edition?.DefaultAudioStreamIndex),
+    },
   };
 }

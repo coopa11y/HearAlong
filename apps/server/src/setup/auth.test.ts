@@ -26,7 +26,11 @@ async function store(): Promise<SetupStore> {
 }
 
 function request(cookie?: string): FastifyRequest {
-  return { headers: cookie ? { cookie, "x-forwarded-proto": "https" } : { "x-forwarded-proto": "https" }, protocol: "https", ip: "127.0.0.1" } as unknown as FastifyRequest;
+  return {
+    headers: cookie ? { cookie, "x-forwarded-proto": "https" } : { "x-forwarded-proto": "https" },
+    protocol: "https",
+    ip: "127.0.0.1",
+  } as unknown as FastifyRequest;
 }
 
 function reply(): FastifyReply & { header: ReturnType<typeof vi.fn> } {
@@ -36,7 +40,7 @@ function reply(): FastifyReply & { header: ReturnType<typeof vi.fn> } {
 }
 
 afterEach(async () => {
-  await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(temporaryRoots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
 describe("owner device sessions", () => {
@@ -70,7 +74,9 @@ describe("owner device sessions", () => {
       expect(await freshAuth.unlock(request(), reply(), fresh)).toBe(false);
       await expect(readFile(filename, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
       expect(JSON.stringify(logger.info.mock.calls)).not.toContain(fresh);
-    } finally { accounts.close(); }
+    } finally {
+      accounts.close();
+    }
   });
 
   it("issues a secure remembered cookie only on request and retains it across a server restart", async () => {
@@ -91,7 +97,9 @@ describe("owner device sessions", () => {
     const reopened = new AccountStore(database);
     try {
       expect(new SetupAuth(value, reopened).account(request(pair))?.owner).toBe(true);
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
   });
 
   it("never extends the original session and rejects it after the owner credential is persisted", async () => {
@@ -114,7 +122,10 @@ describe("owner device sessions", () => {
       await reopened.initialize({ info() {}, warn() {} });
       // Explicit post-save session cleanup did not run in this scenario.
       expect(new SetupAuth(reopened, accounts).account(request(cookie))).toBeNull();
-    } finally { clock.mockRestore(); accounts.close(); }
+    } finally {
+      clock.mockRestore();
+      accounts.close();
+    }
   });
 
   it("rolls a managed password reset back if its session revocation fails", async () => {
@@ -124,9 +135,16 @@ describe("owner device sessions", () => {
     const control = new DatabaseSync(filename);
     try {
       const original = hashSecret("original-fixture-password");
-      const account = accounts.create("Fixture Account", "listener", { embyUserId: null, embyDeviceId: null }, original);
+      const account = accounts.create(
+        "Fixture Account",
+        "listener",
+        { embyUserId: null, embyDeviceId: null },
+        original,
+      );
       const token = accounts.issueSession(account.id, Date.now() + 60_000);
-      control.exec("CREATE TRIGGER fixture_reset_failure BEFORE DELETE ON account_sessions BEGIN SELECT RAISE(ABORT,'fixture'); END");
+      control.exec(
+        "CREATE TRIGGER fixture_reset_failure BEFORE DELETE ON account_sessions BEGIN SELECT RAISE(ABORT,'fixture'); END",
+      );
       const replacement = hashSecret("new-fixture-password");
       expect(() => accounts.setPassword(account.id, replacement)).toThrow("fixture");
       expect(accounts.credentials(account.username)?.digest).toEqual(original);
@@ -135,7 +153,10 @@ describe("owner device sessions", () => {
       accounts.setPassword(account.id, replacement);
       expect(accounts.credentials(account.username)?.digest).toEqual(replacement);
       expect(accounts.session(token)).toBeNull();
-    } finally { control.close(); accounts.close(); }
+    } finally {
+      control.close();
+      accounts.close();
+    }
   });
 
   it("rejects a modified cookie and clears the cookie on sign out", async () => {
@@ -171,28 +192,40 @@ describe("owner device sessions", () => {
     const first = new AccountStore(filename);
     const stamp = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(stamp);
-    const from = (ip: string) => ({ ...request(), ip } as FastifyRequest);
+    const from = (ip: string) => ({ ...request(), ip }) as FastifyRequest;
     try {
       const auth = new SetupAuth(value, first);
       for (let index = 0; index < 5; index++) {
         expect(await auth.login(from("192.0.2." + index), reply(), "Owner", "fixture-invalid")).toBe("invalid");
       }
-    } finally { first.close(); }
+    } finally {
+      first.close();
+    }
     const restarted = new AccountStore(filename);
     try {
       const auth = new SetupAuth(value, restarted);
       expect(await auth.login(from("192.0.2.100"), reply(), "owner", "correct horse battery staple")).toBe("blocked");
       expect(auth.signInRetryAfter(from("192.0.2.100"), "owner")).toBe(60);
       clock.mockReturnValue(stamp + 61_000);
-      expect(await auth.login(from("192.0.2.100"), reply(), "owner", "correct horse battery staple")).toBe("authorized");
+      expect(await auth.login(from("192.0.2.100"), reply(), "owner", "correct horse battery staple")).toBe(
+        "authorized",
+      );
       expect(value.secrets.ownerPasswordSalt).toMatch(/^scrypt-v2:/);
-    } finally { restarted.close(); clock.mockRestore(); }
+    } finally {
+      restarted.close();
+      clock.mockRestore();
+    }
   });
 
   it("backs off personal password confirmation and accepts it after cooldown", async () => {
     const value = await store();
     const accounts = new AccountStore(":memory:");
-    const account = accounts.create("Fixture listener", "listener", { embyUserId: null, embyDeviceId: null }, hashSecret("fixture-original"));
+    const account = accounts.create(
+      "Fixture listener",
+      "listener",
+      { embyUserId: null, embyDeviceId: null },
+      hashSecret("fixture-original"),
+    );
     const auth = new SetupAuth(value, accounts);
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -200,10 +233,14 @@ describe("owner device sessions", () => {
       const response = reply();
       auth.issueSession(request(), response, account.id);
       const cookie = String(response.header.mock.calls[0]?.[1]).split(";")[0];
-      for (let i = 0; i < 5; i++) expect(await auth.reauthenticate(request(cookie), account, "fixture-wrong")).toBe("invalid");
+      for (let i = 0; i < 5; i++)
+        expect(await auth.reauthenticate(request(cookie), account, "fixture-wrong")).toBe("invalid");
       expect(await auth.reauthenticate(request(cookie), account, "fixture-original")).toBe("blocked");
       clock.mockReturnValue(now + 61_000);
       expect(await auth.reauthenticate(request(cookie), account, "fixture-original")).toBe("authorized");
-    } finally { clock.mockRestore(); accounts.close(); }
+    } finally {
+      clock.mockRestore();
+      accounts.close();
+    }
   });
 });

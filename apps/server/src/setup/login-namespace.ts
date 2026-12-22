@@ -8,7 +8,10 @@ import { WorkLimit } from "../work-limit.js";
 export class LoginNamespace {
   private tail = Promise.resolve();
   private readonly admission = new WorkLimit(8, 8);
-  constructor(private readonly store: SetupStore, private readonly accounts: AccountStore) {}
+  constructor(
+    private readonly store: SetupStore,
+    private readonly accounts: AccountStore,
+  ) {}
 
   owner<T>(name: unknown, write: () => Promise<T>): Promise<T> {
     return this.serial(async () => {
@@ -27,10 +30,15 @@ export class LoginNamespace {
   private serial<T>(write: () => Promise<T>): Promise<T> {
     return this.admission.run("login-names", () => {
       const result = this.tail.then(write);
-      this.tail = result.then(() => undefined, () => undefined);
+      this.tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
       return result;
     });
   }
 
-  private duplicate(): never { throw new Error("That username is already in use."); }
+  private duplicate(): never {
+    throw new Error("That username is already in use.");
+  }
 }

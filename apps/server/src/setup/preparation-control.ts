@@ -21,7 +21,8 @@ export async function readRegularJson<T>(filename: string, limit: number): Promi
   const handle = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const original = await handle.stat();
-    if (!original.isFile() || original.size > limit) throw new Error("Monitor file is not regular or exceeds its size limit.");
+    if (!original.isFile() || original.size > limit)
+      throw new Error("Monitor file is not regular or exceeds its size limit.");
     const buffer = Buffer.allocUnsafe(original.size + 1);
     let offset = 0;
     while (offset < buffer.length) {
@@ -31,34 +32,47 @@ export async function readRegularJson<T>(filename: string, limit: number): Promi
     }
     if (offset !== original.size) throw new Error("Monitor file changed while being read.");
     return JSON.parse(strictUtf8.decode(buffer.subarray(0, offset))) as T;
-  } finally { await handle.close(); }
+  } finally {
+    await handle.close();
+  }
 }
-
 
 async function inspectQueue(directory: string) {
   const ids = new Set<string>();
   const revisions = new Map<string, string>();
   let entries = 0;
   let jobs = 0;
-  const handle = await lstat(directory).then((info) => {
-    if (!info.isDirectory()) throw new Error("The worker control path must be a directory.");
-    return opendir(directory);
-  }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (handle) for await (const entry of handle) {
-    if (++entries > maxDirectoryEntries || jobs >= maxQueue) return { ids, revisions, full: true };
-    if (!entry.isFile() || !(retryName.test(entry.name) || legacyName.test(entry.name))) continue;
-    jobs++;
-    try {
-      const job = await readRegularJson<{ issueId?: string; action?: string; revision?: string }>(path.join(directory, entry.name), maxRequestBytes);
-      if (job.action !== "retry" || !issuePattern.test(job.issueId ?? "") ||
-          (!legacyName.test(entry.name) && entry.name !== `retry-${job.issueId}.json`)) continue;
-      ids.add(job.issueId!);
-      if (retryRevisionPattern.test(job.revision ?? "")) revisions.set(job.issueId!, job.revision!);
-    } catch { /* Missing, malformed or oversized queue items do not represent a pending retry. */ }
-  }
+  const handle = await lstat(directory)
+    .then(info => {
+      if (!info.isDirectory()) throw new Error("The worker control path must be a directory.");
+      return opendir(directory);
+    })
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  if (handle)
+    for await (const entry of handle) {
+      if (++entries > maxDirectoryEntries || jobs >= maxQueue) return { ids, revisions, full: true };
+      if (!entry.isFile() || !(retryName.test(entry.name) || legacyName.test(entry.name))) continue;
+      jobs++;
+      try {
+        const job = await readRegularJson<{ issueId?: string; action?: string; revision?: string }>(
+          path.join(directory, entry.name),
+          maxRequestBytes,
+        );
+        if (
+          job.action !== "retry" ||
+          !issuePattern.test(job.issueId ?? "") ||
+          (!legacyName.test(entry.name) && entry.name !== `retry-${job.issueId}.json`)
+        )
+          continue;
+        ids.add(job.issueId!);
+        if (retryRevisionPattern.test(job.revision ?? "")) revisions.set(job.issueId!, job.revision!);
+      } catch {
+        /* Missing, malformed or oversized queue items do not represent a pending retry. */
+      }
+    }
   return { ids, revisions, full: jobs >= maxQueue };
 }
 
@@ -78,18 +92,25 @@ export async function queueAudioPreparationRetry(id: string, guard = () => {}): 
       if (revision) return revision;
       throw new Error("An earlier retry is still queued. Wait for the worker to process it.");
     }
-    if (pending.full) throw new Error("The preparation retry queue is full. Let the worker process it before retrying.");
+    if (pending.full)
+      throw new Error("The preparation retry queue is full. Let the worker process it before retrying.");
     const filename = path.join(directory, `retry-${id}.json`);
     const staging = path.join(directory, `.retry-${randomUUID()}.partial`);
     try {
       const revision = randomUUID();
-      await writeFile(staging, JSON.stringify({ version: 1, action: "retry", issueId: id, revision, requestedAt: new Date().toISOString() }), { flag: "wx", mode: 0o644 });
+      await writeFile(
+        staging,
+        JSON.stringify({ version: 1, action: "retry", issueId: id, revision, requestedAt: new Date().toISOString() }),
+        { flag: "wx", mode: 0o644 },
+      );
       guard();
       await link(staging, filename).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
         throw new Error("An unexpected retry entry already exists; no file was overwritten.");
       });
       return revision;
-    } finally { await rm(staging, { force: true }); }
+    } finally {
+      await rm(staging, { force: true });
+    }
   });
 }

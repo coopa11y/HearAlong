@@ -29,8 +29,12 @@ beforeEach(async () => {
   vi.stubEnv("HEARALONG_UI_COMPANION_SEARCH", "1");
   accounts = new AccountStore(":memory:");
   auth = new SetupAuth(new SetupStore(root), accounts);
-  const user = accounts.create("Fixture admin", "admin", { embyUserId: null, embyDeviceId: null },
-    { hash: "fixture", salt: "fixture" });
+  const user = accounts.create(
+    "Fixture admin",
+    "admin",
+    { embyUserId: null, embyDeviceId: null },
+    { hash: "fixture", salt: "fixture" },
+  );
   admin = { cookie: "hearalong_owner=" + accounts.issueSession(user.id, Date.now() + 60_000) };
   app = Fastify();
   beforeCommit = () => {};
@@ -51,9 +55,13 @@ afterEach(async () => {
 
 it("denies delegated administrators all owner-only Arr management routes", async () => {
   for (const [method, path] of [
-    ["GET", "arr-connections"], ["PUT", "arr-connections"], ["POST", "arr-connections/test"],
+    ["GET", "arr-connections"],
+    ["PUT", "arr-connections"],
+    ["POST", "arr-connections/test"],
     ["DELETE", "arr-connections/01234567-89ab-4cde-8f01-23456789abcd"],
-    ["GET", "companion-sync"], ["PUT", "companion-sync"], ["GET", "companion-sync/issues"],
+    ["GET", "companion-sync"],
+    ["PUT", "companion-sync"],
+    ["GET", "companion-sync/issues"],
     ["PUT", "companion-inventory"],
   ] as const) {
     const response = await app.inject({ method, url: "/api/setup/" + path, headers: admin });
@@ -68,7 +76,9 @@ it("allows an owner to manage inventory but rechecks ownership before publicatio
   const original = { ongoing: true, backfill: false };
   expect((await app.inject({ method: "PUT", url, payload: original })).statusCode).toBe(200);
   expect((await app.inject("/api/setup/arr-connections")).statusCode).toBe(200);
-  beforeCommit = () => { account.mockRestore(); };
+  beforeCommit = () => {
+    account.mockRestore();
+  };
   const denied = await app.inject({ method: "PUT", url, headers: admin, payload: { ongoing: true, backfill: true } });
   expect(denied.statusCode).toBe(400);
   expect((await app.inject({ url, headers: admin })).json().options).toEqual(original);
@@ -91,6 +101,11 @@ it("keeps inventory, one-off searches and schedule status available to delegated
     const url = "/api/setup/companion-search";
     const payload = { identity: "tmdb:42", confirmed: true };
     expect((await app.inject({ method: "POST", url, headers: admin, payload })).statusCode).toBe(202);
-    expect((await app.inject({ url, headers: admin })).json().requests).toEqual([{ identity: "tmdb:42", phase: "queued" }]);
-  } finally { requests.close(); inventory.close(); }
+    expect((await app.inject({ url, headers: admin })).json().requests).toEqual([
+      { identity: "tmdb:42", phase: "queued" },
+    ]);
+  } finally {
+    requests.close();
+    inventory.close();
+  }
 });

@@ -10,8 +10,15 @@ import { localMediaPath } from "./media.js";
 
 const server = "http://jellyfin.test/server";
 const profile = "b8aaf13b45e8450f82a9499ec52eecd1";
-const movie = { Id: "04078418e00c4ca08ea82d1baeb32da3", Name: "Fixture movie", Path: "/fixture/movie.mkv",
-  MediaStreams: [{ Index: 1, Type: "Audio", Language: "eng" }, { Index: 2, Type: "Audio", Language: "eng", Title: "Audio Description" }] };
+const movie = {
+  Id: "04078418e00c4ca08ea82d1baeb32da3",
+  Name: "Fixture movie",
+  Path: "/fixture/movie.mkv",
+  MediaStreams: [
+    { Index: 1, Type: "Audio", Language: "eng" },
+    { Index: 2, Type: "Audio", Language: "eng", Title: "Audio Description" },
+  ],
+};
 
 function useJellyfin() {
   vi.spyOn(config, "mediaProvider", "get").mockReturnValue("jellyfin");
@@ -20,17 +27,32 @@ function useJellyfin() {
   vi.spyOn(config, "embyUserId", "get").mockReturnValue(profile);
 }
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("Jellyfin connection", () => {
   it("normalizes Jellyfin 12 camel-case media metadata", async () => {
     useJellyfin();
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-      id: "movie", mediaSources: [{ id: "main", path: "/fixture/movie.mkv",
-        mediaStreams: [{ index: 2, type: "Audio", language: "eng", isVisualImpaired: true }] }],
-    })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          id: "movie",
+          mediaSources: [
+            {
+              id: "main",
+              path: "/fixture/movie.mkv",
+              mediaStreams: [{ index: 2, type: "Audio", language: "eng", isVisualImpaired: true }],
+            },
+          ],
+        }),
+      ),
+    );
     expect(await itemDetails("movie")).toMatchObject({
-      Id: "movie", MediaSources: [{ Id: "main", MediaStreams: [{ Index: 2, IsVisualImpaired: true }] }],
+      Id: "movie",
+      MediaSources: [{ Id: "main", MediaStreams: [{ Index: 2, IsVisualImpaired: true }] }],
     });
   });
   it("uses a profile query for metadata and Browse without falling back to an unscoped request", async () => {
@@ -41,7 +63,8 @@ describe("Jellyfin connection", () => {
       expect(new Headers(init?.headers).get("Authorization")).toContain('Token="fixture-key"');
       expect(new Headers(init?.headers).has("X-Emby-Token")).toBe(false);
       expect(init?.redirect).toBe("error");
-      if (url.pathname === "/server/Users/" + profile) return Response.json({ Id: profile, Policy: { IsDisabled: !enabled } });
+      if (url.pathname === "/server/Users/" + profile)
+        return Response.json({ Id: profile, Policy: { IsDisabled: !enabled } });
       expect(url.searchParams.get("userId")).toBe(profile);
       if (url.pathname === "/server/Items/" + movie.Id) return Response.json(movie);
       expect(url.pathname).toBe("/server/Items");
@@ -61,21 +84,38 @@ describe("Jellyfin connection", () => {
     useJellyfin();
     let supportsRemote = true;
     const commands: Array<{ path: string; body?: string | null }> = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname;
-      if (path === "/server/Sessions") return Response.json([{
-        Id: "session", UserId: profile, DeviceName: "Fixture device", NowPlayingItem: { ...movie, MediaSources: [{ MediaStreams: movie.MediaStreams }] },
-        PlayState: { AudioStreamIndex: 2 }, SupportsRemoteControl: supportsRemote, SupportedCommands: ["SetAudioStreamIndex"],
-      }]);
-      commands.push({ path, body: init?.body == null ? null : String(init.body) });
-      return new Response(null, { status: 204 });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/server/Sessions")
+          return Response.json([
+            {
+              Id: "session",
+              UserId: profile,
+              DeviceName: "Fixture device",
+              NowPlayingItem: { ...movie, MediaSources: [{ MediaStreams: movie.MediaStreams }] },
+              PlayState: { AudioStreamIndex: 2 },
+              SupportsRemoteControl: supportsRemote,
+              SupportedCommands: ["SetAudioStreamIndex"],
+            },
+          ]);
+        commands.push({ path, body: init?.body == null ? null : String(init.body) });
+        return new Response(null, { status: 204 });
+      }),
+    );
     const session = (await activePlaybackSessions())[0]!;
     const target = playbackTarget(embyConnection(), session, await playbackEdition(session, embyConnection()));
-    await expect(prepareTelevisionAudio("session", 1, target)).resolves.toMatchObject({ streamIndex: 1, changed: true });
+    await expect(prepareTelevisionAudio("session", 1, target)).resolves.toMatchObject({
+      streamIndex: 1,
+      changed: true,
+    });
     await controlSession("session", { command: "pause" });
     expect(commands).toEqual([
-      { path: "/server/Sessions/session/Command", body: JSON.stringify({ Name: "SetAudioStreamIndex", Arguments: { Index: "1" } }) },
+      {
+        path: "/server/Sessions/session/Command",
+        body: JSON.stringify({ Name: "SetAudioStreamIndex", Arguments: { Index: "1" } }),
+      },
       { path: "/server/Sessions/session/Playing/Pause", body: null },
     ]);
     supportsRemote = false;
@@ -95,45 +135,68 @@ describe("Jellyfin connection", () => {
     expect(localMediaPath("/library-other/private.mkv")).toBeNull();
   });
 
-  it.each(["emby", "jellyfin"] as const)("enforces the %s device IDs, current profile policy, and server identity", async (provider) => {
-    useJellyfin();
-    vi.spyOn(config, "mediaProvider", "get").mockReturnValue(provider);
-    vi.spyOn(config, "mediaServerId", "get").mockReturnValue("configured-server");
-    const allow = vi.spyOn(config, "allowedPlaybackDevices", "get").mockReturnValue(new Set(["permitted"]));
-    let disabled = false;
-    let identity = "configured-server";
-    const sessions = ["permitted", "excluded"].map((id) => ({
-      Id: id, DeviceId: id, UserId: profile, DeviceName: "Same display name", NowPlayingItem: movie,
-      SupportedCommands: ["SetAudioStreamIndex"], SupportsRemoteControl: true,
-    }));
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const { pathname } = new URL(String(input));
-      if (pathname.endsWith("/System/Info")) return Response.json({ Id: identity });
-      if (pathname.endsWith("/Users/" + profile)) return Response.json({ Id: profile, Policy: { IsDisabled: disabled } });
-      if (pathname.endsWith("/Sessions")) return Response.json(sessions);
-      throw new Error("Unexpected provider mutation");
-    }));
-    const listener = { id: "listener", username: "Fixture", role: "listener" as const, enabled: true, owner: false,
-      embyUserId: profile, embyDeviceId: null, grantSource: embyConnection().grantSource };
-    vi.stubEnv("PLAYBACK_DEVICE_PATTERN", ".*");
-    expect((await activePlaybackSessions(listener)).map((session) => session.Id)).toEqual(["permitted"]);
-    await expect(controlSession("excluded", { command: "pause" })).rejects.toThrow("not available");
-    await expect(prepareTelevisionAudio("excluded", 1, "stale")).rejects.toThrow("no longer playing");
-    allow.mockReturnValue(new Set());
-    expect(await activePlaybackSessions(listener)).toEqual([]);
-    allow.mockReturnValue(null);
-    disabled = true;
-    expect(await activePlaybackSessions(listener)).toEqual([]);
-    const denied = await currentStatus("permitted", listener);
-    expect(denied.status).toMatchObject({
-      state: "unavailable", nowPlaying: null, sessionId: null, availableSessions: [],
-      companionAudio: { available: false, reason: expect.stringMatching(/profile is disabled.*administrator/) },
-    });
-    expect(denied.source.path).toBeNull();
-    disabled = false;
-    expect((await currentStatus("absent", listener)).status.state).toBe("idle");
-    expect(await activePlaybackSessions(listener)).toHaveLength(2);
-    identity = "replacement-server";
-    await expect(activePlaybackSessions(listener)).rejects.toThrow("identity changed");
-  });
+  it.each(["emby", "jellyfin"] as const)(
+    "enforces the %s device IDs, current profile policy, and server identity",
+    async provider => {
+      useJellyfin();
+      vi.spyOn(config, "mediaProvider", "get").mockReturnValue(provider);
+      vi.spyOn(config, "mediaServerId", "get").mockReturnValue("configured-server");
+      const allow = vi.spyOn(config, "allowedPlaybackDevices", "get").mockReturnValue(new Set(["permitted"]));
+      let disabled = false;
+      let identity = "configured-server";
+      const sessions = ["permitted", "excluded"].map(id => ({
+        Id: id,
+        DeviceId: id,
+        UserId: profile,
+        DeviceName: "Same display name",
+        NowPlayingItem: movie,
+        SupportedCommands: ["SetAudioStreamIndex"],
+        SupportsRemoteControl: true,
+      }));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request) => {
+          const { pathname } = new URL(String(input));
+          if (pathname.endsWith("/System/Info")) return Response.json({ Id: identity });
+          if (pathname.endsWith("/Users/" + profile))
+            return Response.json({ Id: profile, Policy: { IsDisabled: disabled } });
+          if (pathname.endsWith("/Sessions")) return Response.json(sessions);
+          throw new Error("Unexpected provider mutation");
+        }),
+      );
+      const listener = {
+        id: "listener",
+        username: "Fixture",
+        role: "listener" as const,
+        enabled: true,
+        owner: false,
+        embyUserId: profile,
+        embyDeviceId: null,
+        grantSource: embyConnection().grantSource,
+      };
+      vi.stubEnv("PLAYBACK_DEVICE_PATTERN", ".*");
+      expect((await activePlaybackSessions(listener)).map(session => session.Id)).toEqual(["permitted"]);
+      await expect(controlSession("excluded", { command: "pause" })).rejects.toThrow("not available");
+      await expect(prepareTelevisionAudio("excluded", 1, "stale")).rejects.toThrow("no longer playing");
+      allow.mockReturnValue(new Set());
+      expect(await activePlaybackSessions(listener)).toEqual([]);
+      allow.mockReturnValue(null);
+      disabled = true;
+      expect(await activePlaybackSessions(listener)).toEqual([]);
+      const denied = await currentStatus("permitted", listener);
+      expect(denied.status).toMatchObject({
+        state: "unavailable",
+        nowPlaying: null,
+        sessionId: null,
+        availableSessions: [],
+        companionAudio: { available: false, reason: expect.stringMatching(/profile is disabled.*administrator/) },
+      });
+      expect(denied.source.path).toBeNull();
+      disabled = false;
+      expect((await currentStatus("absent", listener)).status.state).toBe("idle");
+      expect(await activePlaybackSessions(listener)).toHaveLength(2);
+      identity = "replacement-server";
+      await expect(activePlaybackSessions(listener)).rejects.toThrow("identity changed");
+    },
+  );
 });

@@ -1,12 +1,22 @@
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToRequests } from "node:timers/promises";
-import { languageKey, languageLabel, type CompanionStatus, type LibraryAudioTrack, type MediaProvider } from "@hearalong/shared";
+import {
+  languageKey,
+  languageLabel,
+  type CompanionStatus,
+  type LibraryAudioTrack,
+  type MediaProvider,
+} from "@hearalong/shared";
 import type { resolveCompanionAudio } from "./media.js";
 import { embyAudioStreamOptions, type EmbyItem, type EmbyMediaSource } from "./emby.js";
 import { combinedStatus } from "./library-row.js";
 
 export function tracks(value: ReturnType<typeof embyAudioStreamOptions>): LibraryAudioTrack[] {
-  return value.map(track => ({ ...track, language: languageKey(track.language), languageLabel: languageLabel(track.language) }));
+  return value.map(track => ({
+    ...track,
+    language: languageKey(track.language),
+    languageLabel: languageLabel(track.language),
+  }));
 }
 
 // The ordinal is local to one import. Reordering or replacing a source
@@ -33,12 +43,18 @@ export async function inspectEditions(item: EmbyItem, resolve: typeof resolveCom
   // Each library worker probes just one file at a time, even for box sets.
   for (const [index, source] of sources.entries()) {
     if (stop()) break;
-    if (!source.Path) { outcomes.push("error"); continue; }
+    if (!source.Path) {
+      outcomes.push("error");
+      continue;
+    }
     try {
       const result = await resolve(source.Path);
-      if (result.available) details.push(...labelTracks(tracks(result.streams), index, sources.length, source.RunTimeTicks));
-      outcomes.push(result.available ? "ready" : result.outcome ?? "error");
-    } catch { outcomes.push("error"); }
+      if (result.available)
+        details.push(...labelTracks(tracks(result.streams), index, sources.length, source.RunTimeTicks));
+      outcomes.push(result.available ? "ready" : (result.outcome ?? "error"));
+    } catch {
+      outcomes.push("error");
+    }
   }
   return {
     details: JSON.stringify(details),
@@ -47,7 +63,12 @@ export async function inspectEditions(item: EmbyItem, resolve: typeof resolveCom
   };
 }
 
-export async function stageLibraryItems(database: DatabaseSync, items: EmbyItem[], provider: MediaProvider, cancelled: () => boolean) {
+export async function stageLibraryItems(
+  database: DatabaseSync,
+  items: EmbyItem[],
+  provider: MediaProvider,
+  cancelled: () => boolean,
+) {
   const stage = database.prepare("INSERT OR REPLACE INTO library_stage VALUES(?,?,?,?,?,?,?,?,?)");
   for (let index = 0; index < items.length && !cancelled(); index++) {
     const item = items[index]!;
@@ -55,10 +76,24 @@ export async function stageLibraryItems(database: DatabaseSync, items: EmbyItem[
     const sources = editions(item);
     const cacheKey = sources.length > 1 ? JSON.stringify(sources.map(source => source.Path)) : sources[0]?.Path;
     const primary = sources.flatMap((source, edition) =>
-      labelTracks(tracks(embyAudioStreamOptions(source.MediaStreams ?? [])), edition, sources.length, source.RunTimeTicks));
-    stage.run(`${provider}:${item.Id}`, type, item.Name ?? "Untitled", item.SeriesName ?? null,
-      type === "episode" && item.SeriesId ? `${provider}:${item.SeriesId}` : null, item.ParentIndexNumber ?? null,
-      item.IndexNumber ?? null, cacheKey ?? null, JSON.stringify(primary));
+      labelTracks(
+        tracks(embyAudioStreamOptions(source.MediaStreams ?? [])),
+        edition,
+        sources.length,
+        source.RunTimeTicks,
+      ),
+    );
+    stage.run(
+      `${provider}:${item.Id}`,
+      type,
+      item.Name ?? "Untitled",
+      item.SeriesName ?? null,
+      type === "episode" && item.SeriesId ? `${provider}:${item.SeriesId}` : null,
+      item.ParentIndexNumber ?? null,
+      item.IndexNumber ?? null,
+      cacheKey ?? null,
+      JSON.stringify(primary),
+    );
     if ((index + 1) % 256 === 0) await yieldToRequests();
   }
 }

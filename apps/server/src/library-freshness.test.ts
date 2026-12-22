@@ -16,7 +16,12 @@ const filters = { primaryLanguage: "*" };
 const mapping = (containerPath: string) => ({ embyPath: "/media", containerPath, readable: true });
 const items = [{ Id: "42", Type: "Movie", Name: "Fixture", Path: "/media/film.mkv" }];
 const result = (available: boolean) => ({
-  available, outcome: available ? "ready" as const : "missing" as const, reason: null, path: null, streamIndex: null, streamTitle: null,
+  available,
+  outcome: available ? ("ready" as const) : ("missing" as const),
+  reason: null,
+  path: null,
+  streamIndex: null,
+  streamTitle: null,
   streams: available ? [{ index: 1, language: "spa", label: "Spanish", audioDescription: false }] : [],
 });
 
@@ -30,8 +35,17 @@ it("rechecks only affected catalogs, including global source changes from a scop
   const id = randomUUID();
   store.configuration.setup.completed = true;
   store.configuration.mediaPaths = [mapping("/old")];
-  store.configuration.mediaServers = [{ provider: "jellyfin", url: "https://media.fixture", serverId: "extra", id, serverName: "Extra",
-    access: { ...store.configuration.access, userId: "1" }, mediaPaths: [mapping("/more")] }];
+  store.configuration.mediaServers = [
+    {
+      provider: "jellyfin",
+      url: "https://media.fixture",
+      serverId: "extra",
+      id,
+      serverName: "Extra",
+      access: { ...store.configuration.access, userId: "1" },
+      mediaPaths: [mapping("/more")],
+    },
+  ];
   store.secrets.mediaServerKeys = { [id]: "key" };
   store.applyRuntime();
   const resolve = vi.fn(async () => result(config.mediaPathMappings[0]?.containerPath === "/new"));
@@ -40,7 +54,7 @@ it("rechecks only affected catalogs, including global source changes from a scop
   const extra = new LibraryCatalog(":memory:", { loadItems: async () => items, resolveCompanion: extraResolve });
   const onError = vi.fn();
   const pool = new LibraryCatalogs(store, onError);
-  vi.spyOn(pool, "current").mockImplementation(() => mediaServerKey() ? extra : primary);
+  vi.spyOn(pool, "current").mockImplementation(() => (mediaServerKey() ? extra : primary));
   const scoped = <T>(fn: () => T) => withMediaServer(store, id, fn);
   try {
     await pool.refreshDue();
@@ -63,11 +77,17 @@ it("rechecks only affected catalogs, including global source changes from a scop
     store.applyRuntime();
     await scoped(() => pool.refreshDue(true));
     expect(primary.scanStatus()).toMatchObject({ availabilityStale: true, lastVerifiedAt: expect.any(String) });
-    expect(scoped(() => extra.query(filters))).toMatchObject({ availabilityStale: true, items: [{ companionStatus: "missing" }] });
+    expect(scoped(() => extra.query(filters))).toMatchObject({
+      availabilityStale: true,
+      items: [{ companionStatus: "missing" }],
+    });
     expect(resolve).toHaveBeenCalledTimes(2);
     expect(extraResolve).toHaveBeenCalledTimes(2);
     await scoped(() => extra.refresh(true));
-    expect(scoped(() => extra.query(filters))).toMatchObject({ availabilityStale: false, items: [{ companionStatus: "ready" }] });
+    expect(scoped(() => extra.query(filters))).toMatchObject({
+      availabilityStale: false,
+      items: [{ companionStatus: "ready" }],
+    });
     expect(primary.scanStatus().availabilityStale).toBe(true);
     store.configuration.library.refreshIntervalMinutes = 60;
     await pool.refreshDue();
@@ -77,13 +97,20 @@ it("rechecks only affected catalogs, including global source changes from a scop
     await scoped(() => pool.refreshDue(true));
     expect(resolve).toHaveBeenCalledTimes(4);
     expect(extraResolve).toHaveBeenCalledTimes(3);
-    store.configuration.companionAudio.pathMappings.push({ normalPath: "/other/TV", companionPath: "/shows", readable: true });
+    store.configuration.companionAudio.pathMappings.push({
+      normalPath: "/other/TV",
+      companionPath: "/shows",
+      readable: true,
+    });
     store.applyRuntime();
     await pool.refreshDue(true);
     expect(resolve).toHaveBeenCalledTimes(4);
     expect(extraResolve).toHaveBeenCalledTimes(4);
     expect(onError).not.toHaveBeenCalled();
-  } finally { primary.close(); extra.close(); }
+  } finally {
+    primary.close();
+    extra.close();
+  }
 });
 
 it("never publishes a superseded probe as verified when policy changes during enrichment", async () => {
@@ -101,55 +128,77 @@ it("never publishes a superseded probe as verified when policy changes during en
   try {
     await catalog.refresh();
     expect(resolve).toHaveBeenCalledTimes(2);
-    expect(catalog.query(filters)).toMatchObject({ availabilityStale: false, lastVerifiedAt: expect.any(String),
-      items: [{ companionStatus: "missing" }] });
-  } finally { catalog.close(); }
-});
-
-it.each(["failed", "interrupted"])("attributes a replacement server's first %s scan separately from the old catalog", async outcome => {
-  const root = await mkdtemp(join(tmpdir(), "hearalong-replaced-catalog-"));
-  const file = join(root, "library.sqlite");
-  const store = new SetupStore(root);
-  const select = (serverId: string) => {
-    store.configuration.emby = { url: "https://same.fixture", serverName: serverId, serverId };
-    store.applyRuntime();
-  };
-  const loadItems = vi.fn(async () => items);
-  const deps = { loadItems, resolveCompanion: async () => result(true) };
-  let catalog = new LibraryCatalog(file, deps);
-  try {
-    select("A");
-    await catalog.refresh(true);
-    loadItems.mockRejectedValueOnce(new Error("Offline"));
-    await expect(catalog.refresh(true)).rejects.toThrow("Offline");
-    expect(catalog.scanStatus()).toMatchObject({ lastScanAt: expect.any(String), lastVerifiedAt: expect.any(String),
-      lastFailureAt: expect.any(String) });
-    select("B");
-    expect(catalog.scanStatus()).toMatchObject({ lastScanAt: null, lastVerifiedAt: null, lastFailureAt: null });
-    if (outcome === "failed") {
-      loadItems.mockRejectedValueOnce(new Error("Unreachable"));
-      await expect(catalog.refresh(true)).rejects.toThrow("Unreachable");
-    } else {
-      const db = new DatabaseSync(file);
-      try {
-        db.prepare("INSERT OR REPLACE INTO library_meta VALUES ('scanning', 'true'), ('scanningSource', ?)")
-          .run(embyConnection().source);
-      } finally { db.close(); }
-    }
-    catalog.close();
-    catalog = new LibraryCatalog(file, deps);
-    expect(catalog.scanStatus()).toMatchObject({ lastScanAt: null, lastVerifiedAt: null, lastFailureAt: expect.any(String) });
-    select("A");
-    expect(catalog.scanStatus().lastFailureAt).toBeNull();
-    select("B");
-    await catalog.refresh(true);
-    expect(catalog.scanStatus()).toMatchObject({ lastScanAt: expect.any(String), lastVerifiedAt: expect.any(String),
-      lastFailureAt: null, availabilityStale: false });
+    expect(catalog.query(filters)).toMatchObject({
+      availabilityStale: false,
+      lastVerifiedAt: expect.any(String),
+      items: [{ companionStatus: "missing" }],
+    });
   } finally {
     catalog.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["failed", "interrupted"])(
+  "attributes a replacement server's first %s scan separately from the old catalog",
+  async outcome => {
+    const root = await mkdtemp(join(tmpdir(), "hearalong-replaced-catalog-"));
+    const file = join(root, "library.sqlite");
+    const store = new SetupStore(root);
+    const select = (serverId: string) => {
+      store.configuration.emby = { url: "https://same.fixture", serverName: serverId, serverId };
+      store.applyRuntime();
+    };
+    const loadItems = vi.fn(async () => items);
+    const deps = { loadItems, resolveCompanion: async () => result(true) };
+    let catalog = new LibraryCatalog(file, deps);
+    try {
+      select("A");
+      await catalog.refresh(true);
+      loadItems.mockRejectedValueOnce(new Error("Offline"));
+      await expect(catalog.refresh(true)).rejects.toThrow("Offline");
+      expect(catalog.scanStatus()).toMatchObject({
+        lastScanAt: expect.any(String),
+        lastVerifiedAt: expect.any(String),
+        lastFailureAt: expect.any(String),
+      });
+      select("B");
+      expect(catalog.scanStatus()).toMatchObject({ lastScanAt: null, lastVerifiedAt: null, lastFailureAt: null });
+      if (outcome === "failed") {
+        loadItems.mockRejectedValueOnce(new Error("Unreachable"));
+        await expect(catalog.refresh(true)).rejects.toThrow("Unreachable");
+      } else {
+        const db = new DatabaseSync(file);
+        try {
+          db.prepare("INSERT OR REPLACE INTO library_meta VALUES ('scanning', 'true'), ('scanningSource', ?)").run(
+            embyConnection().source,
+          );
+        } finally {
+          db.close();
+        }
+      }
+      catalog.close();
+      catalog = new LibraryCatalog(file, deps);
+      expect(catalog.scanStatus()).toMatchObject({
+        lastScanAt: null,
+        lastVerifiedAt: null,
+        lastFailureAt: expect.any(String),
+      });
+      select("A");
+      expect(catalog.scanStatus().lastFailureAt).toBeNull();
+      select("B");
+      await catalog.refresh(true);
+      expect(catalog.scanStatus()).toMatchObject({
+        lastScanAt: expect.any(String),
+        lastVerifiedAt: expect.any(String),
+        lastFailureAt: null,
+        availabilityStale: false,
+      });
+    } finally {
+      catalog.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it("fully verifies same-path companion audio on overdue startup, but not on a metadata-only scan", async () => {
   const root = await mkdtemp(join(tmpdir(), "hearalong-freshness-"));
@@ -171,7 +220,9 @@ it("fully verifies same-path companion audio on overdue startup, but not on a me
     expect(resolveCompanion).toHaveBeenCalledTimes(1);
     catalog.close();
     catalog = new LibraryCatalog(file, deps);
-    const pool = new LibraryCatalogs(store, () => { throw new Error("Startup scan failed."); });
+    const pool = new LibraryCatalogs(store, () => {
+      throw new Error("Startup scan failed.");
+    });
     vi.spyOn(pool, "current").mockReturnValue(catalog);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
     await pool.refreshDue();
