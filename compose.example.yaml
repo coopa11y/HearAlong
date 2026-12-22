@@ -7,6 +7,7 @@ services:
       context: .
       args:
         VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
+        HEARALONG_DOCS_SOURCE_REVISION: ${HEARALONG_DOCS_SOURCE_REVISION:-}
     image: hearalong:${HEARALONG_VERSION:-1.2.0-rc.1}
     depends_on:
       hearalong-decoder:
@@ -60,6 +61,7 @@ services:
       context: .
       args:
         VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
+        HEARALONG_DOCS_SOURCE_REVISION: ${HEARALONG_DOCS_SOURCE_REVISION:-}
     command: ["node", "dist/media-decoder.js"]
     network_mode: none
     healthcheck:

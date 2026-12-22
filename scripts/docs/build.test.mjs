@@ -6,7 +6,7 @@ import { join, posix, resolve } from "node:path";
 import appPackage from "../../package.json" with { type: "json" };
 import { buildDocumentation } from "./build.mjs";
 import { articles, groups } from "./catalog.mjs";
-import { documentationHref, renderArticle, resolveDocumentationSource } from "./markdown.mjs";
+import { defaultSourceRevision, documentationHref, renderArticle, resolveDocumentationSource } from "./markdown.mjs";
 
 test("the documentation allowlist contains all authored guides and no repeated paths or routes", async () => {
   const sources = new Set(articles.map(article => article.source));
@@ -49,10 +49,16 @@ test("Wiki source fallbacks use the build commit or release tag, without changin
   assert.ok(html.includes("./getting-started.html"));
   assert.equal(
     documentationHref("README.md", "LICENSE"),
-    `https://github.com/coopa11y/HearAlong/blob/v${appPackage.version}/LICENSE`,
+    `https://github.com/coopa11y/HearAlong/blob/${defaultSourceRevision(appPackage.version)}/LICENSE`,
   );
   assert.throws(() => resolveDocumentationSource("https://example.test/project", revision), /GitHub repository URL/);
   assert.throws(() => resolveDocumentationSource(undefined, "main"), /commit SHA or release tag/);
+});
+
+test("a source build does not require a candidate tag", () => {
+  assert.equal(defaultSourceRevision("1.2.0-rc.1"), "dev");
+  assert.equal(defaultSourceRevision("1.2.0"), "v1.2.0");
+  assert.throws(() => resolveDocumentationSource(undefined, "../dev"), /commit SHA or release tag/);
 });
 
 test("the repository index and bundled Wiki agree on the home of every guide", async () => {
