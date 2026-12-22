@@ -1,19 +1,27 @@
 """Bounded local retries. This module cannot contact Arr or classify a bad release."""
+
 import errno
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from pathlib import Path
 from subprocess import TimeoutExpired
 
 from path_safety import safe_unlink
 
-
 RETRY_DELAYS = (15 * 60, 60 * 60)
-TEMPORARY_IO = frozenset(getattr(errno, name) for name in (
-    "EAGAIN", "EBUSY", "EINTR", "ESTALE", "ETIMEDOUT",
-) if hasattr(errno, name))
+TEMPORARY_IO = frozenset(
+    getattr(errno, name)
+    for name in (
+        "EAGAIN",
+        "EBUSY",
+        "EINTR",
+        "ESTALE",
+        "ETIMEDOUT",
+    )
+    if hasattr(errno, name)
+)
 
 
 def retryable_failure(error):
@@ -27,8 +35,13 @@ def retryable_failure(error):
 
 
 def retry_state(previous, review, generation, now):
-    if (not generation or not review or review.get("state") != "review-required"
-            or review.get("localRetryEligible") is not True or review.get("pairGeneration") != generation):
+    if (
+        not generation
+        or not review
+        or review.get("state") != "review-required"
+        or review.get("localRetryEligible") is not True
+        or review.get("pairGeneration") != generation
+    ):
         return None
     existing = previous.get("autoRetry") if isinstance(previous, dict) else None
     if isinstance(existing, dict) and existing.get("generation") == generation:
@@ -54,10 +67,14 @@ def retry_fields(previous, review, enabled, now):
     generation = review.get("pairGeneration")
     automatic = retry_state(previous, review, generation, now) if enabled else None
     prior = previous.get("autoRetry") if isinstance(previous, dict) else None
-    saved = automatic or (prior if isinstance(prior, dict) and prior.get("generation") == generation
-                          and type(prior.get("attempts")) is int else None)
-    return ({"autoRetry": saved, "attempts": saved["attempts"], "actionPending": retry_pending(automatic)}
-            if saved else {})
+    saved = automatic or (
+        prior
+        if isinstance(prior, dict) and prior.get("generation") == generation and type(prior.get("attempts")) is int
+        else None
+    )
+    return (
+        {"autoRetry": saved, "attempts": saved["attempts"], "actionPending": retry_pending(automatic)} if saved else {}
+    )
 
 
 def read_retry_requests(control_path: Path) -> dict[str, list[tuple[Path, str | None]]]:
@@ -75,7 +92,9 @@ def read_retry_requests(control_path: Path) -> dict[str, list[tuple[Path, str | 
                 continue
             checked += 1
             try:
-                descriptor = os.open(entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+                descriptor = os.open(
+                    entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                )
                 with os.fdopen(descriptor, "rb") as handle:
                     info = os.fstat(handle.fileno())
                     if not stat.S_ISREG(info.st_mode) or info.st_size > 512:
@@ -85,12 +104,18 @@ def read_retry_requests(control_path: Path) -> dict[str, list[tuple[Path, str | 
                     continue
                 value = json.loads(payload)
                 issue = value.get("issueId") if isinstance(value, dict) and value.get("action") == "retry" else None
-                if isinstance(issue, str) and re.fullmatch(r"[a-f0-9]{64}", issue) and (not modern or modern[1] == issue):
+                if (
+                    isinstance(issue, str)
+                    and re.fullmatch(r"[a-f0-9]{64}", issue)
+                    and (not modern or modern[1] == issue)
+                ):
                     revision = value.get("revision")
-                    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", revision):
+                    if not isinstance(revision, str) or not re.fullmatch(
+                        r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", revision
+                    ):
                         revision = None
                     requests.setdefault(issue, []).append((Path(entry.path), revision))
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 continue
     return requests
 

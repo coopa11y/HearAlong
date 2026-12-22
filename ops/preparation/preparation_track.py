@@ -1,10 +1,10 @@
 """Track selection is separate from alignment and its acceptance thresholds."""
 
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 from preparation_errors import PreparationError
 
@@ -21,12 +21,23 @@ class Track:
 
 
 LANGUAGES = {
-    "eng": ("English", ("en",)), "spa": ("Spanish", ("es",)), "fra": ("French", ("fr", "fre")),
-    "deu": ("German", ("de", "ger")), "ita": ("Italian", ("it",)), "por": ("Portuguese", ("pt",)),
-    "jpn": ("Japanese", ("ja",)), "kor": ("Korean", ("ko",)), "zho": ("Chinese", ("zh", "chi")),
-    "ara": ("Arabic", ("ar",)), "hin": ("Hindi", ("hi",)), "nld": ("Dutch", ("nl", "dut")),
-    "rus": ("Russian", ("ru",)), "pol": ("Polish", ("pl",)),
+    "eng": ("English", ("en",)),
+    "spa": ("Spanish", ("es",)),
+    "fra": ("French", ("fr", "fre")),
+    "deu": ("German", ("de", "ger")),
+    "ita": ("Italian", ("it",)),
+    "por": ("Portuguese", ("pt",)),
+    "jpn": ("Japanese", ("ja",)),
+    "kor": ("Korean", ("ko",)),
+    "zho": ("Chinese", ("zh", "chi")),
+    "ara": ("Arabic", ("ar",)),
+    "hin": ("Hindi", ("hi",)),
+    "nld": ("Dutch", ("nl", "dut")),
+    "rus": ("Russian", ("ru",)),
+    "pol": ("Polish", ("pl",)),
 }
+
+
 def read_shared_contract(filename: str) -> dict:
     path = Path(__file__).with_name(filename)
     if not path.is_file():
@@ -59,7 +70,12 @@ def read_preparation_policy(path: Path) -> tuple[float, Track] | None:
     if not isinstance(track, dict) or set(track) != {"language", "kind"}:
         raise PreparationError("The preparation track policy is missing or invalid.")
     language, kind = track["language"], track["kind"]
-    if not isinstance(language, str) or not re.fullmatch("[a-z]{3}", language) or language == "und" or kind not in ("description", "standard"):
+    if (
+        not isinstance(language, str)
+        or not re.fullmatch("[a-z]{3}", language)
+        or language == "und"
+        or kind not in ("description", "standard")
+    ):
         raise PreparationError("The preparation language or track type is invalid.")
     confidence = preparation.get("minimumConfidence")
     if type(confidence) not in (float, int) or not 0.7 <= confidence <= 1:
@@ -87,7 +103,9 @@ def select_track(details: dict, selection: Track) -> dict:
         described = flags.get("visual_impaired") == 1 or bool(DESCRIPTION.search(title.lower()))
         if language not in languages or described != (selection.kind == "description"):
             continue
-        if selection.kind == "standard" and (flags.get("comment") == 1 or re.search(r"\bcommentary\b", title, re.I)):
+        if selection.kind == "standard" and (
+            flags.get("comment") == 1 or re.search(r"\bcommentary\b", title, re.IGNORECASE)
+        ):
             continue
         matches.append(stream)
     if matches:

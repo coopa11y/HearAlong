@@ -2,9 +2,9 @@
 
 import ast
 import io
-from pathlib import Path
 import sys
 import tokenize
+from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,8 +21,7 @@ DEFAULT = Budget(100, 30)
 
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 DECISIONS = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.match_case)
-TRIVIA = {tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.NEWLINE,
-          tokenize.COMMENT, tokenize.ENDMARKER}
+TRIVIA = {tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.ENDMARKER}
 
 
 def measure(function, code_lines: set[int]) -> Budget:

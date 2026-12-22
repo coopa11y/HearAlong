@@ -1,7 +1,7 @@
 """Title-level sync decisions. No searches, individual episode changes or removals."""
 
-from pathlib import Path
 import os
+from pathlib import Path
 
 from aligned_artifacts import ready_audio_path
 from arr_catalog import positive_id
@@ -29,8 +29,10 @@ def has_prepared_audio(catalog, title):
             folder.stat()
         except FileNotFoundError:
             continue
+
         def unavailable(error):
             raise error
+
         for directory, _, files in os.walk(folder, onerror=unavailable):
             for name in files:
                 if name.endswith(".hearalong.json"):
@@ -60,8 +62,11 @@ def decide(catalog, row, primary, companion, excluded, ongoing):
         return "protected" if companion and companion["monitored"] == row["expected"] else "held"
     if row["state"] in ("adding", "changing"):
         if companion and companion["monitored"] == row["expected"]:
-            if row["state"] == "adding" and (not positive_id(row["profile"]) or
-                    not positive_id(companion.get("qualityProfileId")) or companion["qualityProfileId"] != row["profile"]):
+            if row["state"] == "adding" and (
+                not positive_id(row["profile"])
+                or not positive_id(companion.get("qualityProfileId"))
+                or companion["qualityProfileId"] != row["profile"]
+            ):
                 return "protected"  # Never adopt a manually added title under another profile.
             return "recovered"
         # A lost response cannot tell us whether an operator intervened.

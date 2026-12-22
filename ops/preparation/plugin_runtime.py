@@ -1,13 +1,13 @@
 """Poll host-owner plugin decisions; publish an isolated, versioned heartbeat."""
 
-from contextlib import contextmanager
-from functools import cache
 import json
 import os
-from pathlib import Path
 import stat
 import threading
 import time
+from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
 
 from path_safety import atomic_write, open_parent
 
@@ -48,7 +48,7 @@ def read_plugin_policy(filename: str) -> tuple[str, dict[str, bool]] | None:
         policy = json.loads(raw.decode("utf-8"), parse_constant=reject_non_json_number)
         if policy_validator().is_valid(policy):
             return policy["installationId"], {role: policy["enabled"][role] for role in PLUGIN_IDS}
-    except (OSError, ValueError, RecursionError):
+    except OSError, ValueError, RecursionError:
         pass
     return None
 
@@ -73,13 +73,21 @@ def plugin_heartbeat(root: Path, capability: str):
                 policy = read_plugin_policy(filename) if filename else None
                 policy_mode = "compose" if not filename else ("managed" if policy else "unavailable")
                 payload = {
-                    "version": 1, "capability": capability, "id": name,
-                    "timestamp": int(time.time() * 1000), "policyMode": policy_mode,
+                    "version": 1,
+                    "capability": capability,
+                    "id": name,
+                    "timestamp": int(time.time() * 1000),
+                    "policyMode": policy_mode,
                     "installationId": policy[0] if policy else None,
                 }
                 # This non-secret status must be readable by the app even when the
                 # preparation role has a different media-share UID and GID.
-                atomic_write(root / "plugin-heartbeat.json", "w", lambda handle: json.dump(payload, handle), permissions=0o644)
+                atomic_write(
+                    root / "plugin-heartbeat.json",
+                    "w",
+                    lambda handle, snapshot=payload: json.dump(snapshot, handle),
+                    permissions=0o644,
+                )
             except OSError:
                 # Status expires if its directory is unavailable; it cannot enable any action.
                 pass

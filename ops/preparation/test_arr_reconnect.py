@@ -1,12 +1,12 @@
 """Exercise the controller's real intake, inventory and recovery journal with disposable mounts."""
 
-from contextlib import closing
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -23,10 +23,17 @@ class PairSettingsTests(unittest.TestCase):
         self.state, self.intake, self.active = (root / name for name in ("state", "intake", "active"))
         for path in (self.state, self.intake, self.active):
             path.mkdir()
-        self.enterContext(patch.dict(os.environ, {
-            "HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_ARR_ACTIVE_DIR": str(self.active),
-            "HEARALONG_ARR_SETTINGS_DIR": str(self.intake), "HEARALONG_ARR_SECRET_DIR": str(root),
-        }))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "HEARALONG_CONTROLLER_ONLY": "1",
+                    "HEARALONG_ARR_ACTIVE_DIR": str(self.active),
+                    "HEARALONG_ARR_SETTINGS_DIR": str(self.intake),
+                    "HEARALONG_ARR_SECRET_DIR": str(root),
+                },
+            )
+        )
         self.base = root / "bindings.json"
         self.database = self.state / "companion-inventory.sqlite"
         self.roles = {}
@@ -36,10 +43,19 @@ class PairSettingsTests(unittest.TestCase):
             local = root / role
             marker = "hearalong-identity-" + str(index) * 32
             (local / marker).mkdir(parents=True)
-            self.roles[role] = dict(endpoint=endpoint, marker=marker, localRoot=str(local),
-                                    arrRoot="/media", credentialSha256="0" * 64)
-            self.pairs[kind][role] = dict(endpoint=endpoint, libraryRoot="/media", key=sha256(role.encode()).hexdigest())
-        self.manifest = dict(version=1, roles=self.roles)
+            self.roles[role] = {
+                "endpoint": endpoint,
+                "marker": marker,
+                "localRoot": str(local),
+                "arrRoot": "/media",
+                "credentialSha256": "0" * 64,
+            }
+            self.pairs[kind][role] = {
+                "endpoint": endpoint,
+                "libraryRoot": "/media",
+                "key": sha256(role.encode()).hexdigest(),
+            }
+        self.manifest = {"version": 1, "roles": self.roles}
         self.base.write_text(json.dumps(self.manifest))
         self.enterContext(patch.object(arr_topology, "bound_directory", side_effect=Path))
         self.verify = self.enterContext(patch.object(arr_settings, "verify_remote"))
@@ -76,7 +92,10 @@ class PairSettingsTests(unittest.TestCase):
         self.base.write_text(json.dumps(self.manifest))
         self.assertEqual(set(arr_topology.read_manifest_bindings(self.manifest)), set(self.pairs["sonarr"]))
         radarr = self.pairs["radarr"]
-        duplicate = {**radarr, "primary_radarr": {**radarr["primary_radarr"], "key": self.pairs["sonarr"]["ad_sonarr"]["key"]}}
+        duplicate = {
+            **radarr,
+            "primary_radarr": {**radarr["primary_radarr"], "key": self.pairs["sonarr"]["ad_sonarr"]["key"]},
+        }
         self.assertEqual(self.submit("radarr", duplicate)["result"], "rejected")
         self.verify.assert_not_called()
         self.assertEqual(self.submit("radarr", radarr)["result"], "applied")
@@ -124,9 +143,11 @@ class PairSettingsTests(unittest.TestCase):
             self.assertEqual(result["inventoryConflict"], "radarr")
             self.assertEqual(arr_settings.active_overrides(self.manifest), self.pairs["sonarr"])
             self.assertEqual(len(arr_inventory.report(self.database, "", 10, "backfill")), 2)
-        with patch.object(arr_inventory, "publish_connections", side_effect=OSError("interrupted after inventory")):
-            with self.assertRaisesRegex(OSError, "interrupted"):
-                self.submit("radarr", radarr, resetInventory=True)
+        with (
+            patch.object(arr_inventory, "publish_connections", side_effect=OSError("interrupted after inventory")),
+            self.assertRaisesRegex(OSError, "interrupted"),
+        ):
+            self.submit("radarr", radarr, resetInventory=True)
         self.assert_inventory(0, {"tvdb:2:1:1"})
         bindings = arr_topology.read_manifest_bindings(self.manifest)
         pin = binding_pin(bindings, ("primary_radarr", "ad_radarr"))

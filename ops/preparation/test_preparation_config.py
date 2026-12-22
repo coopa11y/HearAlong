@@ -1,9 +1,9 @@
 import os
-from io import StringIO
+import time
 from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -13,10 +13,16 @@ from preparation_config import engine_environment, minimum_confidence, preparati
 
 class PreparationNamingTests(TestCase):
     def test_historical_options_and_engine_environment(self):
-        legacy = {"ADSYNC_DEVICE": "cpu", "ADSYNC_THREADS": "3", "ADSYNC_CACHE_DIR": "/private/cache",
-                  "ADSYNC_WORK_DIR": "/private/work", "ADSYNC_CONTROL_PATH": "/private/control",
-                  "ADSYNC_COMMAND_TIMEOUT_SECONDS": "123", "ADSYNC_MINIMUM_CONFIDENCE": "0.96",
-                  "HEARALONG_ADSYNC_MIN_FREE_BYTES": "456"}
+        legacy = {
+            "ADSYNC_DEVICE": "cpu",
+            "ADSYNC_THREADS": "3",
+            "ADSYNC_CACHE_DIR": "/private/cache",
+            "ADSYNC_WORK_DIR": "/private/work",
+            "ADSYNC_CONTROL_PATH": "/private/control",
+            "ADSYNC_COMMAND_TIMEOUT_SECONDS": "123",
+            "ADSYNC_MINIMUM_CONFIDENCE": "0.96",
+            "HEARALONG_ADSYNC_MIN_FREE_BYTES": "456",
+        }
         warnings = StringIO()
         with patch.dict(os.environ, legacy, clear=True), redirect_stderr(warnings):
             engine = engine_environment()
@@ -33,8 +39,11 @@ class PreparationNamingTests(TestCase):
         self.assertNotIn("/private/", warnings.getvalue())
 
     def test_worker_reads_named_settings_and_falls_back_to_defaults(self):
-        with patch.dict(os.environ, {"HEARALONG_PREPARATION_MINIMUM_CONFIDENCE": "0.95",
-                                     "HEARALONG_PREPARATION_MAPPINGS": "[]"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"HEARALONG_PREPARATION_MINIMUM_CONFIDENCE": "0.95", "HEARALONG_PREPARATION_MAPPINGS": "[]"},
+            clear=True,
+        ):
             self.assertEqual(preparation_setting("MAPPINGS"), "[]")
             self.assertEqual(minimum_confidence(), 0.95)
             self.assertEqual(preparation_setting("WORK_DIR", "/work"), "/work")
@@ -43,14 +52,22 @@ class PreparationNamingTests(TestCase):
         with TemporaryDirectory() as temp, patch.dict(os.environ, {"HEARALONG_PREPARATION_MIN_FREE_BYTES": "0"}):
             root = Path(temp).resolve()
             active = ("Movie.ad.1111111111111111.mka", "Movie.adsync-report.1111111111111111.json")
-            retired = ("Movie.ad.2222222222222222.mka", "Movie.adsync-report.2222222222222222.json",
-                       "Movie.companion.2222222222222222.mka", "Movie.alignment-report.2222222222222222.json")
+            retired = (
+                "Movie.ad.2222222222222222.mka",
+                "Movie.adsync-report.2222222222222222.json",
+                "Movie.companion.2222222222222222.mka",
+                "Movie.alignment-report.2222222222222222.json",
+            )
             other = "Other.ad.2222222222222222.mka"
             old = time.time() - 7 * 3600
             for name in (*active, *retired, other):
                 file = root / name
                 file.touch()
                 os.utime(file, (old, old))
-            output_capacity(root / "Movie.companion.mka", root / "Movie.alignment-report.json",
-                            {"audioFile": active[0], "reportFile": active[1]}, output_root=root)
+            output_capacity(
+                root / "Movie.companion.mka",
+                root / "Movie.alignment-report.json",
+                {"audioFile": active[0], "reportFile": active[1]},
+                output_root=root,
+            )
             self.assertEqual({file.name for file in root.iterdir()}, {*active, other})

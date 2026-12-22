@@ -1,10 +1,10 @@
 import hashlib
 import json
+import shutil
+import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 import monitor
@@ -16,9 +16,15 @@ from ready_index import REVISIONS, read_bounded_receipt, recover_ready_sources
 def ready_publication(primary, companion, audio, source):
     info = primary.stat()
     return {
-        "version": 1, "state": "ready", "sourcePath": source, "audioFile": audio.name,
-        "streamTitle": "Fixture audio", "adsyncRevision": REVISIONS["current"], "confidence": 0.98,
-        "sourceSize": str(info.st_size), "sourceMtimeNs": str(info.st_mtime_ns),
+        "version": 1,
+        "state": "ready",
+        "sourcePath": source,
+        "audioFile": audio.name,
+        "streamTitle": "Fixture audio",
+        "adsyncRevision": REVISIONS["current"],
+        "confidence": 0.98,
+        "sourceSize": str(info.st_size),
+        "sourceMtimeNs": str(info.st_mtime_ns),
         "generatedAt": datetime.now(UTC).isoformat(),
         "pairGeneration": monitor.pair_generation(info, companion.stat()),
         "audioSha256": hashlib.sha256(audio.read_bytes()).hexdigest(),
@@ -36,8 +42,17 @@ class ReadyReceiptRecovery(unittest.TestCase):
         self.primary.mkdir()
         self.old_output = self.root / "old-output"
         self.old_output.joinpath("Movies").mkdir(parents=True)
-        self.mappings = (MediaMapping(self.root / "overlay", self.primary, Path("/library"),
-                                      Path("/companions"), self.root / "retired", "Movies", "movie"),)
+        self.mappings = (
+            MediaMapping(
+                self.root / "overlay",
+                self.primary,
+                Path("/library"),
+                Path("/companions"),
+                self.root / "retired",
+                "Movies",
+                "movie",
+            ),
+        )
 
     def publish(self, name, **changes):
         media = self.primary / f"{name}.mkv"
@@ -46,10 +61,15 @@ class ReadyReceiptRecovery(unittest.TestCase):
         audio.write_bytes(b"test-audio")
         info = media.stat()
         row = {
-            "sourcePath": f"/library/{name}.mkv", "sourceSize": str(info.st_size),
-            "sourceMtimeNs": str(info.st_mtime_ns), "state": "ready", "version": 1,
-            "audioFile": audio.name, "confidence": 0.98,
-            "streamTitle": "Fixture description", "adsyncRevision": REVISIONS["current"],
+            "sourcePath": f"/library/{name}.mkv",
+            "sourceSize": str(info.st_size),
+            "sourceMtimeNs": str(info.st_mtime_ns),
+            "state": "ready",
+            "version": 1,
+            "audioFile": audio.name,
+            "confidence": 0.98,
+            "streamTitle": "Fixture description",
+            "adsyncRevision": REVISIONS["current"],
             "generatedAt": datetime.now(UTC).isoformat(),
             **dict.fromkeys(("sourceSha256", "adSourceSha256"), "a" * 64),
             "audioSha256": hashlib.sha256(b"test-audio").hexdigest(),
@@ -91,16 +111,18 @@ class ReadyReceiptRecovery(unittest.TestCase):
             result = monitor.monitor_cycle(False, False, True)
             return result, monitor.load_state()
 
-        with (patch.object(monitor, "OUTPUT_ROOT", self.old_output),
-              patch.object(monitor, "MAPPINGS", self.mappings),
-              patch.object(monitor, "STATE_PATH", self.root / "state.json"),
-              patch.object(monitor, "CONTROL_PATH", control),
-              patch.object(monitor, "discover_pairs", return_value=[(primary, companion)]) as discover,
-              patch.object(monitor, "output_paths", return_value=(audio, receipt, None, source)),
-              patch.object(monitor, "cleanup_abandoned_jobs", return_value=0),
-              patch.object(monitor, "preparation_confidence", return_value=0.9),
-              patch.object(monitor, "plugin_enabled", return_value=True),
-              patch.object(monitor, "prepare_pair", return_value="prepared") as worker):
+        with (
+            patch.object(monitor, "OUTPUT_ROOT", self.old_output),
+            patch.object(monitor, "MAPPINGS", self.mappings),
+            patch.object(monitor, "STATE_PATH", self.root / "state.json"),
+            patch.object(monitor, "CONTROL_PATH", control),
+            patch.object(monitor, "discover_pairs", return_value=[(primary, companion)]) as discover,
+            patch.object(monitor, "output_paths", return_value=(audio, receipt, None, source)),
+            patch.object(monitor, "cleanup_abandoned_jobs", return_value=0),
+            patch.object(monitor, "preparation_confidence", return_value=0.9),
+            patch.object(monitor, "plugin_enabled", return_value=True),
+            patch.object(monitor, "prepare_pair", return_value="prepared") as worker,
+        ):
             self.assertEqual(scan()[0]["ready"], 1)
             audio.write_bytes(b"truncated")
             result, state = scan()
@@ -130,8 +152,10 @@ class ReadyReceiptRecovery(unittest.TestCase):
     def test_only_settled_unchanged_generations_reuse_a_checksum(self):
         _, audio = self.publish("cache")
         now = max(audio.stat().st_ctime_ns, audio.stat().st_mtime_ns)
-        with (patch("aligned_artifacts.time.time_ns", return_value=now) as clock,
-              patch("aligned_artifacts.hashlib.file_digest", wraps=hashlib.file_digest) as digest):
+        with (
+            patch("aligned_artifacts.time.time_ns", return_value=now) as clock,
+            patch("aligned_artifacts.hashlib.file_digest", wraps=hashlib.file_digest) as digest,
+        ):
             expected = audio_digest(audio)
             self.assertEqual(audio_digest(audio), expected)
             self.assertEqual(digest.call_count, 2)
@@ -158,14 +182,16 @@ class ReadyReceiptRecovery(unittest.TestCase):
         new_output = self.root / "new-output"
         shutil.copytree(self.old_output, new_output)
         state_file = self.root / "fresh-state.json"
-        with (patch.object(monitor, "OUTPUT_ROOT", new_output),
-              patch.object(monitor, "MAPPINGS", self.mappings),
-              patch.object(monitor, "STATE_PATH", state_file),
-              patch.object(monitor, "discover_pairs", return_value=[]),
-              patch.object(monitor, "cleanup_abandoned_jobs", return_value=0),
-              patch.object(monitor, "retry_requests", return_value={}),
-              patch.object(monitor, "preparation_confidence", return_value=0.9),
-              patch.object(monitor, "prepare_pair") as prepare):
+        with (
+            patch.object(monitor, "OUTPUT_ROOT", new_output),
+            patch.object(monitor, "MAPPINGS", self.mappings),
+            patch.object(monitor, "STATE_PATH", state_file),
+            patch.object(monitor, "discover_pairs", return_value=[]),
+            patch.object(monitor, "cleanup_abandoned_jobs", return_value=0),
+            patch.object(monitor, "retry_requests", return_value={}),
+            patch.object(monitor, "preparation_confidence", return_value=0.9),
+            patch.object(monitor, "prepare_pair") as prepare,
+        ):
             self.assertEqual(monitor.monitor_cycle(False, False, True)["ready"], 2)
             state = monitor.load_state()
             self.assertEqual(state["readyCount"], 2)
@@ -199,9 +225,11 @@ class ReadyReceiptRecovery(unittest.TestCase):
             audio.write_text(parity["corruptAudioBytes"] if case["damaged"] else parity["audioBytes"], encoding="utf-8")
             receipt = self.old_output / "Movies" / f"{name}.hearalong.json"
             row = json.loads(receipt.read_text(encoding="utf-8"))
-            row.update(adsyncRevision=revisions[case["revision"]],
-                       generatedAt=(datetime.now(UTC) + timedelta(seconds=10)).isoformat(),
-                       audioSha256=hashlib.sha256(parity["audioBytes"].encode("utf-8")).hexdigest())
+            row.update(
+                adsyncRevision=revisions[case["revision"]],
+                generatedAt=(datetime.now(UTC) + timedelta(seconds=10)).isoformat(),
+                audioSha256=hashlib.sha256(parity["audioBytes"].encode("utf-8")).hexdigest(),
+            )
             if case["statFields"]:
                 info = media.stat()
                 row.update(sourceSize=str(info.st_size), sourceMtimeNs=str(info.st_mtime_ns))

@@ -17,11 +17,13 @@ def primary_tree(root):
 
 
 def verified_relative(binding, title, file):
-    if not isinstance(file, dict):
-        raise ValueError("Arr did not include the imported file record.")
+    match file:
+        case dict():
+            candidate = file.get("path")
+        case _:
+            raise ValueError("Arr did not include the imported file record.")
     root, local = Path(binding[2]), binding[3]
     folder = Path(canonical_absolute(title.get("path")))
-    candidate = file.get("path")
     if not candidate:
         relative = file.get("relativePath")
         if not isinstance(relative, str) or not relative or relative.startswith("/"):
@@ -47,7 +49,8 @@ def episode_files(catalog, role, title):
     indexed = row_index(episodes, lambda row: episode_identity(row, series))
     return {
         coordinate: verified_relative(catalog.bindings[role], title, row.get("episodeFile"))
-        for coordinate, row in indexed.items() if row.get("hasFile") is True
+        for coordinate, row in indexed.items()
+        if row.get("hasFile") is True
     }
 
 
