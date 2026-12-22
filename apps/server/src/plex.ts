@@ -164,7 +164,9 @@ async function plexLibraryRows<T>(
           "X-Plex-Container-Start": String(offset),
           "X-Plex-Container-Size": String(limit),
         });
+        // Plex omits Part.Stream on section listings by default. ID-only access checks don't need track data.
         if (fields) query.set("includeFields", fields);
+        else query.set("includeElements", "Stream");
         const page = await plexGet(
           connection,
           "/library/sections/" + encodeURIComponent(key) + "/all?" + query,
