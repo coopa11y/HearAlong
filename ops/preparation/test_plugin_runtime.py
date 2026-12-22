@@ -1,9 +1,9 @@
 import json
 import os
-from pathlib import Path
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from plugin_runtime import plugin_enabled, plugin_heartbeat, read_plugin_policy
@@ -12,8 +12,12 @@ INSTALLATION_ID = "1" * 32
 
 
 def write_policy(path, preparation, arr):
-    path.write_text(json.dumps({"version": 1, "installationId": INSTALLATION_ID,
-                                "enabled": {"preparation": preparation, "arr": arr}}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {"version": 1, "installationId": INSTALLATION_ID, "enabled": {"preparation": preparation, "arr": arr}}
+        ),
+        encoding="utf-8",
+    )
 
 
 class PluginRuntimeTest(unittest.TestCase):

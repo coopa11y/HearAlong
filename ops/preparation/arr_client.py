@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
-from http.client import HTTPException
 import json
 import os
-from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from http.client import HTTPException
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-
-
 ARRS = {
-    "primary_radarr": (os.environ.get("PRIMARY_RADARR_URL", "http://radarr:7878").rstrip("/"), "/secrets/primary-radarr.xml"),
-    "ad_radarr": (os.environ.get("COMPANION_RADARR_URL", os.environ.get("AD_RADARR_URL", "http://radarr-ad:7878")).rstrip("/"), "/secrets/ad-radarr.xml"),
-    "primary_sonarr": (os.environ.get("PRIMARY_SONARR_URL", "http://sonarr:8989").rstrip("/"), "/secrets/primary-sonarr.xml"),
-    "ad_sonarr": (os.environ.get("COMPANION_SONARR_URL", os.environ.get("AD_SONARR_URL", "http://sonarr-ad:8989")).rstrip("/"), "/secrets/ad-sonarr.xml"),
+    "primary_radarr": (
+        os.environ.get("PRIMARY_RADARR_URL", "http://radarr:7878").rstrip("/"),
+        "/secrets/primary-radarr.xml",
+    ),
+    "ad_radarr": (
+        os.environ.get("COMPANION_RADARR_URL", os.environ.get("AD_RADARR_URL", "http://radarr-ad:7878")).rstrip("/"),
+        "/secrets/ad-radarr.xml",
+    ),
+    "primary_sonarr": (
+        os.environ.get("PRIMARY_SONARR_URL", "http://sonarr:8989").rstrip("/"),
+        "/secrets/primary-sonarr.xml",
+    ),
+    "ad_sonarr": (
+        os.environ.get("COMPANION_SONARR_URL", os.environ.get("AD_SONARR_URL", "http://sonarr-ad:8989")).rstrip("/"),
+        "/secrets/ad-sonarr.xml",
+    ),
 }
 
 
@@ -56,9 +66,15 @@ def api_key(path: str) -> str:
 
 def endpoint_address(base: str) -> tuple[str, str]:
     address = urlsplit(base)
-    if (address.scheme not in {"http", "https"} or not address.hostname or "@" in address.netloc
-            or address.query or address.fragment or any(ord(c) <= 32 or c == "\\" for c in base)
-            or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*", address.path)):
+    if (
+        address.scheme not in {"http", "https"}
+        or not address.hostname
+        or "@" in address.netloc
+        or address.query
+        or address.fragment
+        or any(ord(c) <= 32 or c == "\\" for c in base)
+        or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*", address.path)
+    ):
         raise ValueError("Invalid Arr endpoint.")
     port = address.port or (443 if address.scheme == "https" else 80)
     host = address.hostname.rstrip(".")
@@ -67,26 +83,42 @@ def endpoint_address(base: str) -> tuple[str, str]:
     return f"{address.scheme}://{host}:{port}", address.path
 
 
-def api(instance: str, path: str, method: str = "GET", body: object | None = None,
-        query: dict[str, object] | None = None, *, timeout: int = 60, credential: str | None = None) -> object:
+def api(
+    instance: str,
+    path: str,
+    method: str = "GET",
+    body: object | None = None,
+    query: dict[str, object] | None = None,
+    *,
+    timeout: int = 60,
+    credential: str | None = None,
+) -> object:
     if method != "GET":
         check_arr_write()
     base, key_path = ARRS[instance]
-    return _request_api(instance, base, path, method, body, query, timeout=timeout,
-                        credential=credential, key_path=key_path)
+    return _request_api(
+        instance, base, path, method, body, query, timeout=timeout, credential=credential, key_path=key_path
+    )
 
 
-def _request_api(instance, base, path, method, body=None, query=None, *, timeout=60, credential=None,
-                 key_path=None, catalog=False):
+def _request_api(
+    instance, base, path, method, body=None, query=None, *, timeout=60, credential=None, key_path=None, catalog=False
+):
     if catalog and (method != "GET" or path not in ("movie", "series") or body is not None or query is not None):
         raise ValueError("Only full title catalogs can use the streaming reader.")
     if method != "GET":
         check_arr_write()
     url = _arr_url(base, path, query)
     data = json.dumps(body).encode() if body is not None else None
-    request = Request(url, data=data, method=method,
-                      headers={"X-Api-Key": credential if credential is not None else api_key(key_path),
-                               "Content-Type": "application/json"})
+    request = Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "X-Api-Key": credential if credential is not None else api_key(key_path),
+            "Content-Type": "application/json",
+        },
+    )
     return _json_response(request, instance, path, timeout, catalog=catalog)
 
 
@@ -107,6 +139,7 @@ def _json_response(request, instance, path, timeout, *, catalog=False):
         with ARR_OPENER.open(request, timeout=timeout) as response:
             if catalog:
                 from arr_catalog_stream import read_titles
+
                 return read_titles(response, path)
             payload = response.read(8 * 1024 * 1024 + 1)
             if len(payload) > 8 * 1024 * 1024:

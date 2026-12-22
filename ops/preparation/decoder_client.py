@@ -3,8 +3,8 @@
 import http.client
 import json
 import os
-from pathlib import Path
 import socket
+from pathlib import Path
 
 
 class DecoderConnection(http.client.HTTPConnection):
@@ -49,8 +49,8 @@ def probe_isolated(path: Path) -> dict[str, object]:
         if len(payload) > 2 * 1024 * 1024:
             raise RuntimeError("The isolated media decoder returned oversized metadata.")
         result = json.loads(payload)
-        if not isinstance(result, dict):
-            raise RuntimeError("The isolated media decoder returned invalid metadata.")
-        return result
+        if isinstance(result, dict):
+            return result
+        raise RuntimeError("The isolated media decoder returned invalid metadata.")
     finally:
         connection.close()

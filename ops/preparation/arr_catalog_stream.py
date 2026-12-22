@@ -1,12 +1,11 @@
 """Read unpaged Servarr title arrays without keeping covers, descriptions or release metadata."""
 
 import codecs
-from http.client import HTTPException
 import json
 import re
-from sys import getsizeof
 import time
-
+from http.client import HTTPException
+from sys import getsizeof
 
 CHUNK = 64 * 1024
 MAX_RESPONSE_BYTES = 512 * 1024 * 1024
@@ -90,9 +89,11 @@ def _objects(response):
 
 
 def _fields(row, names):
-    if not isinstance(row, dict):
-        raise ValueError("Expected a catalog object.")
-    values = {key: row[key] for key in names if key in row}
+    match row:
+        case dict():
+            values = {key: row[key] for key in names if key in row}
+        case _:
+            raise ValueError("Expected a catalog object.")
     if any(value is not None and type(value) not in (bool, str, int) for value in values.values()):
         raise ValueError("Invalid catalog field type.")
     return values

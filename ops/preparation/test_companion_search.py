@@ -1,14 +1,13 @@
-from contextlib import closing
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 
-import test_mappings
 import arr_client
 import companion_search as search
 from imported_pairs import imported_pairs
@@ -20,11 +19,13 @@ def companion_binding(endpoint):
 
 class CompanionSearchTests(unittest.TestCase):
     def test_disabled_search_never_reads_bindings_or_opens_network(self):
-        with (patch.object(search, "companion_search_enabled", return_value=False),
-              patch.object(search, "read_manifest_bindings") as bindings,
-              patch.object(search, "_request_api") as network):
-            with self.assertRaisesRegex(RuntimeError, "disabled"):
-                search.submit({}, Path("unused"), "movie", 90)
+        with (
+            patch.object(search, "companion_search_enabled", return_value=False),
+            patch.object(search, "read_manifest_bindings") as bindings,
+            patch.object(search, "_request_api") as network,
+            self.assertRaisesRegex(RuntimeError, "disabled"),
+        ):
+            search.submit({}, Path("unused"), "movie", 90)
         bindings.assert_not_called()
         network.assert_not_called()
 
@@ -32,12 +33,14 @@ class CompanionSearchTests(unittest.TestCase):
         binding = {"ad_sonarr": companion_binding("https://ad.invalid:443")}
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "state.sqlite"
-            with (patch.object(search, "companion_search_enabled", return_value=True),
-                  patch.object(search, "read_manifest_bindings", return_value=binding),
-                  patch.object(search, "verify_target", return_value=("ad_sonarr", 17)),
-                  patch.object(search.journal, "binding_pin", return_value="test-pin"),
-                  patch.dict(os.environ, {"AD_SONARR_ALLOWED_ENDPOINTS": "https://ad.invalid"}),
-                  patch.object(arr_client.ARR_OPENER, "open", side_effect=TimeoutError("lost response")) as post):
+            with (
+                patch.object(search, "companion_search_enabled", return_value=True),
+                patch.object(search, "read_manifest_bindings", return_value=binding),
+                patch.object(search, "verify_target", return_value=("ad_sonarr", 17)),
+                patch.object(search.journal, "binding_pin", return_value="test-pin"),
+                patch.dict(os.environ, {"AD_SONARR_ALLOWED_ENDPOINTS": "https://ad.invalid"}),
+                patch.object(arr_client.ARR_OPENER, "open", side_effect=TimeoutError("lost response")) as post,
+            ):
                 with self.assertRaises(TimeoutError):
                     search.submit({}, database, "episode", 90, 0, 2)
                 with self.assertRaisesRegex(RuntimeError, "already reserved"):
@@ -49,18 +52,26 @@ class CompanionSearchTests(unittest.TestCase):
             self.assertEqual(json.loads(request.data), {"name": "EpisodeSearch", "episodeIds": [17]})
             self.assertFalse(search.journal.cancel_unsent(database, "tvdb:90:0:2"))
             with closing(sqlite3.connect(database)) as db:
-                self.assertEqual(db.execute("SELECT identity, command_id FROM submitted").fetchall(), [("tvdb:90:0:2", None)])
+                self.assertEqual(
+                    db.execute("SELECT identity, command_id FROM submitted").fetchall(), [("tvdb:90:0:2", None)]
+                )
 
     def test_plugin_disabled_after_preflight_allows_only_fresh_confirmation_on_approved_alias(self):
         binding = {"ad_radarr": companion_binding("https://alternate.invalid:443/radarr")}
-        env = {"HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_COMPANION_SEARCH": "1",
-               "AD_RADARR_ALLOWED_ENDPOINTS": "https://alternate.invalid/radarr"}
-        with (tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True),
-              patch.object(search, "plugin_enabled", side_effect=[True, False, True, True]),
-              patch.object(search, "read_manifest_bindings", return_value=binding),
-              patch.object(search, "verify_target", side_effect=[("ad_radarr", 17), ("ad_radarr", 18)]),
-              patch.object(search.journal, "binding_pin", side_effect=["old", "old", "fresh", "fresh"]),
-              patch.object(arr_client.ARR_OPENER, "open") as network):
+        env = {
+            "HEARALONG_CONTROLLER_ONLY": "1",
+            "HEARALONG_COMPANION_SEARCH": "1",
+            "AD_RADARR_ALLOWED_ENDPOINTS": "https://alternate.invalid/radarr",
+        }
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, env, clear=True),
+            patch.object(search, "plugin_enabled", side_effect=[True, False, True, True]),
+            patch.object(search, "read_manifest_bindings", return_value=binding),
+            patch.object(search, "verify_target", side_effect=[("ad_radarr", 17), ("ad_radarr", 18)]),
+            patch.object(search.journal, "binding_pin", side_effect=["old", "old", "fresh", "fresh"]),
+            patch.object(arr_client.ARR_OPENER, "open") as network,
+        ):
             db = Path(folder) / "state.sqlite"
             with self.assertRaisesRegex(search.NotSubmitted, "disabled"):
                 search.submit({}, db, "movie", 90, expected_pin="old")
@@ -81,15 +92,20 @@ class CompanionSearchTests(unittest.TestCase):
         approved = "https://alternate.invalid:443/approved"
         valid = companion_binding(approved)
         cases = [companion_binding(approved + "-other"), (*valid[:-1], "changed")]
-        with (tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"AD_RADARR_ALLOWED_ENDPOINTS": approved}),
-              patch.object(search, "companion_search_enabled", return_value=True),
-              patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
-              patch.object(search.journal, "binding_pin", return_value="pin"),
-              patch.object(arr_client.ARR_OPENER, "open") as network):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, {"AD_RADARR_ALLOWED_ENDPOINTS": approved}),
+            patch.object(search, "companion_search_enabled", return_value=True),
+            patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
+            patch.object(search.journal, "binding_pin", return_value="pin"),
+            patch.object(arr_client.ARR_OPENER, "open") as network,
+        ):
             db = Path(folder) / "state.sqlite"
             for binding in cases:
-                with (patch.object(search, "read_manifest_bindings", return_value={"ad_radarr": binding}),
-                      self.assertRaises(search.NotSubmitted)):
+                with (
+                    patch.object(search, "read_manifest_bindings", return_value={"ad_radarr": binding}),
+                    self.assertRaises(search.NotSubmitted),
+                ):
                     search.submit({}, db, "movie", 90)
                 self.assertFalse(search.journal.exists(db, "tmdb:90", for_submission=True))
             network.assert_not_called()
@@ -120,14 +136,18 @@ class CompanionSearchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no matching Arr binding"):
                 search.journal.check_binding(db, "tmdb:10", "different")
             self.assertEqual(search.journal.check_binding(db, "tmdb:10", "pinned"), 1)
+
             def collect(_, state, kind, number):
                 if number == 11:
                     raise search.ImportPending("not ready")
                 if number == 12:
                     raise search.journal.SearchHeld("different binding")
                 search.journal.complete(state, f"tmdb:{number}", kind, "one.mkv", "two.mkv")
-            with (patch.object(search, "collect", side_effect=collect) as checked,
-                  patch.object(search, "submit") as submit):
+
+            with (
+                patch.object(search, "collect", side_effect=collect) as checked,
+                patch.object(search, "submit") as submit,
+            ):
                 self.assertEqual(search.resume_pending({}, db), {"collected": 1, "pending": 1, "held": 1})
                 self.assertEqual(search.resume_pending({}, db), {"collected": 0, "pending": 0, "held": 0})
             self.assertEqual(checked.call_count, 3)
@@ -148,13 +168,15 @@ class CompanionSearchTests(unittest.TestCase):
     def test_binding_change_after_reservation_stops_before_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "state.sqlite"
-            with (patch.object(search, "companion_search_enabled", return_value=True),
-                  patch.object(search, "read_manifest_bindings", return_value={}),
-                  patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
-                  patch.object(search.journal, "binding_pin", side_effect=["original", "changed"]),
-                  patch.object(arr_client.ARR_OPENER, "open") as network):
-                with self.assertRaisesRegex(search.NotSubmitted, "changed before search"):
-                    search.submit({}, db, "movie", 90)
+            with (
+                patch.object(search, "companion_search_enabled", return_value=True),
+                patch.object(search, "read_manifest_bindings", return_value={}),
+                patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
+                patch.object(search.journal, "binding_pin", side_effect=["original", "changed"]),
+                patch.object(arr_client.ARR_OPENER, "open") as network,
+                self.assertRaisesRegex(search.NotSubmitted, "changed before search"),
+            ):
+                search.submit({}, db, "movie", 90)
             network.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "stopped before submission"):
                 search.journal.check_binding(db, "tmdb:90", "original")
@@ -163,13 +185,15 @@ class CompanionSearchTests(unittest.TestCase):
     def test_controller_rejects_binding_changed_since_ui_confirmation(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "state.sqlite"
-            with (patch.object(search, "companion_search_enabled", return_value=True),
-                  patch.object(search, "read_manifest_bindings", return_value={}),
-                  patch.object(search.journal, "binding_pin", return_value="changed"),
-                  patch.object(search, "verify_target") as verify,
-                  patch.object(search, "_request_api") as network):
-                with self.assertRaisesRegex(RuntimeError, "changed after confirmation"):
-                    search.submit({}, db, "movie", 90, expected_pin="original")
+            with (
+                patch.object(search, "companion_search_enabled", return_value=True),
+                patch.object(search, "read_manifest_bindings", return_value={}),
+                patch.object(search.journal, "binding_pin", return_value="changed"),
+                patch.object(search, "verify_target") as verify,
+                patch.object(search, "_request_api") as network,
+                self.assertRaisesRegex(RuntimeError, "changed after confirmation"),
+            ):
+                search.submit({}, db, "movie", 90, expected_pin="original")
             verify.assert_not_called()
             network.assert_not_called()
             self.assertFalse(db.exists())
@@ -183,17 +207,22 @@ class CompanionSearchTests(unittest.TestCase):
             ("ad_sonarr", "history/failed/8", "POST", None),
             ("ad_radarr", "moviefile/1", "DELETE", None),
         ]
-        with (patch.dict(os.environ, {"HEARALONG_COMPANION_SEARCH": "1", "HEARALONG_CONTROLLER_ONLY": "1"}),
-              patch.dict(arr_client.ARRS, {"ad_radarr": ("https://arr.invalid", "unused")}),
-              patch.object(arr_client.ARR_OPENER, "open") as network):
+        with (
+            patch.dict(os.environ, {"HEARALONG_COMPANION_SEARCH": "1", "HEARALONG_CONTROLLER_ONLY": "1"}),
+            patch.dict(arr_client.ARRS, {"ad_radarr": ("https://arr.invalid", "unused")}),
+            patch.object(arr_client.ARR_OPENER, "open") as network,
+        ):
             for role, path, method, body in tries:
                 with self.subTest(role=role, path=path), self.assertRaisesRegex(RuntimeError, "read-only"):
                     arr_client._request_api(role, "https://arr.invalid", path, method, body, credential="unused")
             network.assert_not_called()
 
     def test_search_contract_refuses_primary_invalid_ids_and_untrusted_http(self):
-        env = {"HEARALONG_COMPANION_SEARCH": "1", "HEARALONG_CONTROLLER_ONLY": "1",
-               "AD_RADARR_ALLOWED_ENDPOINTS": "http://alias.invalid:7878"}
+        env = {
+            "HEARALONG_COMPANION_SEARCH": "1",
+            "HEARALONG_CONTROLLER_ONLY": "1",
+            "AD_RADARR_ALLOWED_ENDPOINTS": "http://alias.invalid:7878",
+        }
         binding = companion_binding("http://alias.invalid:7878")
         with patch.dict(os.environ, env, clear=True):
             for role, target in (("primary_radarr", 1), ("ad_radarr", True), ("ad_radarr", [1, 2]), ("ad_radarr", 0)):
@@ -208,7 +237,10 @@ class CompanionSearchTests(unittest.TestCase):
     def test_unmonitored_primary_blocks_dispatch_before_reservation(self):
         for kind, title, file in (("movie", False, False), ("episode", False, True), ("episode", True, False)):
             rows = ("primary", "companion", ({"monitored": title}, {"monitored": file}), ({}, {}))
-            with patch.object(search, "bound_titles", return_value=rows), self.assertRaisesRegex(RuntimeError, "monitoring"):
+            with (
+                patch.object(search, "bound_titles", return_value=rows),
+                self.assertRaisesRegex(RuntimeError, "monitoring"),
+            ):
                 search.verify_target({}, kind, 90, 1, 2)
 
     def test_existing_companion_or_upgrade_profile_fails_closed(self):
@@ -217,13 +249,17 @@ class CompanionSearchTests(unittest.TestCase):
         missing = {"id": 8, "hasFile": False, "monitored": True, "qualityProfileId": 2}
         existing = {**missing, "hasFile": True}
         with patch.object(search, "verify_remote"):
-            with patch.object(search, "fetch_title", side_effect=[(primary, primary), (existing, existing)]):
-                with self.assertRaisesRegex(RuntimeError, "missing companion"):
-                    search.verify_target(bindings, "movie", 90, None, None)
-            with (patch.object(search, "fetch_title", side_effect=[(primary, primary), (missing, missing)]),
-                  patch.object(search, "remote_call", return_value={"id": 2, "upgradeAllowed": True})):
-                with self.assertRaisesRegex(RuntimeError, "upgrades disabled"):
-                    search.verify_target(bindings, "movie", 90, None, None)
+            with (
+                patch.object(search, "fetch_title", side_effect=[(primary, primary), (existing, existing)]),
+                self.assertRaisesRegex(RuntimeError, "missing companion"),
+            ):
+                search.verify_target(bindings, "movie", 90, None, None)
+            with (
+                patch.object(search, "fetch_title", side_effect=[(primary, primary), (missing, missing)]),
+                patch.object(search, "remote_call", return_value={"id": 2, "upgradeAllowed": True}),
+                self.assertRaisesRegex(RuntimeError, "upgrades disabled"),
+            ):
+                search.verify_target(bindings, "movie", 90, None, None)
 
     def test_import_handoff_only_pairs_files_inside_distinct_mapped_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,14 +273,18 @@ class CompanionSearchTests(unittest.TestCase):
             database = folder / "handoff.sqlite"
             with closing(sqlite3.connect(database)) as db, db:
                 db.execute("CREATE TABLE imported (kind TEXT, primary_rel TEXT, companion_rel TEXT)")
-                db.executemany("INSERT INTO imported VALUES ('episode',?,?)",
-                               ((left.name, right.name) for _ in range(10_001)))
-                db.executemany("INSERT INTO imported VALUES (?, ?, ?)", [
-                    ("movie", left.name, right.name),
-                    ("movie", "../two/companion.mkv", right.name),
-                    ("movie", left.name, "/unmapped/companion.mkv"),
-                    ("episode", left.name, right.name),
-                ])
+                db.executemany(
+                    "INSERT INTO imported VALUES ('episode',?,?)", ((left.name, right.name) for _ in range(10_001))
+                )
+                db.executemany(
+                    "INSERT INTO imported VALUES (?, ?, ?)",
+                    [
+                        ("movie", left.name, right.name),
+                        ("movie", "../two/companion.mkv", right.name),
+                        ("movie", left.name, "/unmapped/companion.mkv"),
+                        ("episode", left.name, right.name),
+                    ],
+                )
             mappings = [(None, primary, None, None, companion, None, "movie")]
             self.assertEqual(imported_pairs(database, mappings, {".mkv"}), [(left, right)])
             self.assertEqual(imported_pairs(database, mappings * 2, {".mkv"}), [])

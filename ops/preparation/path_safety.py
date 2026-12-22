@@ -1,9 +1,9 @@
 """Resolve output directories component-by-component without following links."""
 
-from contextlib import contextmanager
 import os
-from pathlib import Path
 import uuid
+from contextlib import contextmanager
+from pathlib import Path
 
 
 @contextmanager
@@ -41,7 +41,9 @@ def atomic_write(target: Path, mode: str, write, permissions: int = 0o640) -> No
         temp = f".{target.name}.{uuid.uuid4().hex}.partial"
         source = temp if directory is not None else str(target.with_name(temp))
         dest = target.name if directory is not None else str(target)
-        descriptor = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), permissions, dir_fd=directory)
+        descriptor = os.open(
+            source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), permissions, dir_fd=directory
+        )
         try:
             with os.fdopen(descriptor, mode, **({"encoding": "utf-8"} if mode == "w" else {})) as handle:
                 write(handle)

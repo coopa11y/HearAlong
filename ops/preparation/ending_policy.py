@@ -6,14 +6,17 @@ from pathlib import Path
 
 DEFAULT_KEY = "$default"
 
+
 def ending_rule(path: Path, source: str) -> float | dict | str | None:
     try:
         rules = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    if not isinstance(rules, dict):
-        raise ValueError("Ending policy must be a settings object.")
-    value = rules.get(source, rules.get(DEFAULT_KEY))
+    match rules:
+        case dict():
+            value = rules.get(source, rules.get(DEFAULT_KEY))
+        case _:
+            raise ValueError("Ending policy must be a settings object.")
     if value is None or value == "strict":
         return value
     if isinstance(value, dict):

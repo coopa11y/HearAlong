@@ -1,8 +1,8 @@
 """Contracts for the dependency-free worker/engine complexity gate."""
 
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from check_python_complexity import check_tree
 
