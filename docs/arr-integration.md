@@ -150,6 +150,8 @@ Search requests are processed independently of the inventory cycle, even without
 
 **View inventory findings** shows each app's progress and last complete scan. If a title moved outside a verified library root, correct its folder in Arr. Other safe findings can still appear. The affected pass remains incomplete and does not remove older findings. A changed catalog needs a new pass. If one provider is unavailable or rate-limits requests, its scan backs off for at least one minute while the other pair can continue.
 
+**Partial scan** means the controller could not verify every title. If a row says **On hold**, check the file status in both Arr apps. Correct missing or inconsistent information there. The controller retries without starting a search for the uncertain title. Other titles can still be checked. Use **Refresh findings** after the next pass to see whether the hold cleared.
+
 Choose **View inventory findings**. If only **Monitor ongoing** is enabled, that view opens first. Use **Show findings** to switch views and the page controls to move forward or back. **Refresh findings** rereads the current page without returning to the first page or forcing a new scan.
 
 Findings are snapshots of what Arr reported, not statements about its queue or history. They include titles not added to the companion Arr. View up to 100 findings at a time with the command below; use the last identity as `--after` for the next page:
