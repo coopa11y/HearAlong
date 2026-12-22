@@ -116,9 +116,9 @@ export async function plexLibraryProfile(connection: EmbyConnection, id: string)
   return { Id: plexCatalogProfile, Name: "Libraries available to this Plex token" };
 }
 
-export async function plexItemDetails(connection: EmbyConnection, id: string): Promise<EmbyItem> {
+export async function plexItemDetails(connection: EmbyConnection, id: string, signal?: AbortSignal): Promise<EmbyItem> {
   if (!plexId(id)) throw new Error("Invalid Plex item.");
-  const payload = await plexGet(connection, "/library/metadata/" + encodeURIComponent(id));
+  const payload = await plexGet(connection, "/library/metadata/" + encodeURIComponent(id), signal);
   const metadata = validList<PlexMetadata>(payload.Metadata, payload.size);
   const item = metadata.length === 1 && metadata[0]?.ratingKey === id ? plexItem(metadata[0]) : undefined;
   if (!item) throw new Error("Plex returned a different item.");
