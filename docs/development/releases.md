@@ -77,6 +77,12 @@ For GPL-3.0-only releases, when distributing images, make the corresponding sour
 
 Never change repository visibility as an incidental part of a release. Making the project public is a separate owner-approved operation after the public-readiness checklist passes.
 
+## Browser compatibility
+
+The HTTP routes serve the bundled HearAlong browser. They are not a general public integration API. Keep the previous release's status, session and Browse reads usable during an upgrade. Prefer additive fields. Test the previous request shapes against the candidate, not just the latest shared types.
+
+When a mutation can no longer be applied safely, return a conflict or validation error with a specific recovery step. Never guess a playback target or replay a request after a lost response. In particular, an older tab must reload before sending TV controls. Test unchanged reads, changed targets and stale writes on both sides of a server restart in `browser-compatibility.integration.test.ts`. Update the release notes before retiring a request shape.
+
 ## Recovery and rollback
 
 Before an update, keep your Compose files, image digest manifest, and a stopped-service configuration backup together. If the update fails, stop the affected services and preserve their logs and current data. Only roll back to a supported release whose image pins and compatible backup you already have. Use the app, decoder, and enabled plugins from one build and follow the [guarded restore procedure](../administration.md#restore).
