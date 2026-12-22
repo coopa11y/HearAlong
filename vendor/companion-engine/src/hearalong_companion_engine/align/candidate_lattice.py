@@ -7,8 +7,8 @@ against repetitive musical content, with speech-likeness scoring per window.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable
 
 import librosa
 import numpy as np
@@ -63,7 +63,7 @@ def build_candidate_lattice(
     win_samples = int(window_sec / sec_per_sample)
     step_samples = int(step_sec / sec_per_sample)
     search_samples = int(search_radius_sec / sec_per_sample)
-    hint_samples = int(round(offset_hint / sec_per_sample))
+    hint_samples = round(offset_hint / sec_per_sample)
 
     # Precompute mel spectrogram info for speech scoring
     mel = ad_features.mel  # (n_mels, n_frames), dB re track max
@@ -81,7 +81,7 @@ def build_candidate_lattice(
         companion_window = slice(ad_start, ad_start + win_samples)
         ad_seg = signals.companion[companion_window].copy()
         ad_seg -= np.mean(ad_seg)
-        ad_energy = np.sqrt(np.sum(ad_seg ** 2))
+        ad_energy = np.sqrt(np.sum(ad_seg**2))
         ad_center_sec = (ad_start + win_samples / 2) * sec_per_sample
         if ad_energy < 1e-10:
             return CandidateWindow(source_center=ad_center_sec, candidates=[], speech_score=0.0, energy=0.0)
@@ -89,7 +89,7 @@ def build_candidate_lattice(
         # Search region in video, centred on the expected offset for this
         # window (fingerprint-informed when available, global otherwise)
         if offset_hint_fn is not None:
-            h = int(round(offset_hint_fn(ad_center_sec) / sec_per_sample))
+            h = round(offset_hint_fn(ad_center_sec) / sec_per_sample)
         else:
             h = hint_samples
         nominal_vid_start = ad_start + h
@@ -101,8 +101,13 @@ def build_candidate_lattice(
             correlation = signals.correlate(slice(search_start, search_end), companion_window, compute)
             if correlation is not None:
                 candidates = rank_peaks(
-                    correlation, search_start=search_start, win_samples=win_samples, sec_per_sample=sec_per_sample,
-                    ad_center_sec=ad_center_sec, min_score=min_score, max_candidates=max_candidates,
+                    correlation,
+                    search_start=search_start,
+                    win_samples=win_samples,
+                    sec_per_sample=sec_per_sample,
+                    ad_center_sec=ad_center_sec,
+                    min_score=min_score,
+                    max_candidates=max_candidates,
                 )
         if not candidates:
             return CandidateWindow(
@@ -114,8 +119,12 @@ def build_candidate_lattice(
 
         # Speech-likeness score from mel spectrogram
         speech_score = _compute_speech_score(
-            mel, mel_hop_sec, ad_center_sec, window_sec,
-            narration_lo, narration_hi,
+            mel,
+            mel_hop_sec,
+            ad_center_sec,
+            window_sec,
+            narration_lo,
+            narration_hi,
         )
 
         return CandidateWindow(
@@ -128,9 +137,14 @@ def build_candidate_lattice(
     return _scan_windows(ad_positions, _one_window, threads, on_progress)
 
 
-def _scan_windows(ad_positions: range, one_window: Callable[[int], CandidateWindow],
-                  threads: int | None, on_progress: Callable[[int, int], None] | None) -> list[CandidateWindow]:
+def _scan_windows(
+    ad_positions: range,
+    one_window: Callable[[int], CandidateWindow],
+    threads: int | None,
+    on_progress: Callable[[int, int], None] | None,
+) -> list[CandidateWindow]:
     total_windows = len(ad_positions)
+
     # Windows are independent, and numpy/scipy release the GIL for the heavy
     # array work (the FFTs dominate), so a thread pool spreads the scan across
     # every core without copying the waveforms.  Windows are batched into
@@ -147,11 +161,10 @@ def _scan_windows(ad_positions: range, one_window: Callable[[int], CandidateWind
         chunk_len = max(1, min(64, total_windows // (n_workers * 4) or 1))
         bounds = list(range(0, total_windows, chunk_len))
         slots = [[] for _ in bounds]
-        with ThreadPoolExecutor(max_workers=n_workers, initializer=worker_initializer(threads, native_threads=1)) as pool:
-            futures = {
-                pool.submit(_chunk, b, min(b + chunk_len, total_windows)): i
-                for i, b in enumerate(bounds)
-            }
+        with ThreadPoolExecutor(
+            max_workers=n_workers, initializer=worker_initializer(threads, native_threads=1)
+        ) as pool:
+            futures = {pool.submit(_chunk, b, min(b + chunk_len, total_windows)): i for i, b in enumerate(bounds)}
             n_done = 0
             for future in as_completed(futures):
                 result = future.result()
@@ -212,7 +225,7 @@ def augment_lattice_with_fingerprint(
     # survive a running median.
     smoothed = raw.copy()
     for i in np.nonzero(~np.isnan(raw))[0]:
-        hood = raw[max(0, i - 2): i + 3]
+        hood = raw[max(0, i - 2) : i + 3]
         hood = hood[~np.isnan(hood)]
         if len(hood) >= 3:
             smoothed[i] = float(np.median(hood))
@@ -221,24 +234,27 @@ def augment_lattice_with_fingerprint(
     for i, w in enumerate(lattice):
         if np.isnan(smoothed[i]):
             continue
-        if only_weak and any(c.score >= 0.55 and abs(c.offset_sec - smoothed[i]) <= 0.15
-                             for c in w.candidates):
+        if only_weak and any(c.score >= 0.55 and abs(c.offset_sec - smoothed[i]) <= 0.15 for c in w.candidates):
             continue
         score = min(max_score, 0.4 + 0.02 * int(counts[i]))
-        w.candidates.append(OffsetCandidate(
-            offset_sec=float(smoothed[i]),
-            score=score,
-            peak_sharpness=1.0,
-            peak_ratio=1.0,
-            source="fingerprint",
-        ))
+        w.candidates.append(
+            OffsetCandidate(
+                offset_sec=float(smoothed[i]),
+                score=score,
+                peak_sharpness=1.0,
+                peak_ratio=1.0,
+                source="fingerprint",
+            )
+        )
         w.candidates.sort(key=lambda c: -c.score)
         n_augmented += 1
 
     if n_augmented:
         log.info(
             "Fingerprint anchors: %d of %d windows anchored from %d landmark matches",
-            n_augmented, len(lattice), len(t_ad),
+            n_augmented,
+            len(lattice),
+            len(t_ad),
         )
     return n_augmented
 

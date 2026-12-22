@@ -1,4 +1,5 @@
 """Blockwise feature extraction agrees with the full-spectrogram reference."""
+
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -7,7 +8,6 @@ from unittest.mock import patch
 
 import librosa
 import numpy as np
-
 from hearalong_companion_engine.features.extract_basic import extract_basic_features
 
 
@@ -16,7 +16,8 @@ def _reference(y, sr, n_fft, hop, n_mels, n_mfcc):
     power = np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop))
     np.square(power, out=power)
     mel = librosa.power_to_db(
-        librosa.feature.melspectrogram(S=power, sr=sr, n_mels=n_mels), ref=np.max,
+        librosa.feature.melspectrogram(S=power, sr=sr, n_mels=n_mels),
+        ref=np.max,
     )
     full_mel = librosa.power_to_db(librosa.feature.melspectrogram(S=power, sr=sr))
     return {
@@ -39,23 +40,39 @@ class BasicFeatureTests(TestCase):
         for n_fft, hop, length, dtype, n_mfcc in cases:
             with self.subTest(n_fft=n_fft, hop=hop, length=length, dtype=dtype, n_mfcc=n_mfcc):
                 audio = rng.standard_normal(length).astype(dtype)
-                audio[:length // 3] *= 0.005  # Whole-track reference must survive quiet blocks.
-                audio[length // 3:length // 2] = 0
+                audio[: length // 3] *= 0.005  # Whole-track reference must survive quiet blocks.
+                audio[length // 3 : length // 2] = 0
                 # Only the whole-track reference pads the intentionally short input.
-                warning = self.assertWarnsRegex(
-                    UserWarning, rf"n_fft={n_fft} is too large for input signal of length={length}",
-                ) if length < n_fft else nullcontext()
+                warning = (
+                    self.assertWarnsRegex(
+                        UserWarning,
+                        rf"n_fft={n_fft} is too large for input signal of length={length}",
+                    )
+                    if length < n_fft
+                    else nullcontext()
+                )
                 with warning:
                     expected = _reference(audio, 16000, n_fft, hop, 48, n_mfcc)
-                with (patch("hearalong_companion_engine.features.extract_basic._BLOCK_FRAMES", 37),
-                      patch("hearalong_companion_engine.features.extract_basic.librosa.stft", wraps=librosa.stft) as fft):
+                with (
+                    patch("hearalong_companion_engine.features.extract_basic._BLOCK_FRAMES", 37),
+                    patch("hearalong_companion_engine.features.extract_basic.librosa.stft", wraps=librosa.stft) as fft,
+                ):
                     actual = extract_basic_features(
-                        audio, 16000, n_fft=n_fft, hop_length=hop, n_mels=48, n_mfcc=n_mfcc,
+                        audio,
+                        16000,
+                        n_fft=n_fft,
+                        hop_length=hop,
+                        n_mels=48,
+                        n_mfcc=n_mfcc,
                     )
                 self.assertEqual(fft.call_count, (len(expected["rms"]) + 36) // 37)
                 self.assertTrue(all(len(call.args[0]) <= n_fft + 36 * hop for call in fft.call_args_list))
                 self.assertEqual(actual.duration, length / 16000)
                 for name, reference in expected.items():
                     np.testing.assert_allclose(
-                        getattr(actual, name), reference, rtol=1e-4, atol=2e-4, err_msg=name,
+                        getattr(actual, name),
+                        reference,
+                        rtol=1e-4,
+                        atol=2e-4,
+                        err_msg=name,
                     )

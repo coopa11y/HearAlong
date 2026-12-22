@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 
@@ -38,7 +37,10 @@ def print_summary(report: SyncReport, *, threshold: float = 0.70) -> None:
         table.add_row("Content identity", report.identity_check.get("status", "unknown"))
     if report.quality_check:
         table.add_row("Local output checks", report.quality_check.get("status", "unknown"))
-    table.add_row("Compute", f"{report.compute_backend} ({report.gpu_correlations} GPU, {report.cpu_correlations} CPU correlations)")
+    table.add_row(
+        "Compute",
+        f"{report.compute_backend} ({report.gpu_correlations} GPU, {report.cpu_correlations} CPU correlations)",
+    )
     if report.compute_device:
         table.add_row("GPU", report.compute_device)
 

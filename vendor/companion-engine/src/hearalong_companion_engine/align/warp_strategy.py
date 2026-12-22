@@ -64,7 +64,9 @@ def _augment(lattice, plan: TimingPlan, config: SyncConfig) -> int:
             100.0 * coverage,
         )
         plan.fp_anchor_windows = augment_lattice_with_fingerprint(
-            lattice, fp, only_weak=coverage >= config.fp_anchor_min_coverage,
+            lattice,
+            fp,
+            only_weak=coverage >= config.fp_anchor_min_coverage,
         )
         if plan.fp_anchor_windows:
             windows_with_candidates = sum(1 for w in lattice if w.candidates)
@@ -77,9 +79,9 @@ def _augment(lattice, plan: TimingPlan, config: SyncConfig) -> int:
 
 
 def _fit(lattice, pair: AnalysisPair, plan: TimingPlan, config: SyncConfig, fp_hint_fn) -> None:
+    from hearalong_companion_engine.align.refine import refine_warp_boundaries
     from hearalong_companion_engine.align.warp_decode import decode_warp_path
     from hearalong_companion_engine.align.warp_fit import fit_warp_function
-    from hearalong_companion_engine.align.refine import refine_warp_boundaries
 
     fp, timing_debug = plan.evidence.fp, plan.timing_debug
     log.info("Step 8/12: Decoding optimal warp path")
@@ -97,7 +99,9 @@ def _fit(lattice, pair: AnalysisPair, plan: TimingPlan, config: SyncConfig, fp_h
 
     log.info("Step 8.5/12: Fitting continuous warp function")
     warp_fns, warp_segment_ranges, warp_path_result = fit_warp_function(
-        warp_points, plan.ad_duration, plan.video_duration,
+        warp_points,
+        plan.ad_duration,
+        plan.video_duration,
         anchor_fraction=config.warp_anchor_fraction,
         discontinuity_threshold=config.warp_discontinuity_threshold,
         terminal_support=fp.terminal_support if fp is not None else None,
@@ -105,25 +109,39 @@ def _fit(lattice, pair: AnalysisPair, plan: TimingPlan, config: SyncConfig, fp_h
     warp_path_result.path_cost = warp_cost
     timing_debug["post_vetting_path"] = [p.model_dump() for p in warp_path_result.points]
     timing_debug["boundary_refinement"] = refine_warp_boundaries(
-        warp_fns, warp_segment_ranges, warp_path_result, pair.y_vid, pair.y_ad, pair.sr,
+        warp_fns,
+        warp_segment_ranges,
+        warp_path_result,
+        pair.y_vid,
+        pair.y_ad,
+        pair.sr,
     )
     timing_debug["refined_path"] = [p.model_dump() for p in warp_path_result.points]
 
     # Convert warp anchor points to Anchor objects for report compat
-    plan.anchors = [Anchor(
-        source_time=p.source_time,
-        target_time=p.target_time,
-        score=p.confidence,
-        window=config.anchor_window_sec,
-    ) for p in warp_path_result.anchor_points]
+    plan.anchors = [
+        Anchor(
+            source_time=p.source_time,
+            target_time=p.target_time,
+            score=p.confidence,
+            window=config.anchor_window_sec,
+        )
+        for p in warp_path_result.anchor_points
+    ]
     plan.warp_fns = warp_fns
     plan.warp_segment_ranges = warp_segment_ranges
     plan.warp_path = warp_path_result
     plan.mode = "warp"
 
 
-def try_warp(pair: AnalysisPair, plan: TimingPlan, config: SyncConfig,
-             compute: CorrelationBackend, threads: int, offset_windows: list[float]) -> bool:
+def try_warp(
+    pair: AnalysisPair,
+    plan: TimingPlan,
+    config: SyncConfig,
+    compute: CorrelationBackend,
+    threads: int,
+    offset_windows: list[float],
+) -> bool:
     """Leave the plan available for piecewise fallback when matches are sparse."""
     from hearalong_companion_engine.align.candidate_lattice import build_candidate_lattice
 
@@ -132,16 +150,22 @@ def try_warp(pair: AnalysisPair, plan: TimingPlan, config: SyncConfig,
     log.info(
         "Step 7/12: Building candidate lattice (search radius ±%.0f s, %s)",
         search_radius,
-        f"{len(plan.evidence.fp.spans)} fingerprint span hints" if fp_hint_fn is not None
+        f"{len(plan.evidence.fp.spans)} fingerprint span hints"
+        if fp_hint_fn is not None
         else f"global hint {plan.global_offset or 0.0:+.2f} s",
     )
     with progress:
         lattice_task = progress.add_task("Building lattice", total=1)
+
         def _lattice_progress(cur: int, tot: int) -> None:
             progress.update(lattice_task, total=tot, completed=cur)
+
         lattice = build_candidate_lattice(
-            pair.vid_feat, pair.ad_feat,
-            y_vid=pair.y_vid, y_ad=pair.y_ad, audio_sr=pair.sr,
+            pair.vid_feat,
+            pair.ad_feat,
+            y_vid=pair.y_vid,
+            y_ad=pair.y_ad,
+            audio_sr=pair.sr,
             window_sec=config.anchor_window_sec,
             step_sec=config.anchor_step_sec,
             search_radius_sec=search_radius,

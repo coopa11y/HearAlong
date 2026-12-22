@@ -10,7 +10,6 @@ sustained evidence that agrees with the hint — must still be followed.
 from __future__ import annotations
 
 import pytest
-
 from hearalong_companion_engine.align.warp_decode import decode_warp_path
 from hearalong_companion_engine.models import CandidateWindow, OffsetCandidate
 
@@ -18,10 +17,7 @@ from hearalong_companion_engine.models import CandidateWindow, OffsetCandidate
 def _win(center: float, cands: list[tuple[float, float]], speech: float = 0.5) -> CandidateWindow:
     return CandidateWindow(
         source_center=center,
-        candidates=[
-            OffsetCandidate(offset_sec=o, score=s, peak_sharpness=2.0, peak_ratio=2.0)
-            for o, s in cands
-        ],
+        candidates=[OffsetCandidate(offset_sec=o, score=s, peak_sharpness=2.0, peak_ratio=2.0) for o, s in cands],
         speech_score=speech,
         energy=1.0,
     )

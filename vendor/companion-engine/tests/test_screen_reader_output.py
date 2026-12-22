@@ -4,14 +4,13 @@ import subprocess
 
 import numpy as np
 import pytest
-from typer.testing import CliRunner
-
 from hearalong_companion_engine.cli import app
 from hearalong_companion_engine.media.mux import mux_ad_track
 from hearalong_companion_engine.media.probe import probe
 from hearalong_companion_engine.models import SyncReport
 from hearalong_companion_engine.report import json_report
 from hearalong_companion_engine.utils.subprocesses import FFmpegError, _find_binary
+from typer.testing import CliRunner
 
 BOX_DRAWING = set("─│┌┐└┘├┤┬┴┼╭╮╰╯━┃")
 
@@ -19,16 +18,34 @@ BOX_DRAWING = set("─│┌┐└┘├┤┬┴┼╭╮╰╯━┃")
 def _ffmpeg(*args):
     subprocess.run(
         [_find_binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
 @pytest.fixture(scope="module")
 def tiny_video(tmp_path_factory):
     path = tmp_path_factory.mktemp("cli") / "episode.mkv"
-    _ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=1",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
-            "-map", "0:v", "-map", "1:a", "-c:v", "ffv1", "-c:a", "flac", path)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=32x32:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=1",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        path,
+    )
     return path
 
 
@@ -41,8 +58,9 @@ def junk_file(tmp_path):
 
 def test_mux_failure_carries_ffmpegs_reason(tiny_video, tmp_path):
     with pytest.raises(FFmpegError, match="(?i)encoder not found"):
-        mux_ad_track(tiny_video, np.zeros(48000, dtype=np.float32), 48000, tmp_path / "out.mkv",
-                     codec="no_such_encoder")
+        mux_ad_track(
+            tiny_video, np.zeros(48000, dtype=np.float32), 48000, tmp_path / "out.mkv", codec="no_such_encoder"
+        )
 
 
 def test_unreadable_media_is_named_with_its_reason(junk_file):
@@ -64,8 +82,9 @@ def test_cli_failure_is_a_plain_error_line(tiny_video, junk_file, tmp_path):
 
 
 def test_withheld_output_exits_nonzero_and_says_so(tiny_video, tmp_path, monkeypatch):
-    report = SyncReport(mode="warp", confidence=0.95,
-                        identity_check={"status": "fail", "reasons": ["Shared intro only"]})
+    report = SyncReport(
+        mode="warp", confidence=0.95, identity_check={"status": "fail", "reasons": ["Shared intro only"]}
+    )
     monkeypatch.setattr("hearalong_companion_engine._pipeline.run_pipeline", lambda **kwargs: report)
     ad = tmp_path / "ad.wav"
     ad.write_bytes(b"placeholder")
@@ -75,8 +94,12 @@ def test_withheld_output_exits_nonzero_and_says_so(tiny_video, tmp_path, monkeyp
 
 
 def test_bracketed_path_parts_survive_printing(capsys):
-    report = SyncReport(mode="warp", confidence=0.95, output_path=r"D:\Movies\Alien [extended]\Alien [extended].AD.mkv",
-                        warnings=["Check the [x265] release"])
+    report = SyncReport(
+        mode="warp",
+        confidence=0.95,
+        output_path=r"D:\Movies\Alien [extended]\Alien [extended].AD.mkv",
+        warnings=["Check the [x265] release"],
+    )
     json_report.print_summary(report)
     out = capsys.readouterr().out
     assert "Alien [extended].AD.mkv" in out and "[x265]" in out

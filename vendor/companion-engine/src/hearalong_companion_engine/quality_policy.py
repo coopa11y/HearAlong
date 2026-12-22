@@ -8,13 +8,14 @@ measurements, while preserving the uncertainty in the returned evidence.
 
 from __future__ import annotations
 
-from copy import deepcopy
 import math
-from typing import Iterable
-
+from collections.abc import Iterable
+from copy import deepcopy
 
 QC_DECISION_POLICY_REVISION = "bounded-local-uncertainty-v1"
-_OLD_CONTEXT_CAP = "More than three percent of the rendered track relies on bounded context instead of direct timing evidence"
+_OLD_CONTEXT_CAP = (
+    "More than three percent of the rendered track relies on bounded context instead of direct timing evidence"
+)
 
 
 def _merge(ranges: Iterable[tuple[float, float]]) -> list[list[float]]:
@@ -29,8 +30,13 @@ def _merge(ranges: Iterable[tuple[float, float]]) -> list[list[float]]:
 
 def _strong_aligned(measurement: dict, tolerance: float) -> bool:
     lag = measurement.get("lag_sec")
-    return (measurement.get("status") == "strong" and isinstance(lag, (int, float))
-            and math.isfinite(lag) and abs(lag) <= tolerance and not measurement.get("conflict"))
+    return (
+        measurement.get("status") == "strong"
+        and isinstance(lag, (int, float))
+        and math.isfinite(lag)
+        and abs(lag) <= tolerance
+        and not measurement.get("conflict")
+    )
 
 
 def _quiet_both_tracks(waveform: dict) -> bool:
@@ -60,14 +66,21 @@ def _flank_bounds(measurement: dict, start: float, end: float, side: str) -> tup
     observed = (measurement.get("sample_start_sec"), measurement.get("sample_end_sec"))
     if not all(isinstance(value, (int, float)) for value in observed):
         return None
-    if any(abs(a - b) > .002 for a, b in zip(observed, expected_sample)):
+    if any(abs(a - b) > 0.002 for a, b in zip(observed, expected_sample)):
         return None
     return (start - 6, start - 2) if side == "before" else (end + 2, end + 6)
 
 
-def _bounded_context(window: dict, *, duration: float, tolerance: float,
-                     uncertainty: list[list[float]], cuts: list[float],
-                     max_gap: float, max_disagreement: float) -> tuple[bool, str]:
+def _bounded_context(
+    window: dict,
+    *,
+    duration: float,
+    tolerance: float,
+    uncertainty: list[list[float]],
+    cuts: list[float],
+    max_gap: float,
+    max_disagreement: float,
+) -> tuple[bool, str]:
     start, end = float(window["start_sec"]), float(window["end_sec"])
     component = next((part for part in uncertainty if part[0] <= start and part[1] >= end), [start, end])
     if component[1] - component[0] > max_gap:
@@ -101,10 +114,16 @@ def _initial_reasons(result: dict) -> tuple[list[str], list[str]]:
     failures = list(result.get("failures") or [])
     # Replace only the old aggregator's derived messages. Preserve all other
     # review reasons, including conflicting evidence and decoder diagnostics.
-    derived = {"Missing reliable alignment evidence in one or more thirds",
-               "Independent waveform corroboration missing in one or more thirds", _OLD_CONTEXT_CAP}
-    reviews = [reason for reason in result.get("review_reasons", [])
-               if reason not in derived and not reason.startswith("Insufficient local shared-audio evidence at ")]
+    derived = {
+        "Missing reliable alignment evidence in one or more thirds",
+        "Independent waveform corroboration missing in one or more thirds",
+        _OLD_CONTEXT_CAP,
+    }
+    reviews = [
+        reason
+        for reason in result.get("review_reasons", [])
+        if reason not in derived and not reason.startswith("Insufficient local shared-audio evidence at ")
+    ]
     identity = result.get("identity") or {}
     if identity.get("status") == "fail":
         failures.extend(identity.get("reasons") or ["Distributed content identity failed"])
@@ -113,9 +132,17 @@ def _initial_reasons(result: dict) -> tuple[list[str], list[str]]:
     return failures, reviews
 
 
-def _assess_windows(windows: list[dict], failures: list[str], reviews: list[str], *,
-                    duration: float, tolerance: float, cuts: list[float],
-                    max_context_gap_sec: float, max_flank_disagreement_sec: float) -> set[int]:
+def _assess_windows(
+    windows: list[dict],
+    failures: list[str],
+    reviews: list[str],
+    *,
+    duration: float,
+    tolerance: float,
+    cuts: list[float],
+    max_context_gap_sec: float,
+    max_flank_disagreement_sec: float,
+) -> set[int]:
     """Classify the copied windows and return thirds with direct timing evidence."""
     uncertain_windows = [row for row in windows if row.get("status") not in {"pass", "silent", "fail"}]
     uncertainty = _merge((float(row["start_sec"]), float(row["end_sec"])) for row in uncertain_windows)
@@ -125,8 +152,13 @@ def _assess_windows(windows: list[dict], failures: list[str], reviews: list[str]
         status = window.get("status")
         waveform = window.get("waveform") or {}
         lag = waveform.get("lag_sec")
-        measured_error = (waveform.get("status") == "strong" and not waveform.get("conflict")
-                          and isinstance(lag, (int, float)) and math.isfinite(lag) and abs(lag) > tolerance)
+        measured_error = (
+            waveform.get("status") == "strong"
+            and not waveform.get("conflict")
+            and isinstance(lag, (int, float))
+            and math.isfinite(lag)
+            and abs(lag) > tolerance
+        )
         if status == "fail" or measured_error:
             window["status"] = "fail"
             failures.append(f"Coherent local timing error at {start:.3f}-{end:.3f} s")
@@ -134,20 +166,34 @@ def _assess_windows(windows: list[dict], failures: list[str], reviews: list[str]
             if _strong_aligned(waveform, tolerance):
                 independent_thirds.add(min(2, int(((start + end) / 2) / duration * 3)))
         elif status == "silent":
-            window["policy_assessment"] = {"accepted_bounded_uncertainty": False, "directly_measured": False,
-                                            "reason": "Both tracks contain negligible local audio energy"}
+            window["policy_assessment"] = {
+                "accepted_bounded_uncertainty": False,
+                "directly_measured": False,
+                "reason": "Both tracks contain negligible local audio energy",
+            }
         elif _quiet_both_tracks(waveform):
             window["status"] = "near_silent"
-            window["policy_assessment"] = {"accepted_bounded_uncertainty": False, "directly_measured": False,
-                                            "reason": "Both tracks have independently characterized negligible local audio energy"}
+            window["policy_assessment"] = {
+                "accepted_bounded_uncertainty": False,
+                "directly_measured": False,
+                "reason": "Both tracks have independently characterized negligible local audio energy",
+            }
         elif status != "silent":
-            accepted, reason = _bounded_context(window, duration=duration, tolerance=tolerance,
-                                                uncertainty=uncertainty, cuts=cuts,
-                                                max_gap=max_context_gap_sec,
-                                                max_disagreement=max_flank_disagreement_sec)
+            accepted, reason = _bounded_context(
+                window,
+                duration=duration,
+                tolerance=tolerance,
+                uncertainty=uncertainty,
+                cuts=cuts,
+                max_gap=max_context_gap_sec,
+                max_disagreement=max_flank_disagreement_sec,
+            )
             window["status"] = "supported_context" if accepted else "review"
-            window["policy_assessment"] = {"accepted_bounded_uncertainty": accepted,
-                                            "directly_measured": False, "reason": reason}
+            window["policy_assessment"] = {
+                "accepted_bounded_uncertainty": accepted,
+                "directly_measured": False,
+                "reason": reason,
+            }
             if not accepted:
                 reviews.append(f"Unresolved local timing at {start:.3f}-{end:.3f} s: {reason}")
     return independent_thirds
@@ -158,7 +204,7 @@ def evaluate_quality_policy(
     *,
     cut_times: Iterable[float] = (),
     max_context_gap_sec: float = 5.0,
-    max_flank_disagreement_sec: float = .035,
+    max_flank_disagreement_sec: float = 0.035,
 ) -> dict:
     """Return a copied QC record with an explicit local publication decision.
 
@@ -171,9 +217,11 @@ def evaluate_quality_policy(
     """
     result = deepcopy(evidence)
     duration = float(result.get("duration_sec", 0))
-    tolerance = float(result.get("tolerance_sec", .150))
-    if not all(math.isfinite(value) and value > 0 for value in
-               (duration, tolerance, max_context_gap_sec, max_flank_disagreement_sec)):
+    tolerance = float(result.get("tolerance_sec", 0.150))
+    if not all(
+        math.isfinite(value) and value > 0
+        for value in (duration, tolerance, max_context_gap_sec, max_flank_disagreement_sec)
+    ):
         raise ValueError("QC duration and policy tolerances must be finite and positive")
     cuts = [float(value) for value in cut_times]
     if not all(math.isfinite(value) for value in cuts):
@@ -185,8 +233,14 @@ def evaluate_quality_policy(
             raise ValueError("QC window lies outside the rendered timeline")
     failures, reviews = _initial_reasons(result)
     independent_thirds = _assess_windows(
-        windows, failures, reviews, duration=duration, tolerance=tolerance, cuts=cuts,
-        max_context_gap_sec=max_context_gap_sec, max_flank_disagreement_sec=max_flank_disagreement_sec,
+        windows,
+        failures,
+        reviews,
+        duration=duration,
+        tolerance=tolerance,
+        cuts=cuts,
+        max_context_gap_sec=max_context_gap_sec,
+        max_flank_disagreement_sec=max_flank_disagreement_sec,
     )
     if result.get("status") == "fail" and not failures:
         failures.append("The signal verifier reported a failure without a localized explanation")
@@ -195,18 +249,26 @@ def evaluate_quality_policy(
     bounded = _merge((row["start_sec"], row["end_sec"]) for row in windows if row.get("status") == "supported_context")
     unresolved = _merge((row["start_sec"], row["end_sec"]) for row in windows if row.get("status") == "review")
     measured = _merge((row["start_sec"], row["end_sec"]) for row in windows if row.get("status") == "pass")
-    quiet = _merge((row["start_sec"], row["end_sec"]) for row in windows if row.get("status") in {"silent", "near_silent"})
+    quiet = _merge(
+        (row["start_sec"], row["end_sec"]) for row in windows if row.get("status") in {"silent", "near_silent"}
+    )
     bounded_seconds = sum(end - start for start, end in bounded)
-    result.update(status="fail" if failures else "review" if reviews else "pass",
-                  failures=list(dict.fromkeys(failures)), review_reasons=list(dict.fromkeys(reviews)),
-                  decision_policy_revision=QC_DECISION_POLICY_REVISION,
-                  supported_context_coverage=bounded_seconds / duration,
-                  policy_summary={"bounded_unmeasured_ranges": bounded, "bounded_unmeasured_sec": bounded_seconds,
-                                  "unresolved_ranges": unresolved,
-                                  "directly_supported_check_ranges": measured,
-                                  "quiet_unmeasured_ranges": quiet,
-                                  "independent_thirds": sorted(independent_thirds),
-                                  "max_context_gap_sec": max_context_gap_sec,
-                                  "max_flank_disagreement_sec": max_flank_disagreement_sec,
-                                  "limitation": "Bounded context is not directly measured audio or semantic narration validation."})
+    result.update(
+        status="fail" if failures else "review" if reviews else "pass",
+        failures=list(dict.fromkeys(failures)),
+        review_reasons=list(dict.fromkeys(reviews)),
+        decision_policy_revision=QC_DECISION_POLICY_REVISION,
+        supported_context_coverage=bounded_seconds / duration,
+        policy_summary={
+            "bounded_unmeasured_ranges": bounded,
+            "bounded_unmeasured_sec": bounded_seconds,
+            "unresolved_ranges": unresolved,
+            "directly_supported_check_ranges": measured,
+            "quiet_unmeasured_ranges": quiet,
+            "independent_thirds": sorted(independent_thirds),
+            "max_context_gap_sec": max_context_gap_sec,
+            "max_flank_disagreement_sec": max_flank_disagreement_sec,
+            "limitation": "Bounded context is not directly measured audio or semantic narration validation.",
+        },
+    )
     return result

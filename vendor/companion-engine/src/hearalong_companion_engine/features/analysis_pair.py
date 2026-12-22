@@ -38,6 +38,7 @@ class Sources:
 @dataclass
 class AnalysisPair:
     """Transient samples and features. Nothing here should survive into HQ decoding."""
+
     y_vid: NDArray
     y_ad: NDArray
     vid_feat: FeatureBundle
@@ -70,8 +71,12 @@ def select_sources(video_path: Path, ad_path: Path, config: SyncConfig) -> Sourc
     ad_stream = next((s for s in ad_info.audio_streams if s.index == ad_stream_index), ad_info.audio_streams[0])
     ad_hq_sr = ad_stream.sample_rate or config.output_sr
     if ad_stream_index is not None:
-        log.info("AD audio: stream %d (lang=%s, %s)", ad_stream.index, ad_stream.language or "untagged",
-                 ad_stream.title or "untitled")
+        log.info(
+            "AD audio: stream %d (lang=%s, %s)",
+            ad_stream.index,
+            ad_stream.language or "untagged",
+            ad_stream.title or "untitled",
+        )
 
     # On multi-audio sources, analyze the stream matching the AD language
     # rather than blindly the first — dual-audio releases often put a dub
@@ -81,6 +86,7 @@ def select_sources(video_path: Path, ad_path: Path, config: SyncConfig) -> Sourc
     original_audio = None
     if config.prepare_audio or len(video_info.audio_streams) > 1:
         from hearalong_companion_engine.media.prep import pick_audio_stream
+
         picked = pick_audio_stream(video_info, language=config.ad_language, strict=config.prepare_audio)
         if config.prepare_audio:
             tag = (picked.language or "").lower()
@@ -90,12 +96,16 @@ def select_sources(video_path: Path, ad_path: Path, config: SyncConfig) -> Sourc
         vid_audio_index = picked.index
         log.info(
             "Analysis audio: stream %d (lang=%s, %d ch)",
-            picked.index, picked.language or "untagged", picked.channels or 0,
+            picked.index,
+            picked.language or "untagged",
+            picked.channels or 0,
         )
     return Sources(
         Source(video_path, video_info, vid_audio_index),
         Source(ad_path, ad_info, ad_stream_index),
-        original_audio, ad_hq_sr, ad_stream.duration or ad_info.duration,
+        original_audio,
+        ad_hq_sr,
+        ad_stream.duration or ad_info.duration,
     )
 
 
@@ -125,7 +135,8 @@ def _decode_pair(inputs, config, threads, cache, debug):
     with futures.ThreadPoolExecutor(max_workers=pair_workers, initializer=worker_initializer(threads)) as pool:
         jobs = {
             index: pool.submit(decode_analysis_audio, source.info, source.index, config, threads=extraction_threads)
-            for index, source in enumerate(inputs) if cached_audio[index] is None
+            for index, source in enumerate(inputs)
+            if cached_audio[index] is None
         }
         decoded = {index: job.result() for index, job in jobs.items()}
     del jobs  # finished futures would keep the decoded audio alive
@@ -150,12 +161,15 @@ def _decode_pair(inputs, config, threads, cache, debug):
 
 
 def _valid_features(artifact, config: SyncConfig) -> bool:
-    return (artifact is not None and set(artifact) == {"rms", "onset", "mel", "mfcc"}
-            and artifact["rms"].ndim == artifact["onset"].ndim == 1
-            and artifact["mel"].ndim == artifact["mfcc"].ndim == 2
-            and artifact["rms"].shape == artifact["onset"].shape
-            and artifact["mel"].shape == (config.n_mels, len(artifact["rms"]))
-            and artifact["mfcc"].shape == (config.n_mfcc, len(artifact["rms"])))
+    return (
+        artifact is not None
+        and set(artifact) == {"rms", "onset", "mel", "mfcc"}
+        and artifact["rms"].ndim == artifact["onset"].ndim == 1
+        and artifact["mel"].ndim == artifact["mfcc"].ndim == 2
+        and artifact["rms"].shape == artifact["onset"].shape
+        and artifact["mel"].shape == (config.n_mels, len(artifact["rms"]))
+        and artifact["mfcc"].shape == (config.n_mfcc, len(artifact["rms"]))
+    )
 
 
 def extract_features(y, config, cache=None, source_key=None, name=None) -> FeatureBundle:
@@ -163,12 +177,12 @@ def extract_features(y, config, cache=None, source_key=None, name=None) -> Featu
     from hearalong_companion_engine.features.extract_basic import extract_basic_features
 
     sr = config.analysis_sr
-    feat_kwargs = dict(
-        hop_length=config.hop_length,
-        n_fft=config.n_fft,
-        n_mels=config.n_mels,
-        n_mfcc=config.n_mfcc,
-    )
+    feat_kwargs = {
+        "hop_length": config.hop_length,
+        "n_fft": config.n_fft,
+        "n_mels": config.n_mels,
+        "n_mfcc": config.n_mfcc,
+    }
     key = derived_key(source_key, {"kind": "basic-features", **feat_kwargs}) if source_key else None
     artifact = cache.get(key) if cache is not None and key else None
     if _valid_features(artifact, config):
@@ -191,8 +205,10 @@ def analyze_sources(sources: Sources, config: SyncConfig, threads: int, debug: W
     # Video and AD features are independent; librosa's FFT/BLAS work
     # releases the GIL, so two threads cut this step roughly in half.
     with futures.ThreadPoolExecutor(max_workers=min(2, threads), initializer=worker_initializer(threads)) as pool:
-        jobs = [pool.submit(extract_features, audio[i], config, cache, keys[i], source.path.name)
-                for i, source in enumerate(inputs)]
+        jobs = [
+            pool.submit(extract_features, audio[i], config, cache, keys[i], source.path.name)
+            for i, source in enumerate(inputs)
+        ]
         vid_feat, ad_feat = (job.result() for job in jobs)
     if debug:
         _save_debug_features(vid_feat, ad_feat, debug)

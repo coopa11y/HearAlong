@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.align.drift import estimate_drift
 from hearalong_companion_engine.compute import CorrelationBackend
 from hearalong_companion_engine.models import Anchor, FeatureBundle
@@ -15,23 +14,34 @@ def test_fitted_drift_reconstructs_measured_video_positions(monkeypatch, stretch
     sr, duration = 100, 600.0
     audio = np.zeros(int(sr * duration))
     features = FeatureBundle(
-        sr=sr, hop_length=1, duration=duration,
-        rms=np.zeros(10), onset=np.zeros(10),
-        mel=np.zeros((2, 10)), mfcc=np.zeros((2, 10)),
+        sr=sr,
+        hop_length=1,
+        duration=duration,
+        rms=np.zeros(10),
+        onset=np.zeros(10),
+        mel=np.zeros((2, 10)),
+        mfcc=np.zeros((2, 10)),
     )
 
     def measured_match(vid, ad, video_time, *args, **kwargs):
         # Existing local matcher semantics: it locates each video window in
         # the AD. A measurement at V corresponds to A=(V-offset)/stretch.
         return Anchor(
-            source_time=video_time, target_time=(video_time - offset) / stretch,
-            score=1.0, window=30.0,
+            source_time=video_time,
+            target_time=(video_time - offset) / stretch,
+            score=1.0,
+            window=30.0,
         )
 
     monkeypatch.setattr("hearalong_companion_engine.align.drift._local_offset", measured_match)
     with CorrelationBackend("cpu") as compute:
         ppm, confidence, anchors, intercept = estimate_drift(
-            features, features, y_vid=audio, y_ad=audio, audio_sr=sr, compute=compute,
+            features,
+            features,
+            y_vid=audio,
+            y_ad=audio,
+            audio_sr=sr,
+            compute=compute,
         )
 
     # This is exactly how the pipeline rebuilds the affine AD-to-video map.

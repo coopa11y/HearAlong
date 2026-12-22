@@ -2,9 +2,8 @@
 
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from hearalong_companion_engine.cli import app
+from typer.testing import CliRunner
 
 
 def _folders(tmp_path):
@@ -20,14 +19,15 @@ def _folders(tmp_path):
 def test_season_dry_run_lists_pairs_without_writing_output(tmp_path):
     video, ad = _folders(tmp_path)
     output = tmp_path / "output"
-    result = CliRunner().invoke(app, ["season", str(video), str(ad),
-                                     "--output-dir", str(output), "--dry-run"])
+    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--output-dir", str(output), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "S01E01" in result.output and "S02E01" in result.output
     assert "3" in result.output
     assert not output.exists()
     assert sorted(p.name for p in video.iterdir()) == [
-        "Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S02E01.mkv",
+        "Show.S01E01.mkv",
+        "Show.S01E02.mkv",
+        "Show.S02E01.mkv",
     ]
 
 
@@ -43,8 +43,7 @@ def test_strict_season_with_missing_ad_stops_without_output(tmp_path):
     video, ad = _folders(tmp_path)
     (ad / "Show.S01E02.mp3").unlink()
     output = tmp_path / "output"
-    result = CliRunner().invoke(app, ["season", str(video), str(ad),
-                                     "--output-dir", str(output), "--strict"])
+    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--output-dir", str(output), "--strict"])
     assert result.exit_code == 2, result.output
     assert "S01E02" in result.output
     assert not output.exists()
@@ -67,8 +66,10 @@ def test_season_rejects_invalid_device_before_processing(tmp_path):
 
 def test_explicit_missing_episode_is_not_silently_ignored(tmp_path):
     video, ad = _folders(tmp_path)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--season", "1",
-                                     "--episode", "1", "--episode", "99", "--strict", "--dry-run"])
+    result = CliRunner().invoke(
+        app,
+        ["season", str(video), str(ad), "--season", "1", "--episode", "1", "--episode", "99", "--strict", "--dry-run"],
+    )
     assert result.exit_code == 2, result.output
     assert "S01E99" in result.output
 
@@ -96,15 +97,25 @@ def _swapped_video_folders(tmp_path, monkeypatch):
     for n in (1, 2, 3):
         (video / f"Show.S01E0{n}.mkv").touch()
         (ad / f"Show.S01E0{n}.mp3").touch()
-    _fake_recordings(monkeypatch, {"Show.S01E01.mkv": 2, "Show.S01E02.mkv": 1, "Show.S01E03.mkv": 3,
-                                   "Show.S01E01.mp3": 1, "Show.S01E02.mp3": 2, "Show.S01E03.mp3": 3})
+    _fake_recordings(
+        monkeypatch,
+        {
+            "Show.S01E01.mkv": 2,
+            "Show.S01E02.mkv": 1,
+            "Show.S01E03.mkv": 3,
+            "Show.S01E01.mp3": 1,
+            "Show.S01E02.mp3": 2,
+            "Show.S01E03.mp3": 3,
+        },
+    )
     return video, ad
 
 
 def test_season_repairs_swapped_files_by_audio_before_processing(tmp_path, monkeypatch):
     video, ad = _swapped_video_folders(tmp_path, monkeypatch)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--output-dir", str(tmp_path / "out"),
-                                     "--dry-run"])
+    result = CliRunner().invoke(
+        app, ["season", str(video), str(ad), "--output-dir", str(tmp_path / "out"), "--dry-run"]
+    )
     assert result.exit_code == 0, result.output
     assert "S01E01: Show.S01E01.mkv + Show.S01E02.mp3" in result.output
     assert "S01E02: Show.S01E02.mkv + Show.S01E01.mp3" in result.output
@@ -114,8 +125,9 @@ def test_season_repairs_swapped_files_by_audio_before_processing(tmp_path, monke
 
 def test_label_from_ad_numbers_repaired_outputs_by_the_ad_files(tmp_path, monkeypatch):
     video, ad = _swapped_video_folders(tmp_path, monkeypatch)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--output-dir", str(tmp_path / "out"),
-                                     "--label-from", "ad", "--dry-run"])
+    result = CliRunner().invoke(
+        app, ["season", str(video), str(ad), "--output-dir", str(tmp_path / "out"), "--label-from", "ad", "--dry-run"]
+    )
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     pair = lines.index("S01E01: Show.S01E02.mkv + Show.S01E01.mp3")
@@ -146,8 +158,9 @@ def test_unknown_label_source_is_rejected_before_reading_files(tmp_path):
 
 def test_explicit_missing_season_is_not_silently_ignored(tmp_path):
     video, ad = _folders(tmp_path)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--season", "1",
-                                     "--season", "99", "--strict", "--dry-run"])
+    result = CliRunner().invoke(
+        app, ["season", str(video), str(ad), "--season", "1", "--season", "99", "--strict", "--dry-run"]
+    )
     assert result.exit_code == 2, result.output
     assert "99" in result.output
 
@@ -164,13 +177,16 @@ def test_unreachable_output_share_stops_before_any_work(tmp_path, monkeypatch):
         raise AssertionError("Discovered media after rejecting the destination")
 
     monkeypatch.setattr(discovery, "discover_season", forbid_discovery)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--output-dir", str(destination), "--no-content-check"])
+    result = CliRunner().invoke(
+        app, ["season", str(video), str(ad), "--output-dir", str(destination), "--no-content-check"]
+    )
     assert result.exit_code == 2, result.output
     assert "not reachable" in result.output
 
 
 def test_season_accepts_an_explicit_ad_stream(tmp_path):
     video, ad = _folders(tmp_path)
-    result = CliRunner().invoke(app, ["season", str(video), str(ad), "--ad-stream", "1",
-                                     "--dry-run", "--no-content-check"])
+    result = CliRunner().invoke(
+        app, ["season", str(video), str(ad), "--ad-stream", "1", "--dry-run", "--no-content-check"]
+    )
     assert result.exit_code == 0, result.output

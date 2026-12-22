@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from hearalong_companion_engine.media.output import destination_publication_lock, sha256_file
-
 
 # Deliberately separate from the package version: semantic fixes invalidate
 # completed runs even while the development application remains at 0.1.0.
@@ -19,15 +18,19 @@ def same_processing_identity(previous: dict | None, current: dict) -> bool:
     """A QC-policy update invalidates the verdict, not identical rendered media."""
     if not previous:
         return False
-    return ({key: value for key, value in previous.items() if key != "qc_revision"}
-            == {key: value for key, value in current.items() if key != "qc_revision"})
+    return {key: value for key, value in previous.items() if key != "qc_revision"} == {
+        key: value for key, value in current.items() if key != "qc_revision"
+    }
 
 
 def _qc_summary(qc: dict, policy_revision: str | None) -> dict:
     """Keep the report readable; full per-window evidence remains in QC JSON."""
-    return {"status": qc.get("status"), "policy_revision": qc.get("policy_revision", policy_revision),
-            "counts": {key: len(qc.get(key) or []) for key in ("windows", "failures", "review_reasons")},
-            "video_preservation": qc.get("video_preservation", {})}
+    return {
+        "status": qc.get("status"),
+        "policy_revision": qc.get("policy_revision", policy_revision),
+        "counts": {key: len(qc.get(key) or []) for key in ("windows", "failures", "review_reasons")},
+        "video_preservation": qc.get("video_preservation", {}),
+    }
 
 
 def content_signature(path: str | Path) -> dict:
@@ -39,14 +42,18 @@ def content_signature(path: str | Path) -> dict:
     after = path.stat()
     if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise OSError(f"File changed while recording content signature: {path}")
-    return {"path": os.path.normcase(str(path.resolve())), "size": stat.st_size,
-            "mtime_ns": stat.st_mtime_ns, "sha256": digest}
+    return {
+        "path": os.path.normcase(str(path.resolve())),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "sha256": digest,
+    }
 
 
 def signature_matches(path: str | Path, signature: dict | None, *, verify_hash: bool = True) -> bool:
     try:
         return _signature_holds(path, signature, verify_hash=verify_hash)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 
@@ -61,8 +68,7 @@ def _signature_holds(path: str | Path, signature: dict | None, *, verify_hash: b
         return False
     if not path.is_file() or stat.st_size <= 0:
         return False
-    metadata = {"path": os.path.normcase(str(path.resolve())), "size": stat.st_size,
-                "mtime_ns": stat.st_mtime_ns}
+    metadata = {"path": os.path.normcase(str(path.resolve())), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
     if any(signature.get(key) != value for key, value in metadata.items()):
         return False
     return not verify_hash or sha256_file(path) == signature["sha256"]
@@ -72,7 +78,7 @@ def read_record(path: str | Path) -> dict:
     try:
         value = json.loads(Path(path).read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
 
 
@@ -81,7 +87,7 @@ def commit_matches(path: str | Path, fingerprint: dict, *, verify_hash: bool = T
 
 
 def commit_state(path: str | Path, fingerprint: dict, *, verify_hash: bool = True) -> str:
-    """"match", "mismatch", or "unreadable" when a committed artifact cannot be read right now."""
+    """ "match", "mismatch", or "unreadable" when a committed artifact cannot be read right now."""
     commit = read_record(path)
     if commit.get("phase") != "transfer_verified" or commit.get("fingerprint") != fingerprint:
         return "mismatch"
@@ -130,23 +136,95 @@ def _publish_render(local_output: Path, destination: Path, progress: dict, *, ov
     existing_matches = False
     if destination.is_file():
         with destination_publication_lock(destination):
-            existing_matches = (destination.stat().st_size == progress["local_signature"]["size"]
-                                and sha256_file(destination) == expected)
+            existing_matches = (
+                destination.stat().st_size == progress["local_signature"]["size"]
+                and sha256_file(destination) == expected
+            )
     if not existing_matches:
-        publish_completed_file(local_output, destination, expected_sha256=expected,
-                               overwrite=overwrite)
+        publish_completed_file(local_output, destination, expected_sha256=expected, overwrite=overwrite)
     progress["phase"] = "published"
     # The destination's bytes were checked before atomic rename by publication.
     # Reuse that proof instead of reading the HDD a second time.
     stat = destination.stat()
-    output_signature = {"path": os.path.normcase(str(destination.resolve())), "size": stat.st_size,
-                        "mtime_ns": stat.st_mtime_ns, "sha256": expected}
+    output_signature = {
+        "path": os.path.normcase(str(destination.resolve())),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "sha256": expected,
+    }
     progress["output_signature"] = output_signature
     return output_signature
 
 
-def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_media_sync: Callable,
-                        verify_video_preservation: Callable) -> dict:
+def _render_locally(spec: dict, config, run_pipeline: Callable, local_output: Path, local_report: Path) -> dict:
+    """Keep failed identity evidence and checkpoint usable media before starting QC."""
+    from hearalong_companion_engine.batch.runner import atomic_json
+
+    work = Path(spec["work_path"])
+    progress_path = Path(spec["progress_path"])
+    fingerprint = spec["fingerprint"]
+    # The public report describes the eventual library path; recovery paths
+    # belong to the journal, so deleting staging never leaves broken links.
+    local_output.parent.mkdir(parents=True, exist_ok=True)
+    run_pipeline(
+        video_path=Path(spec["video_path"]),
+        ad_path=Path(spec["ad_path"]),
+        output_path=local_output,
+        report_path=local_report,
+        config=config,
+        mux=True,
+    )
+    report = read_record(local_report)
+    identity = report.get("identity_check") or {}
+    if identity.get("status") == "fail":
+        # Identity preflight deliberately produces no rendered media. Save
+        # its detailed evidence outside disposable staging before failing.
+        report_path = Path(spec["report_path"])
+        qc_path = Path(spec["qc_path"])
+        reasons = identity.get("reasons") or ["Distributed content identity was not established"]
+        qc = {
+            "status": "fail",
+            "stage": "content_identity",
+            "identity": identity,
+            "policy_revision": fingerprint.get("qc_revision"),
+            "failures": reasons,
+            "review_reasons": [],
+            "windows": [],
+        }
+        report["output_path"] = None
+        report["quality_check"] = _qc_summary(qc, fingerprint.get("qc_revision"))
+        atomic_json(report_path, report)
+        atomic_json(qc_path, qc)
+        atomic_json(
+            progress_path,
+            {
+                "fingerprint": fingerprint,
+                "phase": "identity_failed",
+                "work_path": str(work),
+                "report_signature": content_signature(report_path),
+                "qc_signature": content_signature(qc_path),
+            },
+        )
+        raise ValueError("Content identity failed; output withheld: " + "; ".join(reasons))
+    if not report or not local_output.is_file() or local_output.stat().st_size == 0:
+        raise ValueError("Pipeline did not produce complete local media and report")
+    report["output_path"] = str(Path(spec["output_path"]))
+    atomic_json(local_report, report)
+    progress = {
+        "fingerprint": fingerprint,
+        "phase": "processed",
+        "work_path": str(work),
+        "local_path": str(local_output),
+        "local_signature": content_signature(local_output),
+        "local_report_signature": content_signature(local_report),
+    }
+    atomic_json(progress_path, progress)
+    return progress
+
+
+def execute_transaction(
+    spec: dict, config, *, run_pipeline: Callable, verify_media_sync: Callable, verify_video_preservation: Callable
+) -> dict:
     """Resume processed/QC/published phases; the commit marker is written last.
 
     A multi-file publication cannot be one filesystem rename. Consumers must
@@ -176,39 +254,11 @@ def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_me
     local_output = work / "rendered" / destination.name
     local_report = work / "report.json"
     local_qc = work / "qc.json"
-    processed = (signature_matches(local_output, progress.get("local_signature"))
-                 and signature_matches(local_report, progress.get("local_report_signature")))
+    processed = signature_matches(local_output, progress.get("local_signature")) and signature_matches(
+        local_report, progress.get("local_report_signature")
+    )
     if not processed:
-        # The public report describes the eventual library path; recovery paths
-        # belong to the journal, so deleting staging never leaves broken links.
-        local_output.parent.mkdir(parents=True, exist_ok=True)
-        run_pipeline(video_path=Path(spec["video_path"]), ad_path=Path(spec["ad_path"]),
-                     output_path=local_output, report_path=local_report, config=config, mux=True)
-        report = read_record(local_report)
-        identity = report.get("identity_check") or {}
-        if identity.get("status") == "fail":
-            # Identity preflight deliberately produces no rendered media. Save
-            # its detailed evidence outside disposable staging before failing.
-            reasons = identity.get("reasons") or ["Distributed content identity was not established"]
-            qc = {"status": "fail", "stage": "content_identity", "identity": identity,
-                  "policy_revision": fingerprint.get("qc_revision"), "failures": reasons,
-                  "review_reasons": [], "windows": []}
-            report["output_path"] = None
-            report["quality_check"] = _qc_summary(qc, fingerprint.get("qc_revision"))
-            atomic_json(report_path, report)
-            atomic_json(qc_path, qc)
-            atomic_json(progress_path, {"fingerprint": fingerprint, "phase": "identity_failed",
-                                       "work_path": str(work), "report_signature": content_signature(report_path),
-                                       "qc_signature": content_signature(qc_path)})
-            raise ValueError("Content identity failed; output withheld: " + "; ".join(reasons))
-        if not report or not local_output.is_file() or local_output.stat().st_size == 0:
-            raise ValueError("Pipeline did not produce complete local media and report")
-        report["output_path"] = str(destination)
-        atomic_json(local_report, report)
-        progress = {"fingerprint": fingerprint, "phase": "processed", "work_path": str(work),
-                    "local_path": str(local_output), "local_signature": content_signature(local_output),
-                    "local_report_signature": content_signature(local_report)}
-        atomic_json(progress_path, progress)
+        progress = _render_locally(spec, config, run_pipeline, local_output, local_report)
     report = read_record(local_report)
     qc_cached = signature_matches(local_qc, progress.get("local_qc_signature"))
     if not qc_cached:
@@ -236,20 +286,34 @@ def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_me
         # Save review evidence without placing unapproved media in the library.
         atomic_json(report_path, report)
         atomic_json(qc_path, qc)
-        return {"status": "needs_review", "confidence": confidence,
-                "phase": progress["phase"], "retained_local_path": str(local_output),
-                "error": "Local quality checks require review; output has not been published."}
+        return {
+            "status": "needs_review",
+            "confidence": confidence,
+            "phase": progress["phase"],
+            "retained_local_path": str(local_output),
+            "error": "Local quality checks require review; output has not been published.",
+        }
 
     output_signature = _publish_render(local_output, destination, progress, overwrite=spec.get("overwrite", False))
     atomic_json(progress_path, progress)
     atomic_json(report_path, report)
     atomic_json(qc_path, qc)
-    commit = {"schema_version": 1, "phase": "transfer_verified", "status": "completed",
-              "fingerprint": fingerprint, "confidence": confidence,
-              "output_signature": output_signature, "report_signature": content_signature(report_path),
-              "qc_signature": content_signature(qc_path)}
+    commit = {
+        "schema_version": 1,
+        "phase": "transfer_verified",
+        "status": "completed",
+        "fingerprint": fingerprint,
+        "confidence": confidence,
+        "output_signature": output_signature,
+        "report_signature": content_signature(report_path),
+        "qc_signature": content_signature(qc_path),
+    }
     atomic_json(commit_path, commit)
     progress["phase"] = "transfer_verified"
     atomic_json(progress_path, progress)
-    return {"status": "completed", "confidence": confidence, "phase": "transfer_verified",
-            "commit_path": str(commit_path)}
+    return {
+        "status": "completed",
+        "confidence": confidence,
+        "phase": "transfer_verified",
+        "commit_path": str(commit_path),
+    }

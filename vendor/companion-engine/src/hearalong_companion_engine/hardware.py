@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from contextlib import contextmanager
-from contextvars import ContextVar
+import logging
 import math
 import os
-from typing import Sequence
+from collections.abc import Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 import psutil
 
-_GIB = 1024 ** 3
+log = logging.getLogger("hearalong_companion_engine")
+_GIB = 1024**3
 _THREAD_BUDGET: ContextVar[int | None] = ContextVar("adsync_thread_budget", default=None)
 
 
@@ -55,7 +57,7 @@ def _usable_cpus() -> int:
     logical = psutil.cpu_count(logical=True) or os.cpu_count() or 1
     try:
         affinity = psutil.Process().cpu_affinity()
-    except (AttributeError, NotImplementedError, psutil.Error, OSError):
+    except AttributeError, NotImplementedError, psutil.Error, OSError:
         affinity = []
     return max(1, min(logical, len(affinity))) if affinity else max(1, logical)
 
@@ -130,45 +132,42 @@ def detect_hardware(device: str = "auto") -> HardwareProfile:
     logical = psutil.cpu_count(logical=True) or os.cpu_count() or 1
     physical = psutil.cpu_count(logical=False) or logical
     memory = psutil.virtual_memory()
-    gpu = dict(cuda_available=False)
+    gpu = {"cuda_available": False}
     if device != "cpu":
         from hearalong_companion_engine.compute import CorrelationBackend
 
         with CorrelationBackend(device) as backend:
-            gpu = dict(
-                cuda_available=backend.active_backend == "cuda",
-                gpu_name=backend.device_name,
-                cuda_error=backend.fallback_reason,
-            )
+            gpu = {
+                "cuda_available": backend.active_backend == "cuda",
+                "gpu_name": backend.device_name,
+                "cuda_error": backend.fallback_reason,
+            }
             if gpu["cuda_available"]:
                 try:
                     free, total = backend.memory_info()
                 except Exception as exc:
+                    log.debug("CUDA device probe succeeded but the memory query failed", exc_info=True)
                     gpu["cuda_error"] = f"VRAM query unavailable: {exc}"
                 else:
                     gpu.update(gpu_free_bytes=free, gpu_total_bytes=total)
     return HardwareProfile(
-        logical_cpus=max(1, logical), physical_cpus=max(1, physical),
-        usable_cpus=_usable_cpus(), total_memory_bytes=int(memory.total),
-        available_memory_bytes=int(memory.available), **gpu,
+        logical_cpus=max(1, logical),
+        physical_cpus=max(1, physical),
+        usable_cpus=_usable_cpus(),
+        total_memory_bytes=int(memory.total),
+        available_memory_bytes=int(memory.available),
+        **gpu,
     )
 
 
 def _fft_sizes(task: TaskResources) -> tuple[int, int]:
     """Upper bounds for padded serial/global and per-worker lattice FFTs."""
-    global_samples = (
-        min(task.ad_duration, 270.) + min(task.video_duration, 30.)
-    ) * task.analysis_sr
+    global_samples = (min(task.ad_duration, 270.0) + min(task.video_duration, 30.0)) * task.analysis_sr
     # Match the aligner's integer downsampling factor, including nonstandard
     # rates (e.g. 7,999 Hz remains above 4 kHz because its factor is one).
     correlation_sr = task.analysis_sr / max(1, task.analysis_sr // 4000)
-    lattice_samples = (
-        min(task.video_duration, 488.) + min(task.ad_duration, 8.)
-    ) * correlation_sr
-    return tuple(
-        1 << max(0, math.ceil(math.log2(max(1., samples))))
-        for samples in (global_samples, lattice_samples)
-    )
+    lattice_samples = (min(task.video_duration, 488.0) + min(task.ad_duration, 8.0)) * correlation_sr
+    return tuple(1 << max(0, math.ceil(math.log2(max(1.0, samples)))) for samples in (global_samples, lattice_samples))
 
 
 def _memory_estimate(task: TaskResources) -> tuple[int, int]:
@@ -184,15 +183,18 @@ def _memory_estimate(task: TaskResources) -> tuple[int, int]:
     # Source + full video output + one full retimed segment can coexist in
     # offset/drift mode. This is the maximum, even though warp uses small blocks.
     render = (
-        task.ad_duration + task.video_duration + max(task.ad_duration, task.video_duration)
-    ) * task.channels * task.sample_rate * 4
+        (task.ad_duration + task.video_duration + max(task.ad_duration, task.video_duration))
+        * task.channels
+        * task.sample_rate
+        * 4
+    )
     ram = math.ceil((_GIB + max(analysis, render)) * 1.25)
 
     # Global offset uses a 30 s template and at most a 270 s search region;
     # lattice search can span 488 s at its ~4 kHz rate. Account for padded
     # double-precision FFT arrays and cached workspaces, plus a CUDA context.
     fft_samples = max(_fft_sizes(task))
-    vram = 256 * 1024 ** 2 + 2 * 96 * fft_samples
+    vram = 256 * 1024**2 + 2 * 96 * fft_samples
     return ram, vram
 
 
@@ -205,8 +207,9 @@ def _cpu_fft_workspace(task: TaskResources, threads: int) -> int:
     return 128 * (global_fft + min(32, threads) * lattice_fft)
 
 
-def _validate_resource_request(profile: HardwareProfile, device: str, requested_jobs: int | None,
-                               requested_threads: int | None) -> None:
+def _validate_resource_request(
+    profile: HardwareProfile, device: str, requested_jobs: int | None, requested_threads: int | None
+) -> None:
     if device not in {"auto", "cpu", "cuda"}:
         raise ValueError("Device must be auto, cpu, or cuda")
     if requested_jobs is not None and requested_jobs < 1:
@@ -217,8 +220,9 @@ def _validate_resource_request(profile: HardwareProfile, device: str, requested_
         raise ValueError(f"CUDA is unavailable: {profile.cuda_error or 'device self-test did not pass'}")
 
 
-def _device_limits(profile: HardwareProfile, device: str, estimates: Sequence[tuple[int, int]],
-                   reasons: list[str]) -> tuple[str, int, int]:
+def _device_limits(
+    profile: HardwareProfile, device: str, estimates: Sequence[tuple[int, int]], reasons: list[str]
+) -> tuple[str, int, int]:
     """Choose a backend, per-worker VRAM and process cap before fitting CPU workspaces."""
     if device == "cpu" or not profile.cuda_available:
         return "cpu", 0, len(estimates)
@@ -228,19 +232,19 @@ def _device_limits(profile: HardwareProfile, device: str, estimates: Sequence[tu
         reasons.append("VRAM availability is unknown; limited CUDA to one process")
         return "cuda", vram_per_job, 1
 
-    gpu_reserve = max(512 * 1024 ** 2, int((profile.gpu_total_bytes or profile.gpu_free_bytes) * .15))
+    gpu_reserve = max(512 * 1024**2, int((profile.gpu_total_bytes or profile.gpu_free_bytes) * 0.15))
     gpu_budget = max(0, profile.gpu_free_bytes - gpu_reserve)
     gpu_jobs = gpu_budget // vram_per_job
     if gpu_jobs < 1:
         if device == "cuda":
             raise ValueError(
-                f"Insufficient CUDA VRAM: estimated {vram_per_job/_GIB:.1f} GiB per worker, "
-                f"{gpu_budget/_GIB:.1f} GiB available after reserve"
+                f"Insufficient CUDA VRAM: estimated {vram_per_job / _GIB:.1f} GiB per worker, "
+                f"{gpu_budget / _GIB:.1f} GiB available after reserve"
             )
         reasons.append("Available VRAM cannot fit the FFT budget; using CPU")
         return "cpu", 0, len(estimates)
 
-    reasons.append(f"Budgeted {vram_per_job/_GIB:.1f} GiB VRAM per CUDA process")
+    reasons.append(f"Budgeted {vram_per_job / _GIB:.1f} GiB VRAM per CUDA process")
     return "cuda", vram_per_job, gpu_jobs
 
 
@@ -266,16 +270,16 @@ def plan_resources(
     base_ram_per_job = max(estimate[0] for estimate in estimates)
     usable_cpus = max(1, profile.usable_cpus)
     physical_cpus = max(1, min(usable_cpus, profile.physical_cpus))
-    reserve = max(2 * _GIB, math.ceil(profile.total_memory_bytes * .15))
+    reserve = max(2 * _GIB, math.ceil(profile.total_memory_bytes * 0.15))
     ram_budget = max(0, profile.available_memory_bytes - reserve)
     ram_jobs = ram_budget // base_ram_per_job
     if ram_jobs < 1:
         raise ValueError(
-            f"Insufficient available RAM: one episode needs at least {base_ram_per_job/_GIB:.1f} GiB, "
-            f"but {ram_budget/_GIB:.1f} GiB remains after the system reserve"
+            f"Insufficient available RAM: one episode needs at least {base_ram_per_job / _GIB:.1f} GiB, "
+            f"but {ram_budget / _GIB:.1f} GiB remains after the system reserve"
         )
     reasons = [
-        f"Reserved {reserve/_GIB:.1f} GiB of available RAM for the system and other applications",
+        f"Reserved {reserve / _GIB:.1f} GiB of available RAM for the system and other applications",
     ]
 
     effective_device, vram_per_job, gpu_jobs = _device_limits(profile, device, estimates, reasons)
@@ -306,8 +310,8 @@ def plan_resources(
             break
         if requested_jobs is not None:
             raise ValueError(
-                f"Requested {jobs} jobs need {jobs*ram_per_job/_GIB:.1f} GiB RAM including "
-                f"parallel CPU FFT workspace, but only {ram_budget/_GIB:.1f} GiB is budgeted; "
+                f"Requested {jobs} jobs need {jobs * ram_per_job / _GIB:.1f} GiB RAM including "
+                f"parallel CPU FFT workspace, but only {ram_budget / _GIB:.1f} GiB is budgeted; "
                 "reduce --jobs or --threads"
             )
         jobs -= 1
@@ -330,13 +334,13 @@ def plan_resources(
     if not jobs:
         raise ValueError(
             f"Insufficient RAM for CPU FFT workspace: one {threads}-thread job needs "
-            f"{ram_per_job/_GIB:.1f} GiB, but only {ram_budget/_GIB:.1f} GiB is budgeted; "
+            f"{ram_per_job / _GIB:.1f} GiB, but only {ram_budget / _GIB:.1f} GiB is budgeted; "
             "reduce --threads or free memory"
         )
     if jobs < initial_jobs:
         reasons.append(f"Reduced concurrency from {initial_jobs} to {jobs} jobs to reserve CPU FFT workspaces")
     reasons.append(
-        f"Budgeted {ram_per_job/_GIB:.1f} GiB RAM per worker, including {workspace/_GIB:.1f} GiB "
+        f"Budgeted {ram_per_job / _GIB:.1f} GiB RAM per worker, including {workspace / _GIB:.1f} GiB "
         "for CPU FFT workspaces and possible CUDA fallback"
     )
     return ResourcePlan(jobs, threads, ram_per_job, vram_per_job, ram_budget, effective_device, reasons)

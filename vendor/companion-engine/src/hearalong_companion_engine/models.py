@@ -8,8 +8,8 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, Field, field_validator
 
-
 # ── Media ────────────────────────────────────────────────────────────────────
+
 
 class StreamInfo(BaseModel):
     index: int
@@ -36,6 +36,7 @@ class MediaInfo(BaseModel):
 
 # ── Features ─────────────────────────────────────────────────────────────────
 
+
 class FeatureBundle(BaseModel):
     """Feature vectors computed from one audio source."""
 
@@ -59,6 +60,7 @@ class FeatureBundle(BaseModel):
 
 # ── Alignment ────────────────────────────────────────────────────────────────
 
+
 class Anchor(BaseModel):
     source_time: float
     target_time: float
@@ -68,6 +70,7 @@ class Anchor(BaseModel):
 
 class OffsetCandidate(BaseModel):
     """One candidate offset within a single analysis window."""
+
     offset_sec: float
     score: float
     peak_sharpness: float
@@ -77,6 +80,7 @@ class OffsetCandidate(BaseModel):
 
 class CandidateWindow(BaseModel):
     """All candidates for a single analysis window position."""
+
     source_center: float
     candidates: list[OffsetCandidate]
     speech_score: float
@@ -85,6 +89,7 @@ class CandidateWindow(BaseModel):
 
 class FingerprintSpan(BaseModel):
     """A stretch of the AD that fingerprint matching placed at one offset."""
+
     ad_start: float
     ad_end: float
     offset: float
@@ -93,6 +98,7 @@ class FingerprintSpan(BaseModel):
 
 class WarpPoint(BaseModel):
     """A single point on the decoded warp path."""
+
     source_time: float
     target_time: float
     confidence: float
@@ -101,13 +107,14 @@ class WarpPoint(BaseModel):
 
 class WarpPath(BaseModel):
     """The full decoded warp path and fitted function metadata."""
+
     points: list[WarpPoint] = Field(default_factory=list)
     anchor_points: list[WarpPoint] = Field(default_factory=list)
     path_cost: float = 0.0
     mean_confidence: float = 0.0
-    dropped_segments: int = 0        # excursion segments rejected by vetting
-    bridged_sec: float = 0.0         # AD seconds coasting on flanking offsets
-    n_segments: int = 0              # fitted PCHIP segments
+    dropped_segments: int = 0  # excursion segments rejected by vetting
+    bridged_sec: float = 0.0  # AD seconds coasting on flanking offsets
+    n_segments: int = 0  # fitted PCHIP segments
 
 
 class SegmentMap(BaseModel):
@@ -121,6 +128,7 @@ class SegmentMap(BaseModel):
 
 
 # ── Report ───────────────────────────────────────────────────────────────────
+
 
 class SyncReport(BaseModel):
     mode: str
@@ -144,7 +152,7 @@ class SyncReport(BaseModel):
     warp_path: WarpPath | None = None
     fingerprint_spans: list[FingerprintSpan] = Field(default_factory=list)
     fingerprint_unmatched: list[tuple[float, float]] = Field(default_factory=list)
-    speed_stretch: float | None = None      # auto speed correction applied to the AD
-    fp_anchor_windows: int = 0              # windows anchored on fingerprint matches
+    speed_stretch: float | None = None  # auto speed correction applied to the AD
+    fp_anchor_windows: int = 0  # windows anchored on fingerprint matches
     fp_residual_p50_ms: float | None = None  # warp vs fingerprint matches, median
     fp_residual_p95_ms: float | None = None  # warp vs fingerprint matches, p95

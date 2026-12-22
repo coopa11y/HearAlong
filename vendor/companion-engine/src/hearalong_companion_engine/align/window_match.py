@@ -18,20 +18,20 @@ from hearalong_companion_engine.models import FeatureBundle, OffsetCandidate
 # correlation rate) and normalizing per band keeps the clean bands' vote;
 # the narration-dominant middle band gets the smallest weight.
 _BAND_EDGES = (250.0, 1200.0)
-_BAND_WEIGHTS = (0.4, 0.2, 0.4)   # low, mid (speech), high
+_BAND_WEIGHTS = (0.4, 0.2, 0.4)  # low, mid (speech), high
 
 
 @dataclass(frozen=True)
 class Signals:
     """Read-only waveform and filter views shared by all window workers."""
+
     video: NDArray
     companion: NDArray
     seconds_per_sample: float
     video_lp: list[NDArray]
     companion_lp: list[NDArray]
 
-    def correlate(self, video_window: slice, companion_window: slice,
-                  compute: CorrelationBackend) -> NDArray | None:
+    def correlate(self, video_window: slice, companion_window: slice, compute: CorrelationBackend) -> NDArray | None:
         v_full = self.video[video_window]
         a_full = self.companion[companion_window]
         if self.video_lp:
@@ -67,9 +67,14 @@ class Signals:
         return norm_corr
 
 
-def prepare_signals(video_features: FeatureBundle, ad_features: FeatureBundle,
-                    y_vid: NDArray | None, y_ad: NDArray | None, audio_sr: int,
-                    multiband: bool) -> Signals:
+def prepare_signals(
+    video_features: FeatureBundle,
+    ad_features: FeatureBundle,
+    y_vid: NDArray | None,
+    y_ad: NDArray | None,
+    audio_sr: int,
+    multiband: bool,
+) -> Signals:
     # Decide signal source: raw audio (preferred) or onset features
     if y_vid is not None and y_ad is not None:
         ds_factor = max(1, audio_sr // 4000)
@@ -107,7 +112,7 @@ def _norm_corr_of(v_reg_in: NDArray, a_seg_in: NDArray, compute: CorrelationBack
     """Normalized sliding correlation of one (pre-sliced) band pair."""
     a_seg = np.asarray(a_seg_in, np.float64)
     a_seg = a_seg - np.mean(a_seg)
-    a_energy = np.sqrt(np.sum(a_seg ** 2))
+    a_energy = np.sqrt(np.sum(a_seg**2))
     if a_energy < 1e-10:
         return None
     v_reg = np.asarray(v_reg_in, np.float64)
@@ -116,8 +121,16 @@ def _norm_corr_of(v_reg_in: NDArray, a_seg_in: NDArray, compute: CorrelationBack
     return result if len(result) else None
 
 
-def rank_peaks(norm_corr: NDArray, *, search_start: int, win_samples: int, sec_per_sample: float,
-               ad_center_sec: float, min_score: float, max_candidates: int) -> list[OffsetCandidate]:
+def rank_peaks(
+    norm_corr: NDArray,
+    *,
+    search_start: int,
+    win_samples: int,
+    sec_per_sample: float,
+    ad_center_sec: float,
+    min_score: float,
+    max_candidates: int,
+) -> list[OffsetCandidate]:
     """Resolve competing offset hypotheses to sub-sample precision."""
     min_peak_dist = max(1, win_samples // 4)
     mean_corr = float(np.mean(np.abs(norm_corr)))
@@ -175,10 +188,12 @@ def rank_peaks(norm_corr: NDArray, *, search_start: int, win_samples: int, sec_p
         else:
             ratio = score / max(best_peak_score, 1e-10)
 
-        candidates.append(OffsetCandidate(
-            offset_sec=offset_sec,
-            score=score,
-            peak_sharpness=sharpness,
-            peak_ratio=ratio,
-        ))
+        candidates.append(
+            OffsetCandidate(
+                offset_sec=offset_sec,
+                score=score,
+                peak_sharpness=sharpness,
+                peak_ratio=ratio,
+            )
+        )
     return candidates

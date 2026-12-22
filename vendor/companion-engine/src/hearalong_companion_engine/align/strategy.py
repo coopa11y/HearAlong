@@ -6,14 +6,15 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from hearalong_companion_engine.align.evidence import Evidence, fingerprint_debug
 from hearalong_companion_engine.config import SyncConfig
 from hearalong_companion_engine.features.analysis_pair import AnalysisPair
-from hearalong_companion_engine.align.evidence import Evidence, fingerprint_debug
 from hearalong_companion_engine.models import Anchor, SegmentMap, WarpPath
 from hearalong_companion_engine.utils.progress import Progress
 
 if TYPE_CHECKING:
     from scipy.interpolate import PchipInterpolator
+
     from hearalong_companion_engine.compute import CorrelationBackend
 
 log = logging.getLogger("hearalong_companion_engine")
@@ -22,6 +23,7 @@ log = logging.getLogger("hearalong_companion_engine")
 @dataclass
 class TimingPlan:
     """Only the results needed for verification, rendering, and reporting."""
+
     mode: str
     video_duration: float
     ad_duration: float
@@ -56,8 +58,11 @@ def _measure(pair: AnalysisPair, plan: TimingPlan, compute: CorrelationBackend) 
     y_vid, y_ad, sr = pair.y_vid, pair.y_ad, pair.sr
     log.info("Step 5/12: Estimating global offset")
     offset, offset_conf, offset_windows = estimate_global_offset(
-        vid_feat, ad_feat,
-        y_vid=y_vid, y_ad=y_ad, sr=sr,
+        vid_feat,
+        ad_feat,
+        y_vid=y_vid,
+        y_ad=y_ad,
+        sr=sr,
         compute=compute,
     )
     plan.global_offset = offset
@@ -65,19 +70,26 @@ def _measure(pair: AnalysisPair, plan: TimingPlan, compute: CorrelationBackend) 
     log.info("Step 6/12: Estimating drift")
     with progress:
         drift_task = progress.add_task("Estimating drift", total=11)
+
         def _drift_progress(cur: int, tot: int) -> None:
             progress.update(drift_task, completed=cur)
+
         drift, drift_conf, drift_anchors, drift_intercept = estimate_drift(
-            vid_feat, ad_feat, offset_hint=offset,
-            y_vid=y_vid, y_ad=y_ad, audio_sr=sr,
+            vid_feat,
+            ad_feat,
+            offset_hint=offset,
+            y_vid=y_vid,
+            y_ad=y_ad,
+            audio_sr=sr,
             on_progress=_drift_progress,
             compute=compute,
         )
         progress.update(drift_task, completed=11)
     plan.drift_ppm = drift
     # The drift estimator measures at video times; reports map AD time to video time.
-    plan.anchors = [a.model_copy(update={"source_time": a.target_time, "target_time": a.source_time})
-               for a in drift_anchors]
+    plan.anchors = [
+        a.model_copy(update={"source_time": a.target_time, "target_time": a.source_time}) for a in drift_anchors
+    ]
     return Estimates(offset, offset_conf, offset_windows, drift, drift_conf, drift_intercept)
 
 
@@ -87,7 +99,9 @@ def _try_linear(plan: TimingPlan, config: SyncConfig, estimates: Estimates) -> b
     # Distinct fingerprint offset spans mean the material has edits a
     # single global offset cannot represent.
     fp_edits = (
-        fp is not None and fp.strong and len(fp.spans) >= 2
+        fp is not None
+        and fp.strong
+        and len(fp.spans) >= 2
         and (max(s.offset for s in fp.spans) - min(s.offset for s in fp.spans)) > 0.25
     )
     if fp_edits and mode == "auto" and offset_conf >= config.confidence_threshold:
@@ -101,17 +115,19 @@ def _try_linear(plan: TimingPlan, config: SyncConfig, estimates: Estimates) -> b
         log.warning(
             "Fingerprint found %d distinct offset spans but --mode %s was "
             "requested — part of the track will likely be misaligned",
-            len(fp.spans), mode,
+            len(fp.spans),
+            mode,
         )
 
-    if mode in ("offset", "drift") or (
-        mode == "auto" and offset_conf >= config.confidence_threshold and not fp_edits
-    ):
+    if mode in ("offset", "drift") or (mode == "auto" and offset_conf >= config.confidence_threshold and not fp_edits):
         _set_linear_map(plan, config, estimates)
         return True
     if mode == "warp":
-        log.info("Offset/drift collected as hints for warp (offset=%.3f s, drift=%.1f ppm)",
-                 estimates.offset, estimates.drift_ppm)
+        log.info(
+            "Offset/drift collected as hints for warp (offset=%.3f s, drift=%.1f ppm)",
+            estimates.offset,
+            estimates.drift_ppm,
+        )
     else:
         log.info("Offset mode insufficient (conf=%.3f), trying warp", offset_conf)
     return False
@@ -123,7 +139,9 @@ def _set_linear_map(plan: TimingPlan, config: SyncConfig, estimates: Estimates) 
     # rather than the global average offset, because stretching is
     # anchored at t=0 in the source.
     use_drift = (
-        plan.mode != "offset" and len(plan.anchors) >= 3 and abs(drift_ppm) > 10
+        plan.mode != "offset"
+        and len(plan.anchors) >= 3
+        and abs(drift_ppm) > 10
         and drift_conf >= config.confidence_threshold
     )
     if use_drift:
@@ -141,20 +159,26 @@ def _set_linear_map(plan: TimingPlan, config: SyncConfig, estimates: Estimates) 
     if abs(drift_ppm) > 10 and not use_drift:
         plan.evidence.warnings.append("Drift estimate was not reliable enough; using the global offset")
 
-    plan.segments = [SegmentMap(
-        src_start=0.0, src_end=plan.ad_duration,
-        dst_start=base_offset,
-        dst_end=dst_end,
-        offset=base_offset, stretch=stretch,
-        confidence=best_conf,
-    )]
+    plan.segments = [
+        SegmentMap(
+            src_start=0.0,
+            src_end=plan.ad_duration,
+            dst_start=base_offset,
+            dst_end=dst_end,
+            offset=base_offset,
+            stretch=stretch,
+            confidence=best_conf,
+        )
+    ]
 
     if use_drift:
         plan.mode = "drift"
         log.info(
-            "Mode: %s with drift correction (conf=%.3f, "
-            "base_offset=%.3f s (intercept), drift=%.1f ppm = %.3f s/hr)",
-            plan.mode, best_conf, base_offset, drift_ppm,
+            "Mode: %s with drift correction (conf=%.3f, base_offset=%.3f s (intercept), drift=%.1f ppm = %.3f s/hr)",
+            plan.mode,
+            best_conf,
+            base_offset,
+            drift_ppm,
             drift_ppm * 3600 / 1e6,
         )
     else:
@@ -170,10 +194,13 @@ def _piecewise(pair: AnalysisPair, plan: TimingPlan, config: SyncConfig) -> None
     log.info("Step 7/12: Anchor search (piecewise)")
     with progress:
         anchor_task = progress.add_task("Searching anchors", total=1)
+
         def _anchor_progress(cur: int, tot: int) -> None:
             progress.update(anchor_task, total=tot, completed=cur)
+
         plan.anchors = find_anchors(
-            pair.vid_feat, pair.ad_feat,
+            pair.vid_feat,
+            pair.ad_feat,
             window_sec=config.anchor_window_sec,
             step_sec=config.anchor_step_sec,
             on_progress=_anchor_progress,
@@ -185,8 +212,9 @@ def _piecewise(pair: AnalysisPair, plan: TimingPlan, config: SyncConfig) -> None
     plan.mode = "piecewise"
 
 
-def plan_timing(pair: AnalysisPair, evidence: Evidence, config: SyncConfig,
-                compute: CorrelationBackend, threads: int) -> TimingPlan:
+def plan_timing(
+    pair: AnalysisPair, evidence: Evidence, config: SyncConfig, compute: CorrelationBackend, threads: int
+) -> TimingPlan:
     plan = TimingPlan(config.mode, pair.video_duration, pair.ad_duration, evidence, fingerprint_debug(evidence.fp))
     if config.mode != "piecewise":
         estimates = _measure(pair, plan, compute)
@@ -194,6 +222,7 @@ def plan_timing(pair: AnalysisPair, evidence: Evidence, config: SyncConfig,
             return plan
 
         from hearalong_companion_engine.align.warp_strategy import try_warp
+
         if try_warp(pair, plan, config, compute, threads, estimates.offset_windows):
             return plan
     _piecewise(pair, plan, config)

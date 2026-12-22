@@ -4,12 +4,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from typer.testing import CliRunner
-
 from hearalong_companion_engine import __version__
 from hearalong_companion_engine.cli import app
 from hearalong_companion_engine.hardware import effective_thread_count
 from hearalong_companion_engine.media.output import resolve_output_path
+from typer.testing import CliRunner
 
 
 class CliContractTests(TestCase):
@@ -22,11 +21,13 @@ class CliContractTests(TestCase):
             probe.assert_not_called()
 
     def test_analysis_uses_the_worker_environment_and_respects_cli_overrides(self):
-        with (TemporaryDirectory() as temp,
-              patch.dict(os.environ, {"HEARALONG_PREPARATION_THREADS": "3", "HEARALONG_PREPARATION_DEVICE": "cpu"}),
-              patch("hearalong_companion_engine.utils.subprocesses.check_dependencies"),
-              patch("hearalong_companion_engine.cli.setup_logging"),
-              patch("hearalong_companion_engine.cli._run_analysis") as analyze):
+        with (
+            TemporaryDirectory() as temp,
+            patch.dict(os.environ, {"HEARALONG_PREPARATION_THREADS": "3", "HEARALONG_PREPARATION_DEVICE": "cpu"}),
+            patch("hearalong_companion_engine.utils.subprocesses.check_dependencies"),
+            patch("hearalong_companion_engine.cli.setup_logging"),
+            patch("hearalong_companion_engine.cli._run_analysis") as analyze,
+        ):
             video, companion = (Path(temp, name) for name in ("primary.mkv", "companion.mka"))
             for file in (video, companion):
                 file.write_bytes(b"fixture")

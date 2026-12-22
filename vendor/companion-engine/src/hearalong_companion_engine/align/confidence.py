@@ -36,7 +36,10 @@ def compute_confidence(
     # ── Warp mode: use WarpPath metrics directly ──────────────────────
     if mode == "warp" and warp_path is not None:
         return _warp_confidence(
-            warp_path, anchors, ad_duration, video_duration,
+            warp_path,
+            anchors,
+            ad_duration,
+            video_duration,
             fp_residual_p95_ms=fp_residual_p95_ms,
         )
     warnings: list[str] = []
@@ -125,7 +128,8 @@ def _timing_warnings(anchors: list[Anchor], segments: list[SegmentMap]) -> list[
                 )
             log.warning(
                 "Detected %d timing discontinuit%s in anchor offsets",
-                len(jumps), "y" if len(jumps) == 1 else "ies",
+                len(jumps),
+                "y" if len(jumps) == 1 else "ies",
             )
     return warnings
 
@@ -209,8 +213,7 @@ def _warp_confidence(
         factors.append(max(0.0, 1.0 - 2.0 * bridged_frac))
         if warp_path.bridged_sec > 0.05 * ad_duration:
             warnings.append(
-                f"{warp_path.bridged_sec:.0f} s of AD coasts on flanking offsets "
-                "(no usable evidence there)"
+                f"{warp_path.bridged_sec:.0f} s of AD coasts on flanking offsets (no usable evidence there)"
             )
     if warp_path.dropped_segments:
         warnings.append(
@@ -237,9 +240,7 @@ def _warp_confidence(
     # threshold no matter how smooth the interpolated path looks.
     if coverage < 0.5:
         confidence *= coverage / 0.5
-        warnings.append(
-            f"Confidence gated by low evidence coverage ({coverage:.0%})"
-        )
+        warnings.append(f"Confidence gated by low evidence coverage ({coverage:.0%})")
 
     confidence = max(0.0, min(1.0, confidence))
 
@@ -292,8 +293,7 @@ def local_fingerprint_residuals(warp_fns, segment_ranges, match_t_ad, match_t_vi
         residual[mask] = fn(times[mask]) - targets[mask]
     valid = np.isfinite(residual)
     times, residual = times[valid], residual[valid]
-    result = {"status": "review", "p50_ms": None, "p95_ms": None,
-              "raw_p50_ms": None, "raw_p95_ms": None, "buckets": []}
+    result = {"status": "review", "p50_ms": None, "p95_ms": None, "raw_p50_ms": None, "raw_p95_ms": None, "buckets": []}
     if not len(times):
         return result
     result["raw_p50_ms"] = float(np.percentile(np.abs(residual), 50) * 1000)

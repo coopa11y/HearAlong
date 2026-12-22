@@ -18,18 +18,26 @@ class MkvStreamPlan:
     and data tracks Matroska cannot hold are left out.
     """
 
-    inputs: list[str] = field(default_factory=list)   # before the source's -i
+    inputs: list[str] = field(default_factory=list)  # before the source's -i
     mapping: list[str] = field(default_factory=list)  # after the source's -map options
     outputs: list[str] = field(default_factory=list)  # after the codec options
 
 
 def mkv_stream_plan(source: Path, stage_dir: Path) -> MkvStreamPlan:
     """Plan attachments, cover art, captions and data tracks of *source*; files go in *stage_dir*."""
-    details = json.loads(run_ffprobe([
-        "-v", "error", "-show_entries",
-        "stream=index,codec_type,codec_name:stream_disposition=attached_pic:stream_tags",
-        "-of", "json", str(source),
-    ]).stdout)
+    details = json.loads(
+        run_ffprobe(
+            [
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=index,codec_type,codec_name:stream_disposition=attached_pic:stream_tags",
+                "-of",
+                "json",
+                str(source),
+            ]
+        ).stdout
+    )
     plan = MkvStreamPlan()
     attached = subtitles = 0
     for stream in details.get("streams", []):
@@ -50,9 +58,27 @@ def mkv_stream_plan(source: Path, stage_dir: Path) -> MkvStreamPlan:
         tags = dict(stream.get("tags", {}))
         if picture:
             extension = "png" if stream.get("codec_name") == "png" else "jpg"
-            run_ffmpeg(["-i", str(source), "-map", f"0:{index}", "-c", "copy", "-frames:v", "1",
-                        "-update", "1", "-f", "image2", str(local)])
-            defaults = {"filename": f"cover.{extension}", "mimetype": f"image/{'png' if extension == 'png' else 'jpeg'}"}
+            run_ffmpeg(
+                [
+                    "-i",
+                    str(source),
+                    "-map",
+                    f"0:{index}",
+                    "-c",
+                    "copy",
+                    "-frames:v",
+                    "1",
+                    "-update",
+                    "1",
+                    "-f",
+                    "image2",
+                    str(local),
+                ]
+            )
+            defaults = {
+                "filename": f"cover.{extension}",
+                "mimetype": f"image/{'png' if extension == 'png' else 'jpeg'}",
+            }
         else:
             plan.inputs += [f"-dump_attachment:{index}", str(local)]
             defaults = {"filename": f"attachment-{attached:04d}.bin", "mimetype": "application/octet-stream"}

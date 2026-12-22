@@ -1,16 +1,14 @@
 """Output QC must compare the streams' playback timelines, including gaps."""
 
 import json
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
-
 from hearalong_companion_engine.quality import verify_media_sync
-
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
@@ -35,29 +33,50 @@ def make_container(source: Path, output: Path, scenario: str) -> list[float]:
         command += ["-itsoffset", "1.0"]
     command += ["-i", str(source)]
     if scenario == "internal_gap":
-        command += ["-filter_complex", r"[1:a]asetpts=PTS+gte(T\,30)/TB[delayed]",
-                    "-map", "0:a", "-map", "[delayed]"]
+        command += ["-filter_complex", r"[1:a]asetpts=PTS+gte(T\,30)/TB[delayed]", "-map", "0:a", "-map", "[delayed]"]
     else:
         command += ["-map", "0:a", "-map", "1:a"]
-    command += ["-c:a", "libopus" if scenario == "common_preroll" else "flac",
-                "-metadata:s:a:0", "language=eng",
-                "-metadata:s:a:1", "language=eng",
-                "-metadata:s:a:1", "title=Audio Description", str(output)]
+    command += [
+        "-c:a",
+        "libopus" if scenario == "common_preroll" else "flac",
+        "-metadata:s:a:0",
+        "language=eng",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-metadata:s:a:1",
+        "title=Audio Description",
+        str(output),
+    ]
     subprocess.run(command, check=True, capture_output=True, timeout=30)
     if scenario == "common_preroll":
         # FFmpeg 9 can estimate a positive stream start after applying the Opus
         # skip-samples metadata, even though its first packet has negative PTS.
-        packets = json.loads(subprocess.check_output([
-            "ffprobe", "-v", "error", "-show_packets", "-show_entries", "packet=stream_index,pts_time",
-            "-of", "json", str(output),
-        ], timeout=30))["packets"]
+        packets = json.loads(
+            subprocess.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_packets",
+                    "-show_entries",
+                    "packet=stream_index,pts_time",
+                    "-of",
+                    "json",
+                    str(output),
+                ],
+                timeout=30,
+            )
+        )["packets"]
         first_pts = {}
         for packet in packets:
             first_pts.setdefault(packet["stream_index"], float(packet["pts_time"]))
         return [first_pts[0], first_pts[1]]
-    info = json.loads(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output)], timeout=30,
-    ))
+    info = json.loads(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output)],
+            timeout=30,
+        )
+    )
     return [float(stream["start_time"]) for stream in info["streams"]]
 
 

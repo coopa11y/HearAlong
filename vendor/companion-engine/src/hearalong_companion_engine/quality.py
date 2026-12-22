@@ -8,25 +8,29 @@ be investigated without repeating an entire episode's analysis.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 import math
-from pathlib import Path
-import subprocess
 import tempfile
-from typing import Any, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from hearalong_companion_engine import quality_waveform
 from hearalong_companion_engine.align.fingerprint import FingerprintResult, fingerprint_align
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
 from hearalong_companion_engine.quality_policy import QC_DECISION_POLICY_REVISION, evaluate_quality_policy
 from hearalong_companion_engine.quality_targets import QC_TARGETS_REVISION, raw_offset_windows
-from hearalong_companion_engine.quality_waveform import _agreeing_group, _waveform_window, waveform_correlation
+from hearalong_companion_engine.quality_waveform import _waveform_window
 from hearalong_companion_engine.utils.subprocesses import ffmpeg_prefix, run_tool
-
 
 QC_POLICY_REVISION = "distributed-identity-local-signal-v6+" + QC_DECISION_POLICY_REVISION + "+" + QC_TARGETS_REVISION
 FEATURE_REVISION = "landmarks-1024-256-v1"
+
+# Keep the signal checks available to callers of the quality module.
+_agreeing_group = quality_waveform._agreeing_group
+waveform_correlation = quality_waveform.waveform_correlation
 
 
 def cached_landmarks(y: np.ndarray, sr: int, *, cache: Any = None) -> tuple[np.ndarray, np.ndarray]:
@@ -41,10 +45,13 @@ def cached_landmarks(y: np.ndarray, sr: int, *, cache: Any = None) -> tuple[np.n
     digest = hashlib.sha256(memoryview(audio).cast("B")).hexdigest()
     key = derived_key(digest, {"kind": "landmarks", "sr": sr, "samples": len(audio)}, revision=FEATURE_REVISION)
     existing = cache.get(key)
-    if (existing is not None and {"hashes", "times"} <= existing.keys()
-            and existing["hashes"].ndim == existing["times"].ndim == 1
-            and len(existing["hashes"]) == len(existing["times"])
-            and existing["hashes"].dtype == np.uint32):
+    if (
+        existing is not None
+        and {"hashes", "times"} <= existing.keys()
+        and existing["hashes"].ndim == existing["times"].ndim == 1
+        and len(existing["hashes"]) == len(existing["times"])
+        and existing["hashes"].dtype == np.uint32
+    ):
         return existing["hashes"], existing["times"]
     hashes, times = _landmarks(audio, sr)
     cache.put(key, {"hashes": hashes, "times": times})
@@ -76,14 +83,21 @@ def compare_recording_content(first: FingerprintFeatures, second: FingerprintFea
     if first.sample_rate != second.sample_rate:
         raise ValueError("Fingerprint content comparison requires matching sample rates")
     second_times, first_times = _match(first.hashes, first.times, second.hashes, second.times)
-    forward = assess_content_identity(_offset_spans(second_times, first_times, second.duration), second.duration,
-                                      video_duration=first.duration)
-    reverse = assess_content_identity(_offset_spans(first_times, second_times, first.duration), first.duration,
-                                      video_duration=second.duration)
+    forward = assess_content_identity(
+        _offset_spans(second_times, first_times, second.duration), second.duration, video_duration=first.duration
+    )
+    reverse = assess_content_identity(
+        _offset_spans(first_times, second_times, first.duration), first.duration, video_duration=second.duration
+    )
     duplicate = forward["status"] == reverse["status"] == "pass"
-    return {"duplicate": duplicate, "policy_revision": QC_POLICY_REVISION,
-            "first_coverage": reverse["coverage"], "second_coverage": forward["coverage"],
-            "forward": forward, "reverse": reverse}
+    return {
+        "duplicate": duplicate,
+        "policy_revision": QC_POLICY_REVISION,
+        "first_coverage": reverse["coverage"],
+        "second_coverage": forward["coverage"],
+        "forward": forward,
+        "reverse": reverse,
+    }
 
 
 def _pairs(fp: FingerprintResult) -> tuple[np.ndarray, np.ndarray]:
@@ -112,7 +126,10 @@ def _coverage(intervals: Iterable[tuple[float, float]], lo: float, hi: float) ->
 
 
 def assess_content_identity(
-    fp: FingerprintResult, ad_duration: float, *, video_duration: float | None = None,
+    fp: FingerprintResult,
+    ad_duration: float,
+    *,
+    video_duration: float | None = None,
 ) -> dict[str, Any]:
     """Require distributed soundtrack agreement before treating a pair as one episode.
 
@@ -150,22 +167,41 @@ def assess_content_identity(
     else:
         status = "review"
         reasons.append("Distributed content identity is inconclusive")
-    return {"status": status, "policy_revision": QC_POLICY_REVISION,
-            "coverage": coverage, "third_coverage": thirds, "supported_ranges": _union(supported, 0, ad_duration),
-            "match_count": len(times), "reported_strong": bool(fp.strong), "reasons": reasons, "buckets": buckets}
+    return {
+        "status": status,
+        "policy_revision": QC_POLICY_REVISION,
+        "coverage": coverage,
+        "third_coverage": thirds,
+        "supported_ranges": _union(supported, 0, ad_duration),
+        "match_count": len(times),
+        "reported_strong": bool(fp.strong),
+        "reasons": reasons,
+        "buckets": buckets,
+    }
 
 
 def dominant_offset_cluster(
-    times: np.ndarray, offsets: np.ndarray, *, radius_sec: float = 0.08,
-    min_matches: int = 12, min_span_sec: float = 3.0,
+    times: np.ndarray,
+    offsets: np.ndarray,
+    *,
+    radius_sec: float = 0.08,
+    min_matches: int = 12,
+    min_span_sec: float = 3.0,
 ) -> dict[str, Any]:
     """Measure the dominant offset separately from unrelated retained matches."""
     times, offsets = np.asarray(times, dtype=np.float64), np.asarray(offsets, dtype=np.float64)
     valid = np.isfinite(times) & np.isfinite(offsets)
     times, offsets = times[valid], offsets[valid]
-    result: dict[str, Any] = {"strong": False, "matches": 0, "total_matches": len(times),
-                              "fraction": 0.0, "lag_sec": None, "p95_abs_sec": None,
-                              "all_p95_abs_sec": None, "span_sec": 0.0}
+    result: dict[str, Any] = {
+        "strong": False,
+        "matches": 0,
+        "total_matches": len(times),
+        "fraction": 0.0,
+        "lag_sec": None,
+        "p95_abs_sec": None,
+        "all_p95_abs_sec": None,
+        "span_sec": 0.0,
+    }
     if not len(times):
         return result
     values, counts = np.unique(np.round(offsets / 0.05), return_counts=True)
@@ -175,15 +211,22 @@ def dominant_offset_cluster(
     cluster = np.abs(offsets - center) <= radius_sec
     count, fraction = int(cluster.sum()), float(cluster.mean())
     span = float(np.ptp(times[cluster]))
-    result.update(strong=bool(count >= min_matches and fraction >= 0.65 and span >= min_span_sec),
-                  matches=count, fraction=fraction, lag_sec=float(np.median(offsets[cluster])),
-                  p95_abs_sec=float(np.percentile(np.abs(offsets[cluster]), 95)),
-                  all_p95_abs_sec=float(np.percentile(np.abs(offsets), 95)), span_sec=span)
+    result.update(
+        strong=bool(count >= min_matches and fraction >= 0.65 and span >= min_span_sec),
+        matches=count,
+        fraction=fraction,
+        lag_sec=float(np.median(offsets[cluster])),
+        p95_abs_sec=float(np.percentile(np.abs(offsets[cluster]), 95)),
+        all_p95_abs_sec=float(np.percentile(np.abs(offsets), 95)),
+        span_sec=span,
+    )
     return result
 
 
 def targeted_windows(
-    duration: float, *, cut_times: Iterable[float] = (),
+    duration: float,
+    *,
+    cut_times: Iterable[float] = (),
     sparse_intervals: Iterable[tuple[float, float]] = (),
     terminal_intervals: Iterable[tuple[float, float]] = (),
     support_gap_intervals: Iterable[tuple[float, float]] = (),
@@ -192,6 +235,7 @@ def targeted_windows(
     if duration <= 0:
         return []
     windows: dict[tuple[float, float], dict[str, Any]] = {}
+
     def add(start: float, end: float, reason: str) -> None:
         start, end = max(0.0, float(start)), min(float(duration), float(end))
         if end - start < min(0.5, duration):
@@ -202,6 +246,7 @@ def targeted_windows(
                 windows[key]["reasons"].append(reason)
         else:
             windows[key] = {"start_sec": start, "end_sec": end, "center_sec": (start + end) / 2, "reasons": [reason]}
+
     for center in np.linspace(duration * 0.05, duration * 0.95, 9):
         add(max(0, center - 6), min(duration, center + 6), "distributed")
     for cut in cut_times:
@@ -219,11 +264,17 @@ def targeted_windows(
     return sorted(windows.values(), key=lambda w: (w["start_sec"], w["end_sec"]))
 
 
-def _verification_windows(fp, times, offsets, duration, tolerance_sec,
-                          supplied_cuts, sparse_intervals, terminal_intervals):
+def _verification_windows(
+    fp, times, offsets, duration, tolerance_sec, supplied_cuts, sparse_intervals, terminal_intervals
+):
     """Combine distributed probes, edits, missing local support, and raw votes."""
-    rendered_cuts = [value for span in fp.spans if abs(span.offset) > tolerance_sec
-                     for value in (span.ad_start, span.ad_end) if 0 < value < duration]
+    rendered_cuts = [
+        value
+        for span in fp.spans
+        if abs(span.offset) > tolerance_sec
+        for value in (span.ad_start, span.ad_end)
+        if 0 < value < duration
+    ]
     suspect_ranges = [(s.ad_start, s.ad_end) for s in fp.spans if abs(s.offset) > tolerance_sec]
     ordered_times = np.unique(times)
     support_gaps = []
@@ -239,8 +290,7 @@ def _verification_windows(fp, times, offsets, duration, tolerance_sec,
         # Many real narrated/remixed tracks naturally produce sparse hashes.
         # Only a surprising loss against *both* local flanks merits an extra
         # tiny-gap probe; broad sparse areas are already handled separately.
-        if (expected_missing < 12 or len(normal_gaps) < 8
-                or hi - lo < 2 * float(np.percentile(normal_gaps, 95))):
+        if expected_missing < 12 or len(normal_gaps) < 8 or hi - lo < 2 * float(np.percentile(normal_gaps, 95)):
             continue
         if hi - lo <= 5.2:
             support_gaps.append((lo + 0.1, hi - 0.1))
@@ -253,8 +303,13 @@ def _verification_windows(fp, times, offsets, duration, tolerance_sec,
             suspect_ranges.append((float(lo), min(duration, float(lo + 2))))
     sparse = [*sparse_intervals, *fp.unmatched, *suspect_ranges]
     support_gaps = [(a, b) for a, b in support_gaps if not any(lo <= a and hi >= b for lo, hi in sparse)]
-    windows = targeted_windows(duration, cut_times=[*supplied_cuts, *rendered_cuts],
-                               sparse_intervals=sparse, terminal_intervals=terminal_intervals, support_gap_intervals=support_gaps)
+    windows = targeted_windows(
+        duration,
+        cut_times=[*supplied_cuts, *rendered_cuts],
+        sparse_intervals=sparse,
+        terminal_intervals=terminal_intervals,
+        support_gap_intervals=support_gaps,
+    )
     raw_ad = fp.raw_match_t_ad if fp.raw_match_t_ad is not None else fp.match_t_ad
     raw_main = fp.raw_match_t_vid if fp.raw_match_t_vid is not None else fp.match_t_vid
     raw_targets = raw_offset_windows(raw_ad, raw_main, duration, tolerance_sec=tolerance_sec)
@@ -276,24 +331,35 @@ def _probe_window(main, ad, sr, window):
         window["reverse_search"] = reverse
         if reverse["status"] == "strong":
             waveform = {**reverse, "lag_sec": -reverse["lag_sec"], "orientation": "AD template in main"}
-            waveform["bands"] = {name: {**row, "lag_sec": -row["lag_sec"] if row["lag_sec"] is not None else None}
-                                 for name, row in reverse["bands"].items()}
+            waveform["bands"] = {
+                name: {**row, "lag_sec": -row["lag_sec"] if row["lag_sec"] is not None else None}
+                for name, row in reverse["bands"].items()
+            }
     return waveform
 
 
 def _gap_supported(main, ad, sr, window, tolerance_sec, supplied_cuts):
     start, end = window["start_sec"], window["end_sec"]
     duration = min(len(main), len(ad)) / sr
-    if ("short_support_gap" in window["reasons"] and end - start <= 5
-            and start >= 8 and end <= duration - 8
-            and not any(start - 4 <= cut <= end + 4 for cut in supplied_cuts)):
+    if (
+        "short_support_gap" in window["reasons"]
+        and end - start <= 5
+        and start >= 8
+        and end <= duration - 8
+        and not any(start - 4 <= cut <= end + 4 for cut in supplied_cuts)
+    ):
         before = _waveform_window(main, ad, sr, start - 6, start - 2)
         after = _waveform_window(main, ad, sr, end + 2, end + 6)
-        context_good = (before["status"] == after["status"] == "strong"
-                        and max(abs(before["lag_sec"]), abs(after["lag_sec"])) <= tolerance_sec
-                        and abs(before["lag_sec"] - after["lag_sec"]) <= .035)
-        window["context"] = {"before": before, "after": after,
-                             "limitation": "Timing inside this short narration/sparse gap is bounded by measured flanks, not directly measured"}
+        context_good = (
+            before["status"] == after["status"] == "strong"
+            and max(abs(before["lag_sec"]), abs(after["lag_sec"])) <= tolerance_sec
+            and abs(before["lag_sec"] - after["lag_sec"]) <= 0.035
+        )
+        window["context"] = {
+            "before": before,
+            "after": after,
+            "limitation": "Timing inside this short narration/sparse gap is bounded by measured flanks, not directly measured",
+        }
         return context_good
     return False
 
@@ -306,20 +372,30 @@ def _judge_window(main, ad, sr, window, cluster, tolerance_sec, supplied_cuts):
     fp_bad = cluster["strong"] and abs(cluster["lag_sec"]) > tolerance_sec
     wave_good = waveform["status"] == "strong" and abs(waveform["lag_sec"]) <= tolerance_sec
     wave_bad = waveform["status"] == "strong" and abs(waveform["lag_sec"]) > tolerance_sec
-    local_bands = [r for r in waveform["bands"].values()
-                   if r["status"] == "strong" and abs(r["lag_sec"]) <= tolerance_sec]
-    if (fp_bad and wave_good and waveform["method"] == "waveform" and len(local_bands) >= 3
-            and max(r["score"] for r in local_bands) >= .50):
+    local_bands = [
+        r for r in waveform["bands"].values() if r["status"] == "strong" and abs(r["lag_sec"]) <= tolerance_sec
+    ]
+    if (
+        fp_bad
+        and wave_good
+        and waveform["method"] == "waveform"
+        and len(local_bands) >= 3
+        and max(r["score"] for r in local_bands) >= 0.50
+    ):
         window["adjudication"] = {
             "reason": "Global fingerprint location conflicts with independently aligned local waveform in at least three bands",
-            "fingerprint_lag_sec": cluster["lag_sec"], "local_lag_sec": waveform["lag_sec"],
+            "fingerprint_lag_sec": cluster["lag_sec"],
+            "local_lag_sec": waveform["lag_sec"],
             "limitation": "Repeated soundtrack locations do not identify narration semantics",
         }
         fp_bad = False
-    local_main, local_ad = main[round(start * sr):round(end * sr)], ad[round(start * sr):round(end * sr)]
-    silent = (len(local_main) > 0 and len(local_ad) > 0
-              and float(np.sqrt(np.mean(np.asarray(local_main, dtype=np.float64) ** 2))) <= 1e-6
-              and float(np.sqrt(np.mean(np.asarray(local_ad, dtype=np.float64) ** 2))) <= 1e-6)
+    local_main, local_ad = main[round(start * sr) : round(end * sr)], ad[round(start * sr) : round(end * sr)]
+    silent = (
+        len(local_main) > 0
+        and len(local_ad) > 0
+        and float(np.sqrt(np.mean(np.asarray(local_main, dtype=np.float64) ** 2))) <= 1e-6
+        and float(np.sqrt(np.mean(np.asarray(local_ad, dtype=np.float64) ** 2))) <= 1e-6
+    )
     window.update(fingerprint=cluster, waveform=waveform)
     if fp_bad and wave_good:
         return "review", f"Conflicting fingerprint and local audio evidence at {start:.3f}-{end:.3f} s"
@@ -335,9 +411,15 @@ def _judge_window(main, ad, sr, window, cluster, tolerance_sec, supplied_cuts):
 
 
 def verify_audio_sync(
-    main: np.ndarray, ad: np.ndarray, sr: int, *, fingerprint: FingerprintResult | None = None,
-    cut_times: Iterable[float] = (), sparse_intervals: Iterable[tuple[float, float]] = (),
-    terminal_intervals: Iterable[tuple[float, float]] = (), tolerance_sec: float = 0.150,
+    main: np.ndarray,
+    ad: np.ndarray,
+    sr: int,
+    *,
+    fingerprint: FingerprintResult | None = None,
+    cut_times: Iterable[float] = (),
+    sparse_intervals: Iterable[tuple[float, float]] = (),
+    terminal_intervals: Iterable[tuple[float, float]] = (),
+    tolerance_sec: float = 0.150,
 ) -> dict[str, Any]:
     """Verify rendered shared audio at local windows, retaining all evidence."""
     main, ad = np.asarray(main), np.asarray(ad)
@@ -351,7 +433,14 @@ def verify_audio_sync(
     times, offsets = _pairs(fp)
     supplied_cuts = list(cut_times)
     windows, raw_count = _verification_windows(
-        fp, times, offsets, duration, tolerance_sec, supplied_cuts, sparse_intervals, terminal_intervals,
+        fp,
+        times,
+        offsets,
+        duration,
+        tolerance_sec,
+        supplied_cuts,
+        sparse_intervals,
+        terminal_intervals,
     )
     failures: list[str] = []
     reviews: list[str] = []
@@ -380,16 +469,26 @@ def verify_audio_sync(
         reviews.append("Missing reliable alignment evidence in one or more thirds")
     if len(independent_thirds) < 3:
         reviews.append("Independent waveform corroboration missing in one or more thirds")
-    context_coverage = _coverage([(w["start_sec"], w["end_sec"]) for w in windows
-                                  if w["status"] == "supported_context"], 0, duration)
-    evidence = {"status": "fail" if failures else "review" if reviews else "pass", "policy_revision": QC_POLICY_REVISION,
-            "duration_sec": duration, "sample_rate": sr, "tolerance_sec": tolerance_sec,
-            "supported_context_coverage": context_coverage,
-            "identity": identity, "failures": list(dict.fromkeys(failures)), "review_reasons": list(dict.fromkeys(reviews)),
-            "windows": windows, "fingerprint_spans": [vars(s).copy() for s in fp.spans],
-            "raw_fingerprint_probe_count": raw_count,
-            "fingerprint_unmatched": fp.unmatched, "fingerprint_dropped_ranges": fp.dropped_ranges,
-            "limitation": "Checks shared soundtrack timing; does not semantically verify each narration sentence."}
+    context_coverage = _coverage(
+        [(w["start_sec"], w["end_sec"]) for w in windows if w["status"] == "supported_context"], 0, duration
+    )
+    evidence = {
+        "status": "fail" if failures else "review" if reviews else "pass",
+        "policy_revision": QC_POLICY_REVISION,
+        "duration_sec": duration,
+        "sample_rate": sr,
+        "tolerance_sec": tolerance_sec,
+        "supported_context_coverage": context_coverage,
+        "identity": identity,
+        "failures": list(dict.fromkeys(failures)),
+        "review_reasons": list(dict.fromkeys(reviews)),
+        "windows": windows,
+        "fingerprint_spans": [vars(s).copy() for s in fp.spans],
+        "raw_fingerprint_probe_count": raw_count,
+        "fingerprint_unmatched": fp.unmatched,
+        "fingerprint_dropped_ranges": fp.dropped_ranges,
+        "limitation": "Checks shared soundtrack timing; does not semantically verify each narration sentence.",
+    }
     return evaluate_quality_policy(evidence, cut_times=supplied_cuts)
 
 
@@ -401,8 +500,11 @@ def report_targets(report: Any) -> dict[str, Any]:
     segments = data.get("segments") or []
     cuts = [float(s["dst_start"]) for s in segments[1:]]
     cuts.extend(float(s["dst_end"]) for s in segments[:-1])
-    terminal = [(max(float(s["dst_start"]), float(s["dst_end"]) - 30), float(s["dst_end"]))
-                for s in segments[-1:] if s["dst_end"] > s["dst_start"]]
+    terminal = [
+        (max(float(s["dst_start"]), float(s["dst_end"]) - 30), float(s["dst_end"]))
+        for s in segments[-1:]
+        if s["dst_end"] > s["dst_start"]
+    ]
     # Unmatched intervals live on source time. Map through measured segment
     # endpoints instead of treating source coordinates as output coordinates.
     sparse = []
@@ -411,8 +513,9 @@ def report_targets(report: Any) -> dict[str, Any]:
             a, b = max(lo, s["src_start"]), min(hi, s["src_end"])
             if b > a and s["src_end"] > s["src_start"]:
                 scale = (s["dst_end"] - s["dst_start"]) / (s["src_end"] - s["src_start"])
-                sparse.append((s["dst_start"] + (a - s["src_start"]) * scale,
-                               s["dst_start"] + (b - s["src_start"]) * scale))
+                sparse.append(
+                    (s["dst_start"] + (a - s["src_start"]) * scale, s["dst_start"] + (b - s["src_start"]) * scale)
+                )
     debug = data.get("timing_debug") or {}
     ranges, coefficients = debug.get("segment_ranges") or [], debug.get("fitted_pchip") or []
     if ranges and len(ranges) == len(coefficients):
@@ -430,11 +533,11 @@ def report_targets(report: Any) -> dict[str, Any]:
                 if b > a:
                     sparse.append((float(fn(a)), float(fn(b))))
         last_start, last_end = ranges[-1]
-        terminal = [(float(functions[-1](max(last_start, last_end - 30))),
-                     float(functions[-1](last_end)))]
+        terminal = [(float(functions[-1](max(last_start, last_end - 30))), float(functions[-1](last_end)))]
         for support in (debug.get("fingerprint") or {}).get("terminal_support") or []:
-            terminal.append((support["boundary"] + support["offset"] + adjust,
-                             support["last_time"] + support["offset"] + adjust))
+            terminal.append(
+                (support["boundary"] + support["offset"] + adjust, support["last_time"] + support["offset"] + adjust)
+            )
     return {"cut_times": sorted(set(cuts)), "sparse_intervals": sparse, "terminal_intervals": terminal}
 
 
@@ -457,6 +560,7 @@ def select_verification_streams(info: MediaInfo) -> tuple[StreamInfo, StreamInfo
 def verify_media_sync(path: Path, *, work_dir: Path | None = None, report: Any = None) -> dict[str, Any]:
     """Decode both muxed tracks in one input read and verify them before publication."""
     import soundfile as sf
+
     from hearalong_companion_engine.media.probe import probe
 
     path = Path(path)
@@ -466,12 +570,42 @@ def verify_media_sync(path: Path, *, work_dir: Path | None = None, report: Any =
         Path(work_dir).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="hearalong_companion_engine-qc-", dir=work_dir) as folder:
         targets = [Path(folder) / name for name in ("main.wav", "description.wav")]
-        command = [*ffmpeg_prefix(), "-v", "error", "-xerror", "-y", "-threads", "2",
-                   "-filter_threads", "2", "-err_detect", "explode", "-copyts", "-start_at_zero", "-i", str(path)]
+        command = [
+            *ffmpeg_prefix(),
+            "-v",
+            "error",
+            "-xerror",
+            "-y",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "2",
+            "-err_detect",
+            "explode",
+            "-copyts",
+            "-start_at_zero",
+            "-i",
+            str(path),
+        ]
         for stream, target in zip((main_stream, ad_stream), targets):
-            command += ["-map", f"0:{stream.index}", "-vn", "-sn", "-dn",
-                        "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000",
-                        "-c:a", "pcm_f32le", "-threads", "2", str(target)]
+            command += [
+                "-map",
+                f"0:{stream.index}",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-af",
+                "aresample=async=1:first_pts=0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_f32le",
+                "-threads",
+                "2",
+                str(target),
+            ]
         process = run_tool(command, timeout=3600)
         if process.returncode or process.stderr.strip():
             raise RuntimeError(f"Rendered audio decode failed: {process.stderr.decode(errors='replace')[-6000:]}")
@@ -530,11 +664,30 @@ def verify_video_preservation(source: Path, output: Path) -> dict[str, Any]:
     Full packet hashes establish that muxing retained the source video payload;
     this is separate from audio synchronization and whole-file transfer hashes.
     """
+
     def packet_hashes(path: Path) -> list[str]:
-        result = run_tool([
-            *ffmpeg_prefix(), "-v", "error", "-xerror", "-threads", "2", "-i", str(path),
-            "-map", "0:v", "-c:v", "copy", "-f", "streamhash", "-hash", "sha256", "-",
-        ], timeout=3600)
+        result = run_tool(
+            [
+                *ffmpeg_prefix(),
+                "-v",
+                "error",
+                "-xerror",
+                "-threads",
+                "2",
+                "-i",
+                str(path),
+                "-map",
+                "0:v",
+                "-c:v",
+                "copy",
+                "-f",
+                "streamhash",
+                "-hash",
+                "sha256",
+                "-",
+            ],
+            timeout=3600,
+        )
         if result.returncode or result.stderr.strip():
             raise RuntimeError(f"Video preservation hashing failed: {result.stderr.decode(errors='replace')[-6000:]}")
         return _video_stream_hashes(result.stdout.decode())
@@ -544,7 +697,11 @@ def verify_video_preservation(source: Path, output: Path) -> dict[str, Any]:
     source_hashes, output_hashes = packet_hashes(source), packet_hashes(output)
     unchanged = before == [(p.stat().st_size, p.stat().st_mtime_ns) for p in (source, output)]
     matches = source_hashes == output_hashes and unchanged
-    return {"status": "pass" if matches else "fail", "method": "sha256-compressed-video-packets",
-            "source_stream_hashes": source_hashes, "output_stream_hashes": output_hashes,
-            "inputs_unchanged": unchanged,
-            "failures": [] if matches else ["Source/output compressed video differs or changed during verification"]}
+    return {
+        "status": "pass" if matches else "fail",
+        "method": "sha256-compressed-video-packets",
+        "source_stream_hashes": source_hashes,
+        "output_stream_hashes": output_hashes,
+        "inputs_unchanged": unchanged,
+        "failures": [] if matches else ["Source/output compressed video differs or changed during verification"],
+    }

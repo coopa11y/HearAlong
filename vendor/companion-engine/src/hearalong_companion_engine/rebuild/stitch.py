@@ -57,12 +57,12 @@ def stitch_segments(
             if xf_len > 0:
                 fade_in = np.linspace(0.0, 1.0, xf_len, dtype=np.float32)
                 fade_out = np.linspace(1.0, 0.0, xf_len, dtype=np.float32)
-                output[..., dst_start: dst_start + xf_len] *= fade_out
+                output[..., dst_start : dst_start + xf_len] *= fade_out
                 chunk[..., :xf_len] *= fade_in
             # The new segment owns its destination range after the fade.
             stale_end = min(placed_end, end)
             if stale_end > dst_start + xf_len:
-                output[..., dst_start + xf_len: stale_end] = 0.0
+                output[..., dst_start + xf_len : stale_end] = 0.0
 
         elif overlap < 0:
             # Silence before this segment: fade out what precedes it and fade this one in.
@@ -80,10 +80,7 @@ def stitch_segments(
 
     # Avoid allocating another full HQ-track array just to inspect its peak.
     block = 30 * sr
-    peak = max(
-        float(np.max(np.abs(output[..., start:start + block])))
-        for start in range(0, output_len, block)
-    )
+    peak = max(float(np.max(np.abs(output[..., start : start + block]))) for start in range(0, output_len, block))
     if peak > 0.99:
         output *= np.float32(0.99 / peak)
         log.debug("Normalized output peak from %.3f to 0.99", peak)

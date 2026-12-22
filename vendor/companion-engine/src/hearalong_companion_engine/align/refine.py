@@ -15,17 +15,17 @@ log = logging.getLogger("hearalong_companion_engine")
 def _boundary_support(left_fn, right_fn, low, high, y_vid, y_ad, sr):
     """Collect only windows where one side clearly beats the competing fit."""
     left_support, right_support = [], []
-    for start in np.arange(np.ceil(low), np.floor(high) + .1, 1):
+    for start in np.arange(np.ceil(low), np.floor(high) + 0.1, 1):
         scores = []
         for fn in (left_fn, right_fn):
-            offset = float(fn(start + .5) - start - .5)
+            offset = float(fn(start + 0.5) - start - 0.5)
             scores.append(_terminal_waveform_support(y_vid, y_ad, sr, start, start + 1, offset))
         a, b = scores
         # Ambiguous repeated music cannot pick a boundary. One hypothesis
         # must be clearly supported and beat the other at the same time.
-        if a is not None and (b is None or a > b + .15):
+        if a is not None and (b is None or a > b + 0.15):
             left_support.append((float(start), float(a)))
-        if b is not None and (a is None or b > a + .15):
+        if b is not None and (a is None or b > a + 0.15):
             right_support.append((float(start), float(b)))
     return left_support, right_support
 
@@ -41,26 +41,30 @@ def refine_warp_boundaries(warp_fns, segment_ranges, warp_path, y_vid, y_ad, sr)
     """
     diagnostics = []
     for index in range(len(segment_ranges) - 1):
-        left_fn, right_fn = warp_fns[index:index + 2]
+        left_fn, right_fn = warp_fns[index : index + 2]
         left_start, boundary = segment_ranges[index]
         right_start, right_end = segment_ranges[index + 1]
         if abs(right_start - boundary) > 1e-5:
             continue
         jump = float(right_fn(boundary) - left_fn(boundary))
-        if abs(jump) < .25:
+        if abs(jump) < 0.25:
             continue
         low = max(left_start, boundary - 30)
         high = min(right_end - 1, boundary + 30)
         left_support, right_support = _boundary_support(left_fn, right_fn, low, high, y_vid, y_ad, sr)
-        record = {"original_boundary_sec": boundary, "jump_sec": jump,
-                  "left_support": left_support, "right_support": right_support,
-                  "status": "unresolved"}
+        record = {
+            "original_boundary_sec": boundary,
+            "jump_sec": jump,
+            "left_support": left_support,
+            "right_support": right_support,
+            "status": "unresolved",
+        }
         diagnostics.append(record)
         if len(left_support) < 2 or len(right_support) < 2:
             continue
         last_left = max(t for t, _ in left_support) + 1
         first_right = min(t for t, _ in right_support)
-        if first_right < last_left - .01 or first_right - last_left > 30:
+        if first_right < last_left - 0.01 or first_right - last_left > 30:
             continue
         refined = (last_left + first_right) / 2
         if not left_start < refined < right_end:
@@ -73,7 +77,7 @@ def refine_warp_boundaries(warp_fns, segment_ranges, warp_path, y_vid, y_ad, sr)
             if (after and endpoint > fn.x[-1]) or (not after and endpoint < fn.x[0]):
                 edge = fn.x[-1] if after else fn.x[0]
                 slope = float(fn.derivative()(edge))
-                if not .5 <= slope <= 2:
+                if not 0.5 <= slope <= 2:
                     break
                 target = float(fn(edge)) + (endpoint - edge) * slope
                 xs, ys = fn.x.copy(), fn(fn.x)
@@ -93,8 +97,17 @@ def refine_warp_boundaries(warp_fns, segment_ranges, warp_path, y_vid, y_ad, sr)
                         point = point.model_copy(update={"target_time": float(fn(point.source_time))})
                     revised.append(point)
                 setattr(warp_path, attr, revised)
-            record.update(status="refined", boundary_sec=refined,
-                          bracket_sec=[last_left, first_right], uncertainty_sec=first_right - last_left)
-            log.info("Refined edit boundary %.2f -> %.2f s (independent bracket %.2f–%.2f s)",
-                     boundary, refined, last_left, first_right)
+            record.update(
+                status="refined",
+                boundary_sec=refined,
+                bracket_sec=[last_left, first_right],
+                uncertainty_sec=first_right - last_left,
+            )
+            log.info(
+                "Refined edit boundary %.2f -> %.2f s (independent bracket %.2f–%.2f s)",
+                boundary,
+                refined,
+                last_left,
+                first_right,
+            )
     return diagnostics

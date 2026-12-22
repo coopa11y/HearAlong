@@ -33,9 +33,12 @@ def export_aac(wav_path: Path, output_path: Path, *, bitrate: str = "192k") -> P
     """Encode a WAV to AAC in an M4A container."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     args = [
-        "-i", str(wav_path),
-        "-c:a", "aac",
-        "-b:a", bitrate,
+        "-i",
+        str(wav_path),
+        "-c:a",
+        "aac",
+        "-b:a",
+        bitrate,
         str(output_path),
     ]
     run_ffmpeg(args)

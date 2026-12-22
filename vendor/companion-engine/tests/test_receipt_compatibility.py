@@ -2,8 +2,6 @@
 
 import json
 
-from test_season_runner import season
-
 
 def test_receipts_from_before_ad_stream_existed_still_resume(season):
     first = season.run()

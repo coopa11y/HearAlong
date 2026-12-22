@@ -3,109 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.interpolate import PchipInterpolator
-
-from hearalong_companion_engine._pipeline import run_pipeline
-from hearalong_companion_engine.config import SyncConfig
-from hearalong_companion_engine.models import (
-    Anchor,
-    CandidateWindow,
-    FeatureBundle,
-    MediaInfo,
-    OffsetCandidate,
-    StreamInfo,
-    WarpPath,
-    WarpPoint,
-)
-
-
-@pytest.fixture
-def pipeline_case(monkeypatch, tmp_path):
-    """Keep file I/O and matching deterministic; exercise pipeline/map/render."""
-    monkeypatch.chdir(tmp_path)
-    sr = 8000
-    duration = 12.0
-    source = np.zeros(int(duration * sr), dtype=np.float32)
-    # A balanced pulse gives an exact timestamp without DC-normalization noise.
-    source[3 * sr] = 0.6
-    source[3 * sr + 1] = -0.6
-    state = SimpleNamespace(
-        sr=sr, duration=duration, source=source, offset=0.0,
-        extractions=[], rendered=None, anchor_calls=0, lattice=[],
-    )
-
-    def fake_probe(path):
-        return MediaInfo(
-            path=str(path), duration=duration,
-            audio_streams=[StreamInfo(index=0, codec_type="audio", sample_rate=sr)],
-        )
-
-    def fake_decode_audio(info, **kwargs):
-        state.extractions.append((Path(info.path).name, kwargs.copy()))
-        return source.copy()
-
-    def fake_features(y, sr, **kwargs):
-        return FeatureBundle(
-            sr=sr, hop_length=512, duration=len(y) / sr,
-            rms=np.zeros(8), onset=np.zeros(8),
-            mel=np.zeros((2, 8)), mfcc=np.zeros((2, 8)),
-        )
-
-    def fake_anchors(*args, **kwargs):
-        state.anchor_calls += 1
-        return [
-            Anchor(source_time=t, target_time=t + state.offset, score=0.9, window=2.0)
-            for t in (2.0, 6.0, 10.0)
-        ]
-
-    def fake_decode(*args, **kwargs):
-        return [
-            WarpPoint(source_time=t, target_time=t + state.offset, confidence=0.8)
-            for t in (2.0, 4.0, 6.0, 8.0, 10.0)
-        ], 0.0
-
-    def fake_fit(points, ad_duration, video_duration, **kwargs):
-        fn = PchipInterpolator([0.0, ad_duration], [state.offset, ad_duration + state.offset])
-        path = WarpPath(points=points, anchor_points=points, n_segments=1, mean_confidence=0.8)
-        return [fn], [(0.0, ad_duration)], path
-
-    def fake_mux(video_path, y, sr, output_path, **kwargs):
-        state.rendered = y.copy()
-        state.original_audio = kwargs.get("original_audio")
-
-    monkeypatch.setattr("hearalong_companion_engine.media.probe.probe", fake_probe)
-    monkeypatch.setattr("hearalong_companion_engine.media.extract.decode_audio", fake_decode_audio)
-    monkeypatch.setattr("hearalong_companion_engine.features.preprocess.preprocess", lambda y, *a, **kw: y)
-    monkeypatch.setattr("hearalong_companion_engine.features.extract_basic.extract_basic_features", fake_features)
-    monkeypatch.setattr("hearalong_companion_engine.align.global_offset.estimate_global_offset", lambda *a, **kw: (state.offset, 0.95, [state.offset]))
-    monkeypatch.setattr("hearalong_companion_engine.align.drift.estimate_drift", lambda *a, **kw: (0.0, 0.0, [], state.offset))
-    monkeypatch.setattr("hearalong_companion_engine.align.anchors.find_anchors", fake_anchors)
-    monkeypatch.setattr("hearalong_companion_engine.align.candidate_lattice.build_candidate_lattice", lambda *a, **kw: state.lattice)
-    monkeypatch.setattr("hearalong_companion_engine.align.warp_decode.decode_warp_path", fake_decode)
-    monkeypatch.setattr("hearalong_companion_engine.align.warp_fit.fit_warp_function", fake_fit)
-    monkeypatch.setattr("hearalong_companion_engine.media.mux.mux_ad_track", fake_mux)
-    monkeypatch.setattr("hearalong_companion_engine.report.json_report.print_summary", lambda report, **kwargs: None)
-
-    def run(mode="offset", *, mux=False, offset_adjust=0.0, report_path=None, prepare_audio=False,
-            fingerprint=False):
-        return run_pipeline(
-            video_path=Path("video.mkv"), ad_path=Path("ad.wav"),
-            output_path=Path("synced.mkv") if mux else None,
-            report_path=report_path,
-            config=SyncConfig(
-                mode=mode, analysis_sr=sr, fingerprint=fingerprint,
-                speed_detect=False, offset_adjust=offset_adjust,
-                device="cpu",
-                prepare_audio=prepare_audio,
-            ), mux=mux,
-        )
-
-    state.run = run
-    return state
+from hearalong_companion_engine.models import Anchor, CandidateWindow, OffsetCandidate
 
 
 def test_analyze_skips_unused_hq_decode(pipeline_case):
@@ -122,7 +23,7 @@ def test_negative_offset_rebuild_trims_source_before_video_start(pipeline_case):
     assert report.mode == "offset"
     assert case.rendered.shape[-1] == int(case.duration * case.sr)
     assert np.argmax(case.rendered) == case.sr, "AD source 3 s must play at video 1 s"
-    assert np.count_nonzero(case.rendered[10 * case.sr:]) == 0
+    assert np.count_nonzero(case.rendered[10 * case.sr :]) == 0
 
 
 def test_forced_warp_starved_lattice_uses_piecewise_fallback(pipeline_case):
@@ -135,27 +36,36 @@ def test_forced_warp_starved_lattice_uses_piecewise_fallback(pipeline_case):
 
 def test_warp_report_retains_a_replayable_fit_and_vetting_evidence(pipeline_case):
     case = pipeline_case
-    case.lattice = [CandidateWindow(
-        source_center=t, speech_score=0, energy=1,
-        candidates=[OffsetCandidate(offset_sec=0, score=.9, peak_sharpness=1, peak_ratio=2)],
-    ) for t in (2., 6., 10.)]
-    report = case.run("warp", offset_adjust=.25)
+    case.lattice = [
+        CandidateWindow(
+            source_center=t,
+            speech_score=0,
+            energy=1,
+            candidates=[OffsetCandidate(offset_sec=0, score=0.9, peak_sharpness=1, peak_ratio=2)],
+        )
+        for t in (2.0, 6.0, 10.0)
+    ]
+    report = case.run("warp", offset_adjust=0.25)
     debug = report.timing_debug
     assert debug["pre_vetting_path"]
     assert debug["post_vetting_path"]
     assert debug["segment_ranges"] == [[0, case.duration]]
     from scipy.interpolate import PPoly
-    restored = PPoly(np.array(debug["fitted_pchip"][0]["c"]),
-                     np.array(debug["fitted_pchip"][0]["x"]))
+
+    restored = PPoly(np.array(debug["fitted_pchip"][0]["c"]), np.array(debug["fitted_pchip"][0]["x"]))
     assert float(restored(3)) == pytest.approx(3.25)
 
 
 def test_failed_identity_keeps_report_without_rendering_media(pipeline_case, monkeypatch, tmp_path):
     from hearalong_companion_engine.align.fingerprint import FingerprintResult
 
-    monkeypatch.setattr("hearalong_companion_engine.align.fingerprint.fingerprint_align", lambda *a: FingerprintResult())
-    monkeypatch.setattr("hearalong_companion_engine.quality.assess_content_identity",
-                        lambda *a, **kw: {"status": "fail", "reasons": ["Shared intro only"]})
+    monkeypatch.setattr(
+        "hearalong_companion_engine.align.fingerprint.fingerprint_align", lambda *a: FingerprintResult()
+    )
+    monkeypatch.setattr(
+        "hearalong_companion_engine.quality.assess_content_identity",
+        lambda *a, **kw: {"status": "fail", "reasons": ["Shared intro only"]},
+    )
     report_path = tmp_path / "needs-review.json"
     report = pipeline_case.run(mux=True, fingerprint=True, report_path=report_path)
     assert report_path.exists()
@@ -168,14 +78,19 @@ def test_failed_identity_keeps_report_without_rendering_media(pipeline_case, mon
 def test_pipeline_fills_one_local_gap_despite_high_global_coverage(pipeline_case, monkeypatch):
     from hearalong_companion_engine.align.fingerprint import FingerprintResult, FingerprintSpan
 
-    times = np.arange(.01, 11.99, .01, dtype=np.float32)
-    fp = FingerprintResult(spans=[FingerprintSpan(0, 12, 0, len(times))],
-                           match_t_ad=times, match_t_vid=times.copy())
+    times = np.arange(0.01, 11.99, 0.01, dtype=np.float32)
+    fp = FingerprintResult(spans=[FingerprintSpan(0, 12, 0, len(times))], match_t_ad=times, match_t_vid=times.copy())
     monkeypatch.setattr("hearalong_companion_engine.align.fingerprint.fingerprint_align", lambda *a: fp)
     case = pipeline_case
-    case.lattice = [CandidateWindow(source_center=float(t), speech_score=.5, energy=1,
-        candidates=[] if t == 6 else [OffsetCandidate(offset_sec=0, score=.9,
-            peak_sharpness=2, peak_ratio=2)]) for t in range(1, 12)]
+    case.lattice = [
+        CandidateWindow(
+            source_center=float(t),
+            speech_score=0.5,
+            energy=1,
+            candidates=[] if t == 6 else [OffsetCandidate(offset_sec=0, score=0.9, peak_sharpness=2, peak_ratio=2)],
+        )
+        for t in range(1, 12)
+    ]
     report = case.run("warp", fingerprint=True)
     assert report.fp_anchor_windows == 1
     assert len(case.lattice[5].candidates) == 1
@@ -187,7 +102,9 @@ def test_manual_offset_moves_rendered_audio_in_each_mode(pipeline_case, mode, ad
     case = pipeline_case
     case.lattice = [
         CandidateWindow(
-            source_center=t, speech_score=0.0, energy=1.0,
+            source_center=t,
+            speech_score=0.0,
+            energy=1.0,
             candidates=[OffsetCandidate(offset_sec=0.0, score=0.9, peak_sharpness=1.0, peak_ratio=2.0)],
         )
         for t in (2.0, 6.0, 10.0)
@@ -198,10 +115,7 @@ def test_manual_offset_moves_rendered_audio_in_each_mode(pipeline_case, mode, ad
 
 def test_unreliable_drift_cannot_override_reliable_global_offset(pipeline_case, monkeypatch):
     case = pipeline_case
-    weak_anchors = [
-        Anchor(source_time=t, target_time=t + 4.0, score=0.25, window=2.0)
-        for t in (2.0, 6.0, 10.0)
-    ]
+    weak_anchors = [Anchor(source_time=t, target_time=t + 4.0, score=0.25, window=2.0) for t in (2.0, 6.0, 10.0)]
     monkeypatch.setattr(
         "hearalong_companion_engine.align.drift.estimate_drift",
         lambda *args, **kwargs: (10000.0, 0.05, weak_anchors, 5.0),
@@ -222,6 +136,7 @@ def test_report_cannot_overwrite_input_before_decoding(pipeline_case):
 
 def test_failed_publication_keeps_report_with_local_media(pipeline_case, monkeypatch, tmp_path):
     import json
+
     from hearalong_companion_engine.media.output import OutputPublicationError
 
     local_media = tmp_path / "retained.mkv"

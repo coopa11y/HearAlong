@@ -22,12 +22,12 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
-from hearalong_companion_engine.models import MediaInfo, StreamInfo
 from hearalong_companion_engine.media.output import staged_output, validate_output_path
+from hearalong_companion_engine.models import MediaInfo, StreamInfo
 from hearalong_companion_engine.utils.subprocesses import FFmpegError, ffmpeg_prefix, kill_tree, no_window
 
 log = logging.getLogger("hearalong_companion_engine")
@@ -158,9 +158,7 @@ def pick_audio_stream(
         for s in streams:
             if s.index == audio_index:
                 return s
-        raise ValueError(
-            f"Stream index {audio_index} is not an audio stream.\n{_format_streams(streams)}"
-        )
+        raise ValueError(f"Stream index {audio_index} is not an audio stream.\n{_format_streams(streams)}")
 
     if language:
         want = language.lower()[:2]
@@ -171,13 +169,16 @@ def pick_audio_stream(
         if len(streams) == 1:
             log.warning(
                 "No %r audio track found; keeping the only audio stream (lang=%s)",
-                language, streams[0].language or "untagged",
+                language,
+                streams[0].language or "untagged",
             )
             return streams[0]
         if not strict:
             log.warning(
-                "No %r audio track found among %d streams; falling back to the first "
-                "(lang=%s)", language, len(streams), streams[0].language or "untagged",
+                "No %r audio track found among %d streams; falling back to the first (lang=%s)",
+                language,
+                len(streams),
+                streams[0].language or "untagged",
             )
             return streams[0]
         raise ValueError(
@@ -191,7 +192,8 @@ def pick_audio_stream(
 
 # English plus the Nordic and German names: Synstolkning, Syntolkning, Synstolking, Audiodeskription, Hörfilm, Kuvailutulkkaus.
 _DESCRIPTION_TITLE = re.compile(
-    r"audio[ -]?des[ck]ri|descri(bed|ptive)|visually[ -]impaired|syns?tolk|h(ö|oe)rfilm|kuvailutulk", re.IGNORECASE)
+    r"audio[ -]?des[ck]ri|descri(bed|ptive)|visually[ -]impaired|syns?tolk|h(ö|oe)rfilm|kuvailutulk", re.IGNORECASE
+)
 _AD_TAG = re.compile(r"\bAD\b")
 
 
@@ -240,6 +242,25 @@ def _format_streams(streams: list[StreamInfo]) -> str:
     return "\n".join(lines)
 
 
+def _downmix_options(picked: StreamInfo, lang_tag: str, codec: str, bitrate: str | None, limiter: bool) -> list[str]:
+    pan = build_downmix_pan(picked.channel_layout)
+    if pan is None:
+        log.warning(
+            "Unknown channel layout %r — using ffmpeg's default downmix",
+            picked.channel_layout,
+        )
+    af_chain = ",".join(filter(None, [pan, _LIMITER if limiter else None]))
+    audio_args = ["-af", af_chain] if af_chain else []
+    if pan is None:
+        audio_args += ["-ac", "2"]
+    audio_args += ["-c:a", codec, "-b:a", bitrate or _DEFAULT_BITRATE.get(codec, "192k")]
+    if codec == "libopus":
+        audio_args += ["-ar", "48000"]
+    title = "English Stereo" if lang_tag.startswith("en") else "Stereo Downmix"
+    audio_args += ["-metadata:s:a:0", f"title={title}"]
+    return audio_args
+
+
 def prep_video(
     video_path: str | Path,
     output_path: str | Path | None = None,
@@ -272,21 +293,7 @@ def prep_video(
     lang_tag = (picked.language or language or "und")[:3]
 
     if needs_downmix:
-        pan = build_downmix_pan(picked.channel_layout)
-        if pan is None:
-            log.warning(
-                "Unknown channel layout %r — using ffmpeg's default downmix",
-                picked.channel_layout,
-            )
-        af_chain = ",".join(filter(None, [pan, _LIMITER if limiter else None]))
-        audio_args = ["-af", af_chain] if af_chain else []
-        if pan is None:
-            audio_args += ["-ac", "2"]
-        audio_args += ["-c:a", codec, "-b:a", bitrate or _DEFAULT_BITRATE.get(codec, "192k")]
-        if codec == "libopus":
-            audio_args += ["-ar", "48000"]
-        title = "English Stereo" if lang_tag.startswith("en") else "Stereo Downmix"
-        audio_args += ["-metadata:s:a:0", f"title={title}"]
+        audio_args = _downmix_options(picked, lang_tag, codec, bitrate, limiter)
         codec_used = codec
     else:
         # Already stereo/mono → pure remux, runs at I/O speed
@@ -295,8 +302,11 @@ def prep_video(
 
     log.info(
         "Keeping audio stream %d: %s %dch (%s) lang=%s → %s",
-        picked.index, picked.codec_name, picked.channels or 0,
-        picked.channel_layout or "?", picked.language or "untagged",
+        picked.index,
+        picked.codec_name,
+        picked.channels or 0,
+        picked.channel_layout or "?",
+        picked.language or "untagged",
         "stereo downmix" if needs_downmix else "stream copy",
     )
 
@@ -307,17 +317,25 @@ def prep_video(
         plan = mkv_stream_plan(video_path, local_path.parent)
         args = [
             *plan.inputs,
-            "-i", str(video_path),
+            "-i",
+            str(video_path),
             # 0:V (capital) excludes attached pictures, so embedded cover art can
             # never be picked as "the movie"; the plan re-attaches it
-            "-map", "0:V:0",
-            "-map", f"0:{picked.index}",
-            "-map", "0:s?",
-            "-c:v", "copy",
-            "-c:s", "copy",
+            "-map",
+            "0:V:0",
+            "-map",
+            f"0:{picked.index}",
+            "-map",
+            "0:s?",
+            "-c:v",
+            "copy",
+            "-c:s",
+            "copy",
             *audio_args,
-            "-metadata:s:a:0", f"language={lang_tag}",
-            "-disposition:a:0", "default",
+            "-metadata:s:a:0",
+            f"language={lang_tag}",
+            "-disposition:a:0",
+            "default",
             *plan.outputs,
             str(local_path),
         ]
@@ -328,13 +346,16 @@ def prep_video(
         if total_sec and out_info.duration and abs(out_info.duration - total_sec) > 5.0:
             log.warning(
                 "Prepped duration %.1f s differs from source %.1f s — check the output",
-                out_info.duration, total_sec,
+                out_info.duration,
+                total_sec,
             )
     elapsed = time.monotonic() - t0
 
     log.info(
         "Prepped → %s  (%.0f s, %.0fx realtime, audio=%s)",
-        output_path.name, elapsed, (total_sec / elapsed) if elapsed > 0 else 0.0,
+        output_path.name,
+        elapsed,
+        (total_sec / elapsed) if elapsed > 0 else 0.0,
         codec_used,
     )
     return PrepResult(
@@ -388,9 +409,8 @@ def _run_ffmpeg_with_progress(
                     speed = float(value.rstrip("x"))
                 except ValueError:
                     pass
-            elif key == "progress":
-                if on_progress is not None:
-                    on_progress(done_sec, total_sec, speed)
+            elif key == "progress" and on_progress is not None:
+                on_progress(done_sec, total_sec, speed)
         proc.wait()
     finally:
         # Callback errors and Ctrl+C must release the output before the staging

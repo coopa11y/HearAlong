@@ -7,8 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from hearalong_companion_engine.config import SyncConfig
-from hearalong_companion_engine.features.analysis_pair import AnalysisPair
-from hearalong_companion_engine.features.analysis_pair import extract_features
+from hearalong_companion_engine.features.analysis_pair import AnalysisPair, extract_features
 
 if TYPE_CHECKING:
     from hearalong_companion_engine.align.fingerprint import FingerprintResult
@@ -45,8 +44,8 @@ def _fingerprint(pair: AnalysisPair):
 
 def _correct_speed(pair: AnalysisPair, config: SyncConfig, evidence: Evidence) -> None:
     """Correct a PAL-style transfer before measuring offset and drift."""
-    from hearalong_companion_engine.align.speed import detect_speed, stretch_fraction
     from hearalong_companion_engine.align.fingerprint import LandmarkExtractionError
+    from hearalong_companion_engine.align.speed import detect_speed, stretch_fraction
 
     try:
         det = detect_speed(pair.y_vid, pair.y_ad, pair.sr, baseline=evidence.fp)
@@ -58,9 +57,9 @@ def _correct_speed(pair: AnalysisPair, config: SyncConfig, evidence: Evidence) -
     if det is None:
         return
     log.info(
-        "Step 4.6/12: AD is speed-shifted ×%.6f (%+.2f%%) — correcting "
-        "speed and pitch (PAL-style transfer)",
-        det.stretch, det.percent,
+        "Step 4.6/12: AD is speed-shifted ×%.6f (%+.2f%%) — correcting speed and pitch (PAL-style transfer)",
+        det.stretch,
+        det.percent,
     )
     from scipy.signal import resample_poly
 
@@ -87,13 +86,14 @@ def assess_sources(pair: AnalysisPair, config: SyncConfig, ad_expected: float | 
         )
     if evidence.fp is not None:
         from hearalong_companion_engine.quality import assess_content_identity
+
         if config.speed_detect:
             _correct_speed(pair, config, evidence)
-        evidence.identity_check = assess_content_identity(evidence.fp, pair.ad_duration, video_duration=pair.video_duration)
+        evidence.identity_check = assess_content_identity(
+            evidence.fp, pair.ad_duration, video_duration=pair.video_duration
+        )
         if evidence.identity_check["status"] != "pass":
-            evidence.warnings.append(
-                "Content identity needs review: " + "; ".join(evidence.identity_check["reasons"])
-            )
+            evidence.warnings.append("Content identity needs review: " + "; ".join(evidence.identity_check["reasons"]))
         if evidence.identity_check["status"] == "fail":
             evidence.warnings.append("Output withheld: distributed content identity was not established")
             log.warning("Content identity failed; alignment evidence will be reported without rendering")
@@ -104,6 +104,7 @@ def fingerprint_debug(fp) -> dict:
     timing_debug: dict = {"policy_revision": "measured-cuts-terminal-v1"}
     if fp is not None:
         from dataclasses import asdict
+
         timing_debug["fingerprint"] = {
             "raw_match_count": fp.n_matches,
             "raw_bucket_support": fp.raw_bucket_support,
@@ -124,8 +125,7 @@ def unmatched_warnings(fp) -> list[str]:
     if fp is not None:
         for lo, hi in fp.unmatched:
             warnings.append(
-                f"No fingerprint match for AD {_fmt_mmss(lo)}–{_fmt_mmss(hi)} "
-                "— content may differ from the video there"
+                f"No fingerprint match for AD {_fmt_mmss(lo)}–{_fmt_mmss(hi)} — content may differ from the video there"
             )
         for lo, hi, off in fp.dropped_ranges:
             warnings.append(

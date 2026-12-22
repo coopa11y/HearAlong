@@ -10,11 +10,9 @@ starve now produce the true offset candidate.
 from __future__ import annotations
 
 import numpy as np
-import pytest
-from scipy.signal import butter, sosfilt
-
 from hearalong_companion_engine.align.candidate_lattice import build_candidate_lattice
 from hearalong_companion_engine.features.extract_basic import extract_basic_features
+from scipy.signal import butter, sosfilt
 
 SR = 16000
 OFFSET = -5.0  # AD delayed 5 s relative to video
@@ -47,8 +45,11 @@ def _lattice(vid, ad, multiband: bool):
     feat_v = extract_basic_features(vid, SR)
     feat_a = extract_basic_features(ad, SR)
     return build_candidate_lattice(
-        feat_v, feat_a,
-        y_vid=vid, y_ad=ad, audio_sr=SR,
+        feat_v,
+        feat_a,
+        y_vid=vid,
+        y_ad=ad,
+        audio_sr=SR,
         search_radius_sec=10.0,
         multiband=multiband,
     )
@@ -76,9 +77,7 @@ def test_narration_masked_windows_recovered() -> None:
     single = _hit_rate(_lattice(vid, ad, multiband=False))
     multi = _hit_rate(_lattice(vid, ad, multiband=True))
     assert multi > 0.8, f"multiband hit rate only {multi:.2f}"
-    assert multi > single + 0.25, (
-        f"multiband ({multi:.2f}) must clearly beat full-band ({single:.2f})"
-    )
+    assert multi > single + 0.25, f"multiband ({multi:.2f}) must clearly beat full-band ({single:.2f})"
 
 
 def test_offset_precision_preserved() -> None:
@@ -88,8 +87,7 @@ def test_offset_precision_preserved() -> None:
     errs = [
         abs(w.candidates[0].offset_sec - OFFSET)
         for w in lattice
-        if w.source_center >= 6.0 and w.candidates
-        and abs(w.candidates[0].offset_sec - OFFSET) < 0.2
+        if w.source_center >= 6.0 and w.candidates and abs(w.candidates[0].offset_sec - OFFSET) < 0.2
     ]
     assert errs, "no true-offset candidates found"
     assert float(np.median(errs)) < 0.01, f"median error {np.median(errs) * 1000:.1f} ms"
