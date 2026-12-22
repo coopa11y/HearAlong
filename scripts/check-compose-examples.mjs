@@ -19,6 +19,13 @@ const values = {
   HEARALONG_ENV_FILE: ".env.example",
 };
 
+// Verify the shipped URLs and opt-in example, even if the operator has local overrides.
+const arrUrls = ["PRIMARY_RADARR_URL", "COMPANION_RADARR_URL", "PRIMARY_SONARR_URL", "COMPANION_SONARR_URL"];
+const inherited = { ...process.env };
+for (const key of [...arrUrls, "AD_RADARR_URL", "AD_SONARR_URL", "HEARALONG_TRUSTED_HTTP_ARR_ORIGINS"]) {
+  delete inherited[key];
+}
+
 function resolveWithProfiles(extra, profiles, overrides) {
   const result = spawnSync(
     "docker",
@@ -34,7 +41,7 @@ function resolveWithProfiles(extra, profiles, overrides) {
       "--format",
       "json",
     ],
-    { encoding: "utf8", env: { ...process.env, ...values, ...extra } },
+    { encoding: "utf8", env: { ...inherited, ...values, ...extra } },
   );
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
@@ -67,6 +74,13 @@ assert.equal(base.services["hearalong-decoder"].network_mode, "none");
 assert.equal(base.services["preparation-worker"].network_mode, "none");
 assert.ok(base.services["preparation-tools"].profiles.includes("media-preparation"));
 const controller = base.services["hearalong-arr-controller"];
+assert.equal(controller.environment.HEARALONG_TRUSTED_HTTP_ARR_ORIGINS, "", "Private HTTP must be opt-in");
+const example = readFileSync(".env.example", "utf8").match(/^# HEARALONG_TRUSTED_HTTP_ARR_ORIGINS=(.+)$/m);
+assert.ok(example, "Missing commented Arr HTTP example");
+const origins = arrUrls.map(key => new URL(controller.environment[key]).origin);
+assert.deepEqual(example[1].split(",").sort(), origins.sort(), "Arr example must match the default Compose origins");
+const trusted = resolveWithEnvironment({ HEARALONG_TRUSTED_HTTP_ARR_ORIGINS: example[1] });
+assert.equal(trusted.services["hearalong-arr-controller"].environment.HEARALONG_TRUSTED_HTTP_ARR_ORIGINS, example[1]);
 for (const service of [controller, base.services.hearalong]) {
   assert.equal(service.environment.HEARALONG_COMPANION_SYNC, "0");
 }
