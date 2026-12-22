@@ -94,6 +94,8 @@ If an additional media server uses separate companion files, set **Primary libra
 
 In **Admin settings → Media servers**, choose **Add media server**, then select Emby or Jellyfin. Enter the server URL as seen from the HearAlong container and a dedicated API key from that server's dashboard. Use **Test connection** before saving. In **Manage → Profiles and devices**, select a library profile and the playback devices HearAlong should follow. Include any Jellyfin base URL path in the connection URL.
 
+An Emby connection created from environment variables may have **no verified server ID**. That does not mean the server changed. Enter the dedicated API key and test the connection. Before saving, note the current profile, devices, folder mappings and listener grants. **Keep editing** leaves them intact. **Replace connection** resets them because the address alone cannot prove server identity. Set up that server again and relink its listeners.
+
 ### Connect Plex
 
 Use the URL of **Plex Media Server**, not the Plex Web player or `app.plex.tv`. For example, enter `http://plex:32400` on a shared Docker network and add that exact origin to `HEARALONG_TRUSTED_HTTP_PROVIDER_ORIGINS` if using trusted private HTTP. Enter a Plex authentication token that can read the server's libraries and active sessions, not an account password or claim code. [Plex's token guide](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) explains how to get a temporary token for troubleshooting. Paste the token only in **Plex server token**; never add it to the server URL.

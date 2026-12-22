@@ -140,7 +140,17 @@ export function createSettingsFixture({ setupStatus, json }) {
     if (multiServer && request.method === "POST" && url.pathname === "/api/setup/media-server") {
       const selected = fixtureMediaServers.find(row => row.id === (url.searchParams.get("server") ?? "default"));
       const body = await readBody(request);
-      if (!selected || body.url !== selected.url || body.provider !== selected.provider || body.add) {
+      if (process.env.HEARALONG_FIXTURE_VERIFY_IDENTITY === "1" && selected && !body.replacementConfirmation) {
+        json(
+          response,
+          {
+            error:
+              "No verified server ID is saved for this connection. HearAlong cannot tell whether this is the same server. Replacing this connection removes listener access and resets the playback profile, devices and saved folder mappings for this server.",
+            replacementConfirmation: "fixture-only",
+          },
+          409,
+        );
+      } else if (!selected || body.url !== selected.url || body.provider !== selected.provider || body.add) {
         json(
           response,
           { error: "The fixture only supports saving an existing connection without changing its address." },

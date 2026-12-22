@@ -94,6 +94,14 @@ Use the full [mobile screen-reader and background-audio matrix](../ACCESSIBILITY
 
 Backend-only, deployment, data-processing, and documentation changes do not require NVDA unless they change a user-facing interface.
 
+### Upgrade rehearsal
+
+Run `pnpm --filter @hearalong/server test upgrade-rehearsal library-index-upgrade browser-compatibility playback-upgrade companion-policy`. The [sanitized 1.1 fixture](../../test/fixtures/upgrade-1.1.json) freezes the previous configuration, provider identities, scoped grants, worker policy and retry reservation. The test generates disposable secrets and a matching account database. It checks two starts and a guarded restore: an in-place upgrade preserves valid access, but a restored backup must not revive sessions or grants. The companion tests cover catalog rollback, previous-browser requests and interrupted policy delivery.
+
+Run `python scripts/release/strict_unittest.py -s ops/preparation -p 'test_worker_upgrade.py'` to check that the same fixture retains the previous worker's track policy and does not replay an interrupted last attempt.
+
+When storage changes, capture a new sanitized fixture from the previous supported release. Keep old inputs independent of the current model defaults and identity helpers so an incompatible change fails the rehearsal.
+
 ## Reporting results
 
 State exactly which automated and physical checks ran. Do not describe a UI change as accessibility-tested when the required screen-reader environment was unavailable. Record a blocker instead.

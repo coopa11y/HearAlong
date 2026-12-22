@@ -1,0 +1,113 @@
+{
+  "configuration": {
+    "schemaVersion": 9,
+    "generation": "f01b022f-6c08-4af1-bcef-9d51fa323ce7",
+    "setup": {
+      "completed": true,
+      "currentStep": "review",
+      "completedSteps": ["security", "emby", "access", "media", "companion-audio", "review"]
+    },
+    "owner": { "name": "Owner" },
+    "emby": {
+      "url": "https://emby.fixture",
+      "serverName": "Emby fixture",
+      "provider": "emby",
+      "serverId": "Emby-identity"
+    },
+    "access": {
+      "userId": "same-profile",
+      "userName": "Shared spelling",
+      "allowAllDevices": false,
+      "allowedDevices": ["same-device"],
+      "deviceSelectionVersion": 1
+    },
+    "mediaPaths": [
+      { "embyPath": "/fixture", "containerPath": "/media", "alignedAudioGroup": "Media", "readable": true }
+    ],
+    "mediaServers": [
+      {
+        "id": "6adcc7c4-0efa-4564-9887-27558ae7a11c",
+        "url": "https://jellyfin.fixture",
+        "serverName": "Jellyfin fixture",
+        "provider": "jellyfin",
+        "serverId": "Jellyfin-identity",
+        "access": {
+          "userId": "same-profile",
+          "userName": "Shared spelling",
+          "allowAllDevices": true,
+          "allowedDevices": [],
+          "deviceSelectionVersion": 1
+        },
+        "mediaPaths": [{ "embyPath": "/fixture", "containerPath": "/second", "readable": true }]
+      }
+    ],
+    "companionAudio": {
+      "source": "embedded",
+      "pathMappings": [],
+      "processingDevice": "cpu",
+      "minimumConfidence": 0.96,
+      "preparationTrack": { "language": "spa", "kind": "standard" }
+    },
+    "arrIntegration": {
+      "enabled": false,
+      "sourcePolicy": "keep",
+      "retentionDays": 7,
+      "automaticRepair": false,
+      "companionCandidateLimit": 3,
+      "replaceUnhealthyPrimary": false
+    },
+    "library": { "refreshIntervalMinutes": 60 }
+  },
+  "grants": [
+    {
+      "source": "41b2d05a5b73342b3b086af506dac04818ed4b3cd9315bc33a98c35bb0ae3399",
+      "user": "same-profile",
+      "device": null
+    },
+    {
+      "source": "1e55ebc30412d5bcdc909b71158856ed0784ecec8a71963d2232b8d3ddde8e22",
+      "user": null,
+      "device": "same-device"
+    }
+  ],
+  "workerState": {
+    "schemaVersion": 1,
+    "readyCount": 0,
+    "readySignatures": {},
+    "records": {
+      "/fixture/Interrupted.mkv": {
+        "state": "review-required",
+        "reviewRequired": true,
+        "actionPending": true,
+        "attempts": 1,
+        "autoRetry": {
+          "generation": [
+            ["711", "15000", "1700000000000000000", "1700000000000000000"],
+            ["712", "14000", "1700000000000000000", "1700000000000000000"]
+          ],
+          "attempts": 2,
+          "notBefore": 1700000000
+        }
+      }
+    }
+  },
+  "workerPolicy": {
+    "version": 2,
+    "revision": "c54584b0-e1ea-46e1-8902-4d268fd223d2",
+    "arrIntegration": {
+      "enabled": false,
+      "sourcePolicy": "keep",
+      "retentionDays": 7,
+      "automaticRepair": false,
+      "companionCandidateLimit": 3,
+      "replaceUnhealthyPrimary": false,
+      "minimumConfidence": 0.96,
+      "receiptMappings": [{ "canonicalRoot": "/fixture", "outputGroup": "Media" }]
+    },
+    "preparation": {
+      "minimumConfidence": 0.96,
+      "processingDevice": "cpu",
+      "track": { "language": "spa", "kind": "standard" }
+    }
+  }
+}
