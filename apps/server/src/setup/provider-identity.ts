@@ -13,6 +13,15 @@ export function mediaServerIdentity(server: Endpoint): string {
     .digest("hex");
 }
 
+function replacementReason(current: Endpoint, proposed: Endpoint) {
+  if (!current.serverId?.trim()) {
+    return "No verified server ID is saved for this connection. HearAlong cannot tell whether this is the same server.";
+  }
+  if (current.url !== proposed.url) return `The server address changes from ${current.url} to ${proposed.url}.`;
+  if ((current.provider ?? "emby") !== (proposed.provider ?? "emby")) return "The media server type changes.";
+  return `The server identity at ${current.url} has changed.`;
+}
+
 export class MediaServerReplacementRequired extends Error {
   constructor(
     readonly confirmation: string,
@@ -20,9 +29,7 @@ export class MediaServerReplacementRequired extends Error {
     proposed: Endpoint,
   ) {
     super(
-      (current.url === proposed.url
-        ? `The server identity at ${current.url} has changed.`
-        : `The server address changes from ${current.url} to ${proposed.url}.`) +
+      replacementReason(current, proposed) +
         " Replacing this connection removes listener access and resets the playback profile, devices and saved folder mappings for this server.",
     );
   }
@@ -64,6 +71,11 @@ export function verifiedServerIdentity(
   if (!reported?.trim()) throw new Error("This media server did not provide a stable server ID.");
   const id = reported.trim();
   if (previous !== id && !suppliedKey) {
+    if (!previous?.trim()) {
+      throw new Error(
+        "No verified server ID is saved. Enter this server's dedicated API key to verify it before saving.",
+      );
+    }
     throw new Error("Verify this media server identity again by entering its dedicated API key.");
   }
   return id;
