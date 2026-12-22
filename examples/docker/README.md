@@ -1,8 +1,36 @@
 # Docker and Compose examples
 
-Run commands from the HearAlong repository root. Start with the [Docker quick start](../../docs/getting-started.md). The [base Compose file](../../compose.example.yaml) and [environment template](../../.env.example) are the shared starting point; the examples here are overrides, not separate installations.
+Start with the [Docker quick start](../../docs/getting-started.md). Run Compose commands from the root of the checkout you want to use. The [base Compose file](../../compose.example.yaml) and [environment template](../../.env.example) are the shared starting point. The YAML overrides in this folder extend the base file.
 
 Do not commit your `.env` or private Compose overrides. If you add or remove an override, use the same project name and Compose file list for subsequent `up`, `logs`, and `down` commands.
+
+## Test a release candidate beside stable
+
+Start **outside** your stable checkout in a clean Linux shell. Exported settings override `.env`, so do not load your production environment. Choose an unused Compose project name and local port (here `hearalong-candidate` and `18097`). Never copy the stable `.env`, configuration, bind mounts or existing volumes.
+
+```sh
+git clone --branch dev --depth 1 https://github.com/coopa11y/HearAlong.git HearAlong-candidate &&
+  cd HearAlong-candidate &&
+  sed -e 's/^HEARALONG_PORT=.*/HEARALONG_PORT=18097/' \
+      -e 's/^MEDIA_NETWORK_NAME=.*/MEDIA_NETWORK_NAME=hearalong-candidate-media/' .env.example > .env &&
+  printf '\nHEARALONG_DOCS_SOURCE_REVISION=%s\n' "$(git rev-parse HEAD)" >> .env
+```
+
+Stop if any command fails. Check that the version in `package.json` is the candidate you expect. The Wiki source links use this exact commit; update `HEARALONG_DOCS_SOURCE_REVISION` if you change revisions. Keep the sample storage defaults and put test media in `data/media`. Use a separate test server or profile for playback.
+
+From the new checkout, start only HearAlong and its decoder. The project name keeps the named volumes separate from stable.
+
+```sh
+docker compose -p hearalong-candidate -f compose.example.yaml up -d --build hearalong
+docker compose -p hearalong-candidate -f compose.example.yaml ps
+docker compose -p hearalong-candidate -f compose.example.yaml exec hearalong cat /config/setup-code
+```
+
+Open `http://127.0.0.1:18097` on the Docker host. Use **this** code for [first-run setup](../../docs/getting-started.md#complete-first-run-setup), skipping the stable code command. Keep `-p hearalong-candidate` on every command. To stop the candidate and keep its data:
+
+```sh
+docker compose -p hearalong-candidate -f compose.example.yaml stop
+```
 
 ## Separate movie and TV libraries
 
