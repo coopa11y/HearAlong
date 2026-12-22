@@ -48,15 +48,13 @@ The Compose check imports the worker's mapping parser. Set `PYTHON` to the inter
 
 `pnpm lint` runs Oxlint with its native TypeScript linting backend. `pnpm typecheck` runs the workspace's pinned TypeScript compiler across the shared package, server, and web app. Run both: lint rules and compiler diagnostics check different things.
 
-### Formatting baseline
+### Linting and formatting
 
-Run `pnpm lint:python` and `pnpm format:check` from the repository root. These checks do not rewrite source. CI runs the same commands on pull requests. Use `pnpm format:write` to apply both formatters, inspect the diff, then rerun the checks and `pnpm lint`.
+Run `pnpm lint:python` and `pnpm format:check` from the repository root. These checks do not rewrite source. CI runs the same commands on pull requests. To apply formatting, run `pnpm format:write`, inspect the diff, then rerun the checks and `pnpm lint`.
 
-Prettier covers JavaScript, TypeScript and CSS. Ruff covers the worker, Companion Engine, scripts and Python tests. Use the pinned Ruff version from `scripts/release/schedule-ruff.toml` in your Python environment, or set `RUFF_BIN` to its executable. Both commands scan the source tree, including new files and source archives without Git metadata. The [complexity checks](local-development.md#python-maintainability) and Oxlint run independently.
+Prettier checks JavaScript, TypeScript and CSS. Ruff checks Python, including the worker, Companion Engine, scripts and tests. Both include new files before they are staged and work without Git metadata. Generated output and installed dependencies are excluded. Keep unrelated reformatting separate from behavior changes.
 
-`scripts/release/style-debt.json` records exact LF-normalized fingerprints of pre-existing formatting or lint debt. An edit or rename automatically puts that file under the full checks. Never refresh a fingerprint to hide a violation. Remove resolved entries when cleaning up a module. Keep unrelated reformatting separate from behavior changes.
-
-If Node and Python use different environments, set `RUFF_BIN` to the absolute path of the pinned Ruff executable before running `pnpm format:check` or `pnpm format:write`. This keeps the file selection and formatter options identical to CI.
+Install the Ruff version pinned in `scripts/release/schedule-ruff.toml`. If Node and Python use different environments, set `RUFF_BIN` to the absolute path of the pinned executable. The [complexity checks](local-development.md#python-maintainability) and Oxlint run independently.
 
 ### Startup performance
 
