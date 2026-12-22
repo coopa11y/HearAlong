@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { SearchScheduleAction } from "@hearalong/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { SetupAuth } from "./auth.js";
 import { validMediaServerKey } from "../media-server-scope.js";
@@ -19,6 +20,11 @@ export function securityRevision(request: FastifyRequest, revision: string): voi
 export function securityTarget(request: FastifyRequest, id: string): void {
   const event = events.get(request);
   if (event) event.target = id;
+}
+
+export function identifyScheduleAction(request: FastifyRequest, action: SearchScheduleAction): void {
+  const event = events.get(request);
+  if (event?.action === "control-search-schedule") event.action = action + "-search-schedule";
 }
 
 export function identifyManagedAccountChanges(request: FastifyRequest): void {

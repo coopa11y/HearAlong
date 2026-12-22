@@ -1,24 +1,42 @@
 import type { MediaConnectionResult, MediaSetupOption } from "@hearalong/shared";
 import { matchesPlaybackPattern } from "./playback-devices.js";
+import { libraryBudget, readLibraryPages } from "./library-pages.js";
 import { providerFetch, providerRequest, type EmbyConnection } from "./emby-connection.js";
 import type { EmbyItem, EmbySession, EmbyUser } from "./emby.js";
 import { plexCatalogProfile, plexId, plexItem, plexSession, type PlexClient, type PlexMetadata } from "./plex-model.js";
 
-interface Section { key?: string; type?: string; title?: string; Location?: Array<{ path?: string }> }
+interface Section {
+  key?: string;
+  type?: string;
+  title?: string;
+  Location?: Array<{ path?: string }>;
+}
 interface Container {
-  machineIdentifier?: string; friendlyName?: string; size?: number; totalSize?: number; offset?: number;
-  Directory?: Section[]; Server?: PlexClient[]; Metadata?: PlexMetadata[];
+  machineIdentifier?: string;
+  friendlyName?: string;
+  size?: number;
+  totalSize?: number;
+  offset?: number;
+  Directory?: Section[];
+  Server?: PlexClient[];
+  Metadata?: PlexMetadata[];
 }
 
 async function plexGet(connection: EmbyConnection, path: string, signal?: AbortSignal): Promise<Container> {
-  const result = await providerRequest<{ MediaContainer?: Container }>(connection, path, signal ? { signal } : undefined);
+  const result = await providerRequest<{ MediaContainer?: Container }>(
+    connection,
+    path,
+    signal ? { signal } : undefined,
+  );
   const payload = result?.MediaContainer;
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Plex returned an invalid response.");
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    throw new Error("Plex returned an invalid response.");
   return payload;
 }
 
 function validList<T>(rows: unknown, size: number | undefined): T[] {
-  if (Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row))) return rows as T[];
+  if (Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row)))
+    return rows as T[];
   if (rows === undefined && size === 0) return [];
   throw new Error("Plex returned an invalid response list.");
 }
@@ -47,32 +65,49 @@ async function plexClients(connection: EmbyConnection) {
 
 export async function inspectPlex(connection: EmbyConnection): Promise<MediaConnectionResult> {
   const [info, sections, sessions, clients] = await Promise.all([
-    plexGet(connection, "/"), plexSections(connection), plexPlaybackRows(connection), plexClients(connection),
+    plexGet(connection, "/"),
+    plexSections(connection),
+    plexPlaybackRows(connection),
+    plexClients(connection),
   ]);
   const serverId = plexId(info.machineIdentifier);
   if (!serverId) throw new Error("Plex did not provide a stable server identity.");
   const devices = new Map<string, MediaSetupOption>();
-  for (const device of [...clients.values(), ...sessions.flatMap(row => row.Player ? [row.Player] : [])]) {
+  for (const device of [...clients.values(), ...sessions.flatMap(row => (row.Player ? [row.Player] : []))]) {
     const id = plexId(device.machineIdentifier);
     const name = device.title || device.name;
     const client = "product" in device && typeof device.product === "string" ? device.product : undefined;
-    if (id) devices.set(id, { id, name: name || "Plex playback device", shareable: true,
-      ...(!matchesPlaybackPattern(name, client) ? { listenerEligible: false } : {}) });
+    if (id)
+      devices.set(id, {
+        id,
+        name: name || "Plex playback device",
+        shareable: true,
+        ...(!matchesPlaybackPattern(name, client) ? { listenerEligible: false } : {}),
+      });
   }
   return {
-    serverId, serverName: info.friendlyName?.trim() || new URL(connection.url).hostname,
+    serverId,
+    serverName: info.friendlyName?.trim() || new URL(connection.url).hostname,
     users: [{ id: plexCatalogProfile, name: "Libraries available to this Plex token" }],
     devices: [...devices.values()],
-    libraries: sections.map(section => ({ name: section.title || "Plex library",
-      paths: (Array.isArray(section.Location) ? section.Location : []).flatMap(row => typeof row?.path === "string" ? [row.path] : []) })),
+    libraries: sections.map(section => ({
+      name: section.title || "Plex library",
+      paths: (Array.isArray(section.Location) ? section.Location : []).flatMap(row =>
+        typeof row?.path === "string" ? [row.path] : [],
+      ),
+    })),
   };
 }
 
 export async function plexSessions(connection: EmbyConnection): Promise<EmbySession[]> {
   const items = await plexPlaybackRows(connection);
+  const sampledAt = performance.now();
   if (!items.length) return [];
   const clients = await plexClients(connection);
-  return items.flatMap(row => { const session = plexSession(row, clients); return session ? [session] : []; });
+  return items.flatMap(row => {
+    const session = plexSession(row, clients);
+    return session ? [{ ...session, sampledAt }] : [];
+  });
 }
 
 export async function plexLibraryProfile(connection: EmbyConnection, id: string): Promise<EmbyUser> {
@@ -95,56 +130,69 @@ export async function plexLibraryItems(connection: EmbyConnection): Promise<Emby
 }
 
 export async function plexLibraryItemIds(connection: EmbyConnection): Promise<Iterable<string>> {
-  return (await plexLibraryRows(connection, row => plexId(row.ratingKey), id => id, "ratingKey")).keys();
+  return (
+    await plexLibraryRows(
+      connection,
+      row => plexId(row.ratingKey),
+      id => id,
+      "ratingKey",
+    )
+  ).keys();
 }
 
 export async function verifyPlexLibraryAccess(connection: EmbyConnection): Promise<void> {
   await plexSections(connection);
 }
 
-async function plexLibraryRows<T>(connection: EmbyConnection, map: (row: PlexMetadata) => T | undefined,
-  idFor: (item: T) => string, fields?: string): Promise<Map<string, T>> {
-  const budget = AbortSignal.timeout(60_000);
-  const sections = await plexSections(connection, budget);
+async function plexLibraryRows<T>(
+  connection: EmbyConnection,
+  map: (row: PlexMetadata) => T | undefined,
+  idFor: (item: T) => string,
+  fields?: string,
+): Promise<Map<string, T>> {
+  const budget = libraryBudget();
   const items = new Map<string, T>();
-  let bytes = 0;
-  const size = 200, maxItems = 100_000;
-  for (const section of sections) {
+  for (const section of await plexSections(connection, budget.signal)) {
     const key = plexId(section.key);
     if (!key) throw new Error("Invalid Plex library section.");
-    let total: number | undefined;
-    for (let offset = 0; offset <= maxItems; offset += size) {
-      const query = new URLSearchParams({ type: section.type === "movie" ? "1" : "4",
-        "X-Plex-Container-Start": String(offset), "X-Plex-Container-Size": String(size) });
-      if (fields) query.set("includeFields", fields);
-      const path = "/library/sections/" + encodeURIComponent(key) + "/all?" + query;
-      const page = await plexGet(connection, path, AbortSignal.any([budget, AbortSignal.timeout(10_000)]));
-      const metadata = validList<PlexMetadata>(page.Metadata, page.size);
-      if (metadata.length > size || offset + metadata.length > maxItems ||
-        (page.offset !== undefined && page.offset !== offset) || (offset > 0 && total !== page.totalSize)
-        || (page.totalSize !== undefined && (!Number.isSafeInteger(page.totalSize) || page.totalSize > maxItems || page.totalSize < offset + metadata.length))) {
-        throw new Error("Plex returned an invalid library page.");
-      }
-      total = page.totalSize;
-      bytes += Buffer.byteLength(JSON.stringify(metadata));
-      if (bytes > 96 * 1024 * 1024 || items.size + metadata.length > maxItems) throw new Error("Plex library exceeds its refresh budget.");
-      for (const row of metadata) {
-        const item = map(row);
-        if (!item) throw new Error("Plex returned an invalid library item.");
-        const id = idFor(item);
-        if (items.has(id)) throw new Error("The Plex library changed during the refresh.");
-        items.set(id, item);
-      }
-      if (total === undefined ? metadata.length < size : offset + metadata.length === total) break;
-      if (metadata.length !== size) throw new Error("Plex returned an incomplete library page.");
-    }
+    await readLibraryPages<PlexMetadata>({
+      budget,
+      limit: 200,
+      async read(offset, limit, signal) {
+        const query = new URLSearchParams({
+          type: section.type === "movie" ? "1" : "4",
+          "X-Plex-Container-Start": String(offset),
+          "X-Plex-Container-Size": String(limit),
+        });
+        if (fields) query.set("includeFields", fields);
+        const page = await plexGet(
+          connection,
+          "/library/sections/" + encodeURIComponent(key) + "/all?" + query,
+          signal,
+        );
+        return { rows: validList<PlexMetadata>(page.Metadata, page.size), offset: page.offset, total: page.totalSize };
+      },
+      accept(rows) {
+        for (const row of rows) {
+          const item = map(row);
+          if (!item) throw new Error("Plex returned an invalid library item.");
+          const id = idFor(item);
+          if (items.has(id)) throw new Error("The Plex library changed during the refresh.");
+          items.set(id, item);
+        }
+      },
+    });
   }
   return items;
 }
 
 let commandId = Date.now();
-export async function plexPlaybackCommand(connection: EmbyConnection, deviceId: string | undefined,
-  action: "pause" | "play" | "setStreams", audioStream?: string) {
+export async function plexPlaybackCommand(
+  connection: EmbyConnection,
+  deviceId: string | undefined,
+  action: "pause" | "play" | "setStreams",
+  audioStream?: string,
+) {
   if (!plexId(deviceId)) throw new Error("This Plex playback device is not available.");
   const query = new URLSearchParams({ type: "video", commandID: String(++commandId) });
   if (action === "setStreams") {

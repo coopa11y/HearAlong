@@ -4,7 +4,7 @@ import aliases from "@hearalong/shared/language-aliases.json" with { type: "json
 
 // Bump the algorithm revision when languageKey or the indexed row projection
 // changes. Alias-table and ICU updates invalidate membership automatically.
-const revision = createHash("sha256").update(JSON.stringify([1, process.versions.icu, aliases])).digest("hex");
+const revision = createHash("sha256").update(JSON.stringify([2, process.versions.icu, aliases])).digest("hex");
 type Side = "p" | "c";
 
 function populate(side: Side, trigger = false) {
@@ -14,7 +14,7 @@ function populate(side: Side, trigger = false) {
   return `INSERT OR IGNORE INTO library_track_lookup
     SELECT ${row}.id, '${side}', catalog_language_key(json_extract(track.value, '$.language')),
       catalog_language_base(json_extract(track.value, '$.language')),
-      COALESCE(json_extract(track.value, '$.audioDescription'), 0)
+      COALESCE(json_extract(track.value, '$.audioDescription'), 0), COALESCE(json_extract(track.value, '$.edition'), 0)
     FROM ${trigger ? "" : "library_items, "}json_each(CASE WHEN json_valid(${json}) THEN ${json} ELSE '[]' END) track
     WHERE track.type = 'object';`;
 }
@@ -22,11 +22,16 @@ function populate(side: Side, trigger = false) {
 export function installTrackMembership(db: DatabaseSync) {
   db.exec("BEGIN IMMEDIATE");
   try {
+    const columns = db.prepare("PRAGMA table_info(library_track_lookup)").all();
+    if (columns.length && !columns.some(column => column.name === "edition")) {
+      // Only the derived index is replaced. The catalog stays available.
+      db.exec("DROP TABLE library_track_lookup; DELETE FROM library_track_revision");
+    }
     db.exec(`
       CREATE TABLE IF NOT EXISTS library_track_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS library_track_lookup (
         item_id TEXT NOT NULL, side TEXT NOT NULL, lang_key TEXT NOT NULL, lang_base TEXT NOT NULL, described INTEGER NOT NULL,
-        PRIMARY KEY(item_id, side, lang_key, described)
+        edition INTEGER NOT NULL, PRIMARY KEY(item_id, side, lang_key, described, edition)
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS library_track_by_base ON library_track_lookup(item_id, side, lang_base, described);
     `);

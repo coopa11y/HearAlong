@@ -1,5 +1,11 @@
 import path from "node:path";
-import { companionAudioSources, type CompanionAudioSources, type MediaPathMapping, type MediaProvider } from "@hearalong/shared";
+import { isDeepStrictEqual } from "node:util";
+import {
+  companionAudioSources,
+  type CompanionAudioSources,
+  type MediaPathMapping,
+  type MediaProvider,
+} from "@hearalong/shared";
 import { trustedProxyRanges } from "./proxy-trust.js";
 import { mediaServerKey, scopedMediaServer } from "./media-server-scope.js";
 import { preparationConfidenceFromEnvironment } from "./preparation-config.js";
@@ -38,12 +44,37 @@ const persistent: PersistentRuntimeConfig = {
 };
 
 let revisionClock = 0;
-let runtimeRevision = 0;
+let sharedRevision = 0;
 const scopedRevisions = new Map<string, number>();
-export function advanceMediaServerRevision(id: string): void { scopedRevisions.set(id, ++revisionClock); }
+export function advanceMediaServerRevision(id: string): void {
+  scopedRevisions.set(id, ++revisionClock);
+}
+
+function sharedPolicy(runtime: PersistentRuntimeConfig) {
+  const {
+    companionAudioSource,
+    companionAudioSources,
+    companionAudioPathMappings,
+    alignedAudioRoot,
+    preparationMinimumConfidence,
+  } = runtime;
+  return {
+    companionAudioSource,
+    companionAudioSources,
+    companionAudioPathMappings,
+    alignedAudioRoot,
+    preparationMinimumConfidence,
+  };
+}
+
 export function applyPersistentRuntime(next: Partial<PersistentRuntimeConfig>): void {
-  Object.assign(persistent, next);
-  runtimeRevision = ++revisionClock;
+  // The default server and installation-wide audio policy share a storage
+  // transaction. Snapshot the values so later draft mutations can't mask a change.
+  const updated = { ...persistent, ...structuredClone(next) };
+  if (isDeepStrictEqual(persistent, updated)) return;
+  if (!isDeepStrictEqual(sharedPolicy(persistent), sharedPolicy(updated))) sharedRevision = ++revisionClock;
+  else advanceMediaServerRevision("default");
+  Object.assign(persistent, updated);
 }
 
 export const config = {
@@ -58,12 +89,24 @@ export const config = {
     const server = scopedMediaServer();
     return mediaServerKey() ? Boolean(server?.access.userId && server.mediaPaths.length) : persistent.setupComplete;
   },
-  get mediaProvider() { return scopedMediaServer()?.provider ?? persistent.mediaProvider; },
-  get mediaServerId() { return mediaServerKey() ? scopedMediaServer()?.serverId ?? "" : persistent.mediaServerId; },
-  get runtimeRevision() { return Math.max(runtimeRevision, scopedRevisions.get(mediaServerKey() ?? "") ?? 0); },
-  get embyUrl() { return mediaServerKey() ? scopedMediaServer()?.url ?? "" : persistent.embyUrl; },
-  get embyApiKey() { return mediaServerKey() ? scopedMediaServer()?.apiKey ?? "" : persistent.embyApiKey; },
-  get embyUserId() { return mediaServerKey() ? scopedMediaServer()?.access.userId ?? "" : persistent.embyUserId; },
+  get mediaProvider() {
+    return scopedMediaServer()?.provider ?? persistent.mediaProvider;
+  },
+  get mediaServerId() {
+    return mediaServerKey() ? (scopedMediaServer()?.serverId ?? "") : persistent.mediaServerId;
+  },
+  get runtimeRevision() {
+    return Math.max(sharedRevision, scopedRevisions.get(mediaServerKey() ?? "default") ?? 0);
+  },
+  get embyUrl() {
+    return mediaServerKey() ? (scopedMediaServer()?.url ?? "") : persistent.embyUrl;
+  },
+  get embyApiKey() {
+    return mediaServerKey() ? (scopedMediaServer()?.apiKey ?? "") : persistent.embyApiKey;
+  },
+  get embyUserId() {
+    return mediaServerKey() ? (scopedMediaServer()?.access.userId ?? "") : persistent.embyUserId;
+  },
   get playbackDevicePattern() {
     return new RegExp(process.env.PLAYBACK_DEVICE_PATTERN ?? ".*", "i");
   },
@@ -79,8 +122,16 @@ export const config = {
   get companionPathMappings() {
     return companionPathsOverride()?.mappings ?? persistent.companionAudioPathMappings;
   },
-  get companionAudioSource() { return persistent.companionAudioSource; },
-  get companionAudioSources() { return companionAudioSources(persistent.companionAudioSource, persistent.companionAudioSources); },
-  get alignedAudioRoot() { return process.env.ALIGNED_AUDIO_ROOT ?? persistent.alignedAudioRoot; },
-  get preparationMinimumConfidence() { return persistent.preparationMinimumConfidence; },
+  get companionAudioSource() {
+    return persistent.companionAudioSource;
+  },
+  get companionAudioSources() {
+    return companionAudioSources(persistent.companionAudioSource, persistent.companionAudioSources);
+  },
+  get alignedAudioRoot() {
+    return process.env.ALIGNED_AUDIO_ROOT ?? persistent.alignedAudioRoot;
+  },
+  get preparationMinimumConfidence() {
+    return persistent.preparationMinimumConfidence;
+  },
 } as const;

@@ -6,7 +6,7 @@ import { mediaServerKey, scopedMediaServer } from "../media-server-scope.js";
 import { inspectEmby, normalizeEmbyUrl } from "./emby-setup.js";
 import type { StoredConfiguration } from "./model.js";
 import type { SetupStore } from "./store.js";
-import { verifiedServerIdentity } from "./provider-identity.js";
+import { confirmServerReplacement, verifiedServerIdentity } from "./provider-identity.js";
 import { primaryPathsOverride } from "../path-overrides.js";
 import { queueMediaServerRemoval } from "./media-server-removal.js";
 
@@ -41,15 +41,24 @@ function rejectDuplicate(configuration: StoredConfiguration, id: string, provide
   }
 }
 
-export async function saveAdditionalMediaServer(
-  store: SetupStore, input: { url: unknown; apiKey: unknown; provider: unknown; add: boolean }, guard: () => void,
-) {
-  const { url, apiKey, provider, add } = input;
-  const existing = add ? undefined : scopedMediaServer();
-  if (!add && !existing) throw new Error("Media server not found.");
-  if (add && !store.configuration.setup.completed && !store.configuration.mediaServers?.length) {
+function additionalServerTarget(configuration: StoredConfiguration, add: boolean) {
+  if (!add) {
+    const existing = scopedMediaServer();
+    if (!existing) throw new Error("Media server not found.");
+    return existing;
+  }
+  if (!configuration.setup.completed && !configuration.mediaServers?.length) {
     throw new Error("Finish setting up your first media server before adding another.");
   }
+  if ((configuration.mediaServers?.length ?? 0) >= maxAdditionalServers) throw new Error("HearAlong supports up to four media servers.");
+  return undefined;
+}
+
+export async function saveAdditionalMediaServer(
+  store: SetupStore, input: { url: unknown; apiKey: unknown; provider: unknown; add: boolean; confirmation?: unknown }, guard: () => void,
+) {
+  const { url, apiKey, provider, add } = input;
+  const existing = additionalServerTarget(store.configuration, add);
   if (!isMediaProvider(provider)) throw new Error("Choose Emby, Jellyfin, or Plex.");
   if (typeof url !== "string" || url.length > 2048) throw new Error("Enter a valid media server URL.");
   const address = normalizeEmbyUrl(url);
@@ -57,17 +66,19 @@ export async function saveAdditionalMediaServer(
   const supplied = typeof apiKey === "string" && apiKey.length <= 4096 ? apiKey.trim() : "";
   const key = supplied || (sameEndpoint ? existing.apiKey : "");
   if (!key) throw new Error("Enter a dedicated API key for this media server.");
-  if (add && (store.configuration.mediaServers?.length ?? 0) >= maxAdditionalServers) throw new Error("HearAlong supports up to four media servers.");
   const id = existing?.id ?? randomUUID();
   rejectDuplicate(store.configuration, id, provider, address);
   const connection = await inspectEmby(address, key, provider);
   const serverId = verifiedServerIdentity(connection.serverId, existing?.serverId, Boolean(supplied));
+  const sameServer = sameEndpoint && existing.serverId === serverId;
+  guard();
+  rejectDuplicate(store.configuration, id, provider, address, serverId);
+  confirmServerReplacement(id, sameServer ? undefined : existing, { provider, serverId, url: address }, store.revision, input.confirmation);
   await store.update(({ configuration, secrets }) => {
     rejectDuplicate(configuration, id, provider, address, serverId);
     const rows = configuration.mediaServers ?? [];
     if (add && rows.length >= maxAdditionalServers) throw new Error("HearAlong supports up to four media servers.");
     if (!add && !rows.some(row => row.id === id)) throw new Error("Media server not found.");
-    const sameServer = sameEndpoint && existing.serverId === serverId;
     if (existing && !sameServer) queueMediaServerRemoval(configuration, id, existing, true);
     configuration.mediaServers = [...rows.filter(row => row.id !== id), {
       id, provider, url: address, serverId, serverName: connection.serverName,

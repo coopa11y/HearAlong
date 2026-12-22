@@ -8,7 +8,7 @@ import { pendingIssueIds, readRegularJson, retryRevisionPattern } from "./prepar
 export { queueAudioPreparationRetry } from "./preparation-control.js";
 
 const maxStateBytes = 8 * 1024 * 1024;
-const maxIssues = 250;
+const maxIssues = 25;
 const statusOperations = new WeakMap<SetupStore, Promise<AudioPreparationStatus>>();
 
 interface MonitorState {
@@ -18,9 +18,46 @@ interface MonitorState {
   records?: unknown;
   retryOutcomes?: unknown;
   healthError?: unknown;
+  storage?: unknown;
+  mappingError?: unknown;
+}
+
+const mappingFields = new Set([
+  "canonicalPath",
+  "normalPath",
+  "outputGroup",
+  "mediaType",
+  "companionPath",
+  "companionCanonicalPath",
+  "overlayPath",
+  "configuration",
+]);
+const storageAdvice = {
+  "byte-limit":
+    "Preparation paused for storage. Increase HEARALONG_ALIGNED_AUDIO_MAX_BYTES and recreate the worker, or free prepared-audio space.",
+  "free-space": "Preparation paused. Free disk space on the prepared-audio volume to restore the minimum reserve.",
+  generations:
+    "Preparation paused for recent generations. The worker will retry after the six-hour playback grace period.",
+};
+
+function storageStatus(raw: unknown): AudioPreparationStatus["storage"] {
+  if (!raw || typeof raw !== "object") return;
+  const { usedBytes, limitBytes, freeBytes, reserveBytes, blocked } = raw as NonNullable<
+    AudioPreparationStatus["storage"]
+  >;
+  if (![usedBytes, limitBytes, freeBytes, reserveBytes].every(bytes => Number.isSafeInteger(bytes) && bytes >= 0))
+    return;
+  return {
+    usedBytes,
+    limitBytes,
+    freeBytes,
+    reserveBytes,
+    ...(typeof blocked === "string" && Object.hasOwn(storageAdvice, blocked) ? { blocked } : {}),
+  };
 }
 
 interface MonitorRecord {
+  issueCode?: unknown;
   attempts?: unknown;
   lastError?: unknown;
   reason?: unknown;
@@ -29,8 +66,10 @@ interface MonitorRecord {
   lastAttempt?: unknown;
 }
 const readState = () => readRegularJson<MonitorState>(preparationStateFile(), maxStateBytes);
-const isoTime = (value: unknown) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e12
-  ? new Date(value * 1000).toISOString() : null;
+const isoTime = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e12
+    ? new Date(value * 1000).toISOString()
+    : null;
 
 export const issueId = (sourcePath: string) => createHash("sha256").update(sourcePath).digest("hex");
 
@@ -44,30 +83,43 @@ export async function hasPreparationIssue(id: string): Promise<boolean> {
   if (!state?.records || typeof state.records !== "object" || Array.isArray(state.records)) {
     throw new Error("Waiting for worker status. Try again when status is available.");
   }
-  return Object.entries(state.records).some(([source, record]) => needsReview(record) && issueId(source) === id);
+  return Object.entries(state.records).some(
+    ([source, record]) =>
+      needsReview(record) && (record as MonitorRecord | null)?.issueCode !== "missing-input" && issueId(source) === id,
+  );
 }
 
 export function issueTitle(sourcePath: string): string {
   const filename = path.posix.basename(sourcePath).replace(/\.[^.]+$/, "");
   const parent = path.posix.basename(path.posix.dirname(sourcePath));
   if (/^(season\s+\d+|specials)$/i.test(parent)) {
-    const episode = filename.match(/^(.*?)\s+-\s+(S\d{1,2}E\d{1,3})\s+-\s+(.*?)(?=\s+\[|\s+(?:WEB|BluRay|HDTV|DVD|Remux)|$)/i);
+    const episode = filename.match(
+      /^(.*?)\s+-\s+(S\d{1,2}E\d{1,3})\s+-\s+(.*?)(?=\s+\[|\s+(?:WEB|BluRay|HDTV|DVD|Remux)|$)/i,
+    );
     const [, series, number, title] = episode ?? [];
-    if (series && number && title) return `${series.replace(/\s+\(\d{4}\)$/, "")} ${number}: ${title}`.replace(/\s+/g, " ").trim();
+    if (series && number && title)
+      return `${series.replace(/\s+\(\d{4}\)$/, "")} ${number}: ${title}`.replace(/\s+/g, " ").trim();
   }
   if (parent && filename.toLocaleLowerCase().startsWith(parent.toLocaleLowerCase())) return parent;
   return filename.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim() || "Media item";
 }
 
 function issue(sourcePath: string, value: unknown): AudioPreparationIssue {
-  const record = value && typeof value === "object" ? value as MonitorRecord : {};
+  const record = value && typeof value === "object" ? (value as MonitorRecord) : {};
   const failed = typeof record.lastError === "string";
   const lastAttempt = isoTime(record.lastAttempt);
   return {
     id: issueId(sourcePath),
     title: issueTitle(sourcePath.slice(-4096)),
-    reason: failed ? "Companion Audio preparation could not complete. Ask an operator to check the private worker logs."
-      : "Companion Audio could not verify an aligned track for this title.",
+    retryable: record.issueCode !== "missing-input",
+    reason:
+      record.issueCode === "missing-input"
+        ? "Restore the missing source files before retrying preparation."
+        : record.issueCode === "invalid-audio"
+          ? "The prepared audio failed verification. Retry to rebuild it from the source files."
+          : failed
+            ? "Companion Audio preparation could not complete. Ask an operator to check the private worker logs."
+            : "Companion Audio could not verify an aligned track for this title.",
     attempts: typeof record.attempts === "number" && Number.isFinite(record.attempts) ? record.attempts : 0,
     error: failed,
     actionPending: record.actionPending === true,
@@ -76,23 +128,30 @@ function issue(sourcePath: string, value: unknown): AudioPreparationIssue {
 }
 
 /** Request revisions identify worker outcomes independently of the capped issue list. */
-export async function audioPreparationRetryOutcome(revision: string): Promise<"queued" | "unavailable" | AudioPreparationRetryOutcome> {
+export async function audioPreparationRetryOutcome(
+  revision: string,
+): Promise<"queued" | "unavailable" | AudioPreparationRetryOutcome> {
   if (!retryRevisionPattern.test(revision)) throw new Error("Invalid audio preparation retry revision.");
   try {
     const state = await readState();
     const lastCycle = isoTime(state?.lastCycle);
     if (!lastCycle || Date.now() - Date.parse(lastCycle) > heartbeatBudget()) return "unavailable";
-    const value = state.retryOutcomes && typeof state.retryOutcomes === "object"
-      ? (state.retryOutcomes as Record<string, unknown>)[revision] : null;
+    const value =
+      state.retryOutcomes && typeof state.retryOutcomes === "object"
+        ? (state.retryOutcomes as Record<string, unknown>)[revision]
+        : null;
     return value === "verified" || value === "needs-review" || value === "source-unavailable" ? value : "queued";
-  } catch { return "unavailable"; }
+  } catch {
+    return "unavailable";
+  }
 }
 export function heartbeatBudget(): number {
   const seconds = Number(process.env.HEARALONG_WORKER_STALE_SECONDS ?? "14400");
   return Number.isFinite(seconds) && seconds >= 60 ? seconds * 1000 : 14_400_000;
 }
 
-export function audioPreparationStatus(store: SetupStore): Promise<AudioPreparationStatus> {
+export function audioPreparationStatus(store: SetupStore, offset = 0): Promise<AudioPreparationStatus> {
+  if (offset) return loadStatus(store, offset);
   const current = statusOperations.get(store);
   if (current) return current;
   const result = loadStatus(store).finally(() => statusOperations.delete(store));
@@ -100,8 +159,42 @@ export function audioPreparationStatus(store: SetupStore): Promise<AudioPreparat
   return result;
 }
 
-async function loadStatus(store: SetupStore): Promise<AudioPreparationStatus> {
-  const configuredPairs = (companionPathsOverride()?.mappings ?? store.configuration.companionAudio.pathMappings).length;
+function workerHealth(value: MonitorState, reviewCount: number) {
+  const lastCycle = isoTime(value.lastCycle);
+  const storage = storageStatus(value.storage);
+  const mappingError =
+    typeof value.mappingError === "string" && mappingFields.has(value.mappingError)
+      ? `Preparation paused: check ${value.mappingError} in HEARALONG_PREPARATION_MAPPINGS against Media servers → Primary media folders and the worker mounts.`
+      : undefined;
+  const policyUnreadable = value.healthError === "policy-permissions";
+  const stale =
+    policyUnreadable ||
+    !lastCycle ||
+    Date.now() - Date.parse(lastCycle) > heartbeatBudget() ||
+    Date.parse(lastCycle) > Date.now() + 60_000;
+  const message = policyUnreadable
+    ? "The preparation worker cannot read the shared policy. Check the read-only mount and group 1000."
+    : stale
+      ? "The preparation worker has not reported recently. Check the worker, especially if a long job is running."
+      : mappingError
+        ? mappingError
+        : storage?.blocked
+          ? storageAdvice[storage.blocked]
+          : reviewCount
+            ? `${reviewCount} item${reviewCount === 1 ? " needs" : "s need"} preparation review.`
+            : "Audio preparation is healthy.";
+  return {
+    lastCycle,
+    heartbeat: stale ? ("stale" as const) : ("current" as const),
+    message,
+    ...(mappingError ? { mappingError } : {}),
+    ...(storage ? { storage } : {}),
+  };
+}
+
+async function loadStatus(store: SetupStore, offset = 0): Promise<AudioPreparationStatus> {
+  const configuredPairs = (companionPathsOverride()?.mappings ?? store.configuration.companionAudio.pathMappings)
+    .length;
   let value: MonitorState;
   try {
     value = await readState();
@@ -118,45 +211,50 @@ async function loadStatus(store: SetupStore): Promise<AudioPreparationStatus> {
       issues: [],
     };
   }
-  const ready = typeof value.readyCount === "number" && Number.isSafeInteger(value.readyCount) && value.readyCount >= 0
-    ? value.readyCount
-    : value.readySignatures && typeof value.readySignatures === "object" ? Object.keys(value.readySignatures).length : 0;
-  const recordEntries = value.records && typeof value.records === "object"
-    ? Object.entries(value.records as Record<string, unknown>)
-    : [];
+  const ready =
+    typeof value.readyCount === "number" && Number.isSafeInteger(value.readyCount) && value.readyCount >= 0
+      ? value.readyCount
+      : value.readySignatures && typeof value.readySignatures === "object"
+        ? Object.keys(value.readySignatures).length
+        : 0;
+  const recordEntries =
+    value.records && typeof value.records === "object" ? Object.entries(value.records as Record<string, unknown>) : [];
   const pending = await pendingIssueIds().catch(() => new Set<string>());
   const review = recordEntries.filter(([, record]) => needsReview(record));
-  const rawIssues = review.slice(0, maxIssues).map(([sourcePath, record]) => {
-    const item = issue(sourcePath, record);
-    return pending.has(item.id) ? { ...item, actionPending: true } : item;
-  });
-  const titleCounts = new Map<string, number>();
-  for (const item of rawIssues) titleCounts.set(item.title, (titleCounts.get(item.title) ?? 0) + 1);
-  const titlePositions = new Map<string, number>();
-  const issues = rawIssues.map((item) => {
-    if ((titleCounts.get(item.title) ?? 0) < 2) return item;
-    const position = (titlePositions.get(item.title) ?? 0) + 1;
-    titlePositions.set(item.title, position);
-    return { ...item, title: `${item.title} (copy ${position})` };
-  });
+  const page = reviewPage(review, pending, offset);
   const errors = review.filter(([, record]) => typeof (record as MonitorRecord | null)?.lastError === "string").length;
-  const timestamp = isoTime(value.lastCycle);
-  const policyUnreadable = value.healthError === "policy-permissions";
-  const stale = policyUnreadable || !timestamp || Date.now() - Date.parse(timestamp) > heartbeatBudget() || Date.parse(timestamp) > Date.now() + 60_000;
   return {
     available: true,
     configuredPairs,
     ready,
     reviewRequired: review.length,
+    issueOffset: offset,
+    ...page,
     errors,
-    lastCycle: timestamp,
-    heartbeat: stale ? "stale" : "current",
+    ...workerHealth(value, review.length),
     queued: pending.size,
-    message: policyUnreadable ? "The preparation worker cannot read the shared policy. Check the read-only mount and group 1000."
-      : stale ? "The preparation worker has not reported recently. Check the worker, especially if a long job is running."
-      : review.length
-      ? `${review.length} item${review.length === 1 ? " needs" : "s need"} preparation review.${review.length > maxIssues ? ` Showing the first ${maxIssues}.` : ""}`
-      : "Audio preparation is healthy.",
-    issues,
   };
+}
+
+function reviewPage(review: [string, unknown][], pending: Set<string>, offset: number) {
+  const signature = createHash("sha256");
+  const queue = createHash("sha256").update(JSON.stringify([...pending].sort()));
+  const copies = new Map<string, number>();
+  const page: { row: AudioPreparationIssue; copy: number }[] = [];
+  for (const [index, [source, record]] of review.entries()) {
+    const item = record as MonitorRecord | null;
+    signature.update(JSON.stringify([source, item?.issueCode, item?.attempts, item?.lastAttempt]));
+    // Changes to controls must refresh open pages, not resurrect dismissed alerts.
+    queue.update(JSON.stringify([item?.actionPending === true, typeof item?.lastError === "string"]));
+    const title = issueTitle(source.slice(-4096));
+    const copy = (copies.get(title) ?? 0) + 1;
+    copies.set(title, copy);
+    if (index >= offset && index < offset + maxIssues) page.push({ row: issue(source, record), copy });
+  }
+  const issues = page.map(({ row, copy }) => ({
+    ...row,
+    actionPending: row.actionPending || pending.has(row.id),
+    title: (copies.get(row.title) ?? 0) > 1 ? `${row.title} (copy ${copy})` : row.title,
+  }));
+  return { issues, issueRevision: signature.digest("hex"), queueRevision: queue.digest("hex") };
 }

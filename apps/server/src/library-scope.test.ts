@@ -58,7 +58,7 @@ it("coalesces concurrent 50,000-item authorization checks but rechecks each sequ
   expect(changed.revision).not.toBe(search.revision);
   expect(JSON.parse(changed.encodedIds)).not.toContain("emby:0");
   disabled = true;
-  await expect(visibleEmbyLibrary("listener")).rejects.toThrow("profile is unavailable");
+  await expect(visibleEmbyLibrary("listener")).rejects.toThrow("Emby profile is disabled");
   expect(counts).toEqual({ profile: 9, pages: 40 });
 });
 
@@ -71,7 +71,7 @@ it("discards a multi-page scope when access is disabled during the read", async 
     const size = Math.min(Number(url.searchParams.get("Limit")), 5001 - start);
     return { Items: Array.from({ length: size }, (_, index) => ({ Id: String(start + index) })), TotalRecordCount: 5001 };
   });
-  await expect(visibleEmbyLibrary("listener")).rejects.toThrow("permissions changed");
+  await expect(visibleEmbyLibrary("listener")).rejects.toThrow("Emby profile is disabled");
   expect(policyReads).toBe(2);
 });
 

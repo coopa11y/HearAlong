@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ManagedAccount } from "@hearalong/shared";
 import { hasProviderGrant, primaryImage } from "./emby.js";
 import { embyConnection } from "./emby-connection.js";
+import { DisabledProfileError } from "./linked-profile.js";
 import { configuredPrimaryLanguage, type LibraryCatalog } from "./library.js";
 import { canSeeLibraryArtwork, safeEmbyId, visibleEmbyLibrary, visiblePlexLibrary } from "./library-scope.js";
 import { plexProfile, plexProfileCanSeeItem, plexProfileConnection, verifyPlexProfileConnection } from "./plex-profile.js";
@@ -58,6 +59,7 @@ export function registerLibraryRoutes(app: FastifyInstance, catalogs: LibraryCat
       return result;
       });
     } catch (error) {
+      if (error instanceof DisabledProfileError) return reply.code(403).send({ error: error.message });
       if (error instanceof MediaBusyError) reply.header("Retry-After", "2");
       return reply.code(503).send(unavailable);
     }

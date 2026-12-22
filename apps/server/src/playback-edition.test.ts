@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { playbackEdition } from "./playback-edition.js";
+import { playbackEdition, playbackTarget, sameReceiverEdition } from "./playback-edition.js";
 import type { EmbyConnection } from "./emby-connection.js";
 import type { EmbySession } from "./emby.js";
 
@@ -15,6 +15,18 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
     profileId: "default-profile", source: "test", grantSource: "test", serverId: "" };
   afterEach(() => vi.unstubAllGlobals());
 
+  it("binds opaque track selections to one server and edition, not the position or selected track", async () => {
+    const edition = await playbackEdition(session, connection);
+    const key = playbackTarget(connection, session, edition);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(playbackTarget({ ...connection, grantSource: "other-server" }, session, edition)).not.toBe(key);
+    const later = { ...session, PlayState: { ...session.PlayState, PositionTicks: 99_000, AudioStreamIndex: 2 } };
+    expect(playbackTarget(connection, later, edition)).toBe(key);
+    const noSourceId = { ...session, PlayState: {} };
+    const original = await playbackEdition({ ...noSourceId, NowPlayingItem: { ...full, MediaSources: [sources[0]!] } }, connection);
+    expect(playbackTarget(connection, noSourceId, original)).not.toBe(playbackTarget(connection, noSourceId, edition));
+  });
+
   it("keeps path, runtime and tracks on the exact inline edition", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
@@ -22,6 +34,26 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
       mediaPath: sources[1]!.Path, durationTicks: 150_000, streams: [{ Index: 4 }],
     });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to an admin profile while rechecking a shared device", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const device = { Id: "session", NowPlayingItem: { Id: "movie", Path: "/media/original.mkv" } };
+    const target = playbackTarget(connection, device, await playbackEdition(device, connection, true));
+    expect(await sameReceiverEdition(connection, device, target, true)).toBe(true);
+    const replacement = { ...device, NowPlayingItem: { Id: "movie", Path: "/media/other.mkv" } };
+    expect(await sameReceiverEdition(connection, replacement, target, true)).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("rejects a fresh live path that conflicts with stale catalog metadata", async () => {
+    const item = { ...full, MediaSources: [sources[0]!] };
+    const original = { ...session, PlayState: {}, NowPlayingItem: item };
+    const target = playbackTarget(connection, original, await playbackEdition(original, connection, true));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(item)));
+    const replacement = { ...original, NowPlayingItem: { Id: item.Id, Path: "/media/other.mkv" } };
+    expect(await sameReceiverEdition(connection, replacement, target, true)).toBe(false);
   });
 
   it("uses at most one detail request under the session's own profile", async () => {

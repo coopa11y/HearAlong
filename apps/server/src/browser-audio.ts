@@ -7,9 +7,15 @@ import { pipeline } from "node:stream/promises";
 import { config } from "./config.js";
 import { companionInput, type ResolvedAudio } from "./companion-inputs.js";
 import { WorkLimit } from "./work-limit.js";
-import { browserAudioInfo, browserAudioOutputLimit, makeBrowserAudioSpace, verifyBrowserAudioRoot } from "./browser-audio-cache.js";
+import {
+  browserAudioInfo,
+  browserAudioOutputLimit,
+  makeBrowserAudioSpace,
+  verifyBrowserAudioRoot,
+} from "./browser-audio-cache.js";
 import { localMediaInputOptions } from "./media.js";
 import { mediaProcess } from "./media-transport.js";
+import { mediaGeneration, verifyMediaGeneration } from "./media-generation.js";
 
 const conversions = new WorkLimit(2, 1);
 const preparations = new Map<string, { promise: Promise<string>; abort: AbortController; listeners: number }>();
@@ -44,7 +50,13 @@ export function browserAudioCommandArguments(sourcePath: string, streamIndex: nu
   ];
 }
 
-async function prepare(filename: string, sourcePath: string, streamIndex: number, signal: AbortSignal): Promise<string> {
+async function prepare(
+  filename: string,
+  sourcePath: string,
+  streamIndex: number,
+  generation: string,
+  signal: AbortSignal,
+): Promise<string> {
   await verifyBrowserAudioRoot();
   const targetPath = path.join(config.browserAudioRoot, filename);
   if (await browserAudioInfo(filename, true)) return filename;
@@ -53,37 +65,56 @@ async function prepare(filename: string, sourcePath: string, streamIndex: number
   const temporaryPath = path.join(scratch, "audio.m4a");
   try {
     signal.throwIfAborted();
-    const decoded = mediaProcess({ type: "convert", input: sourcePath, stream: streamIndex },
-      config.ffmpegPath, [], 10 * 60_000, signal);
+    const decoded = mediaProcess(
+      { type: "convert", input: sourcePath, stream: streamIndex },
+      config.ffmpegPath,
+      [],
+      10 * 60_000,
+      signal,
+    );
     let bytes = 0;
-    const bounded = new Transform({ transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length;
-      if (bytes >= browserAudioOutputLimit() - 16_384) callback(new Error("Browser audio exceeded its conversion size budget."));
-      else callback(null, chunk);
-    } });
+    const bounded = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes >= browserAudioOutputLimit() - 16_384)
+          callback(new Error("Browser audio exceeded its conversion size budget."));
+        else callback(null, chunk);
+      },
+    });
     await pipeline(decoded, bounded, createWriteStream(temporaryPath, { flags: "wx", mode: 0o600 }), { signal });
     signal.throwIfAborted();
     const result = await stat(temporaryPath);
-    if (!result.size || result.size >= browserAudioOutputLimit() - 16_384) throw new Error("Browser audio exceeded its conversion size budget.");
+    if (!result.size || result.size >= browserAudioOutputLimit() - 16_384)
+      throw new Error("Browser audio exceeded its conversion size budget.");
     const staged = await open(temporaryPath, "r");
     try {
       const header = Buffer.alloc(8);
       if ((await staged.read(header, 0, 8, 0)).bytesRead !== 8 || header.toString("ascii", 4) !== "ftyp") {
         throw new Error("The isolated converter did not produce an MP4 audio file.");
       }
-    } finally { await staged.close(); }
+    } finally {
+      await staged.close();
+    }
     const commit = publication.then(async () => {
       signal.throwIfAborted();
       await makeBrowserAudioSpace(0, true);
+      await verifyMediaGeneration(sourcePath, generation);
       await rename(temporaryPath, targetPath);
     });
     publication = commit.catch(() => undefined);
     await commit;
     return filename;
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
-export async function ensureBrowserAudio(source: ResolvedAudio, requestedStreamIndex?: number, owner = "audio", signal?: AbortSignal): Promise<string> {
+export async function ensureBrowserAudio(
+  source: ResolvedAudio,
+  requestedStreamIndex?: number,
+  owner = "audio",
+  signal?: AbortSignal,
+): Promise<string> {
   signal?.throwIfAborted();
   if (!source.available || !source.path || source.streamIndex === null) {
     throw new Error(source.reason ?? "Audio description is unavailable.");
@@ -91,15 +122,17 @@ export async function ensureBrowserAudio(source: ResolvedAudio, requestedStreamI
   const input = companionInput(source, requestedStreamIndex);
   if (!input) throw new Error("The requested companion audio track is not available.");
   const { path: sourcePath, streamIndex } = input;
-  const sourceStat = await stat(sourcePath);
-  const key = `${sourcePath}\0${streamIndex}\0${sourceStat.dev}\0${sourceStat.ino}\0${sourceStat.size}\0${sourceStat.mtimeMs}\0${sourceStat.ctimeMs}`;
+  const generation = input.generation ?? (await mediaGeneration(sourcePath));
+  if (input.generation) await verifyMediaGeneration(sourcePath, generation);
+  const key = JSON.stringify([generation, streamIndex]);
   const filename = `${createHash("sha256").update(key).digest("hex")}.m4a`;
   signal?.throwIfAborted();
   if (await browserAudioInfo(filename, true)) return filename;
   let preparation = preparations.get(filename);
   if (!preparation) {
     const abort = new AbortController();
-    const promise = conversions.run(owner, () => prepare(filename, sourcePath, streamIndex, abort.signal))
+    const promise = conversions
+      .run(owner, () => prepare(filename, sourcePath, streamIndex, generation, abort.signal))
       .finally(() => preparations.delete(filename));
     preparation = { promise, abort, listeners: 0 };
     preparations.set(filename, preparation);

@@ -33,6 +33,13 @@ function sameOrigin(request: FastifyRequest): boolean {
   return site !== "cross-site" && site !== "same-site";
 }
 
+function listenerAllowed(request: FastifyRequest, account: ManagedAccount): boolean {
+  const audience = request.routeOptions.config.audience;
+  if (audience === "account") return true;
+  if (!safeMethods.has(request.method)) return false;
+  return audience === "playback-read" || (audience === "profile-read" && Boolean(account.embyUserId) && hasProviderGrant(account));
+}
+
 export function registerAccessPolicy(app: FastifyInstance, auth: SetupAuth, ready = () => config.setupComplete): void {
   app.addHook("preHandler", async (request, reply) => {
     const path = request.routeOptions.url;
@@ -53,8 +60,7 @@ export function registerAccessPolicy(app: FastifyInstance, auth: SetupAuth, read
     const account = auth.account(request);
     if (account?.role === "admin") return;
     if (account?.role === "listener") {
-      if (audience === "account" || (audience === "playback-read" && safeMethods.has(request.method))) return;
-      if (audience === "profile-read" && safeMethods.has(request.method) && account.embyUserId && hasProviderGrant(account)) return;
+      if (listenerAllowed(request, account)) return;
       return reply.code(403).send({ error: "This action requires an administrator." });
     }
     if (audience === "claim" && auth.isClaim(request)) return;
@@ -101,6 +107,10 @@ function validManagedChange(body: Body): boolean {
   return Object.keys(body).every(key => ["enabled", "password", "currentOwnerPassword", "currentAdminPassword"].includes(key))
     && (body.enabled === undefined || typeof body.enabled === "boolean")
     && (body.enabled !== undefined || body.password !== undefined);
+}
+
+function needsOwnerConfirmation(target: ManagedAccount, body: Body): boolean {
+  return target.role === "admin" && (body.password !== undefined || body.enabled === true);
 }
 
 export function registerAccountRoutes(app: FastifyInstance, store: SetupStore, auth: SetupAuth, service = new SetupService(store)): void {
@@ -166,8 +176,7 @@ export function registerAccountRoutes(app: FastifyInstance, store: SetupStore, a
     const body = request.body ?? {};
     if (!validManagedChange(body)) return reply.code(400).send({ error: "Invalid account change." });
     try {
-      if (target.role === "admin" && (body.password !== undefined || body.enabled === true)
-        && !await confirmOwner(request, reply, auth, body.currentOwnerPassword)) return;
+      if (needsOwnerConfirmation(target, body) && !await confirmOwner(request, reply, auth, body.currentOwnerPassword)) return;
       if (target.role === "listener" && body.password !== undefined && auth.remembered(request)) {
         const confirmation = await auth.reauthenticate(request, actor, body.currentAdminPassword);
         if (confirmation === "blocked") return reply.code(429).header("Retry-After", String(auth.reauthRetryAfter(actor.id))).send({ error: "Too many attempts. Try again shortly." });

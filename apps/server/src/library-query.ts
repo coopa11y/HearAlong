@@ -30,14 +30,23 @@ function trackSource(side: "p" | "c", indexed: boolean) {
     : `json_each(${side === "p" ? "primary" : "companion"}_tracks) ${side} WHERE `;
 }
 
+// combinedStatus reports missing only if every matching cut is missing.
+// Keep the common single-edition case on the plain status column.
+function missingCondition(primary: ReturnType<typeof languageMatch> | null, indexed: boolean, bindings: SQLInputValue[]) {
+  if (!primary) return "companion_status = 'missing'";
+  const edition = indexed ? "p.edition" : "json_extract(p.value,'$.edition')";
+  bindings.push(primary.value);
+  return `(companion_status = 'missing' OR (edition_statuses IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM ${trackSource("p", indexed)}${primary.sql}
+      AND json_extract(edition_statuses, '$[' || ${edition} || ']') IS NOT 'missing'
+  )))`;
+}
+
 function conditions(filters: LibraryFilters, indexed: boolean) {
   const clauses: string[] = [];
   const bindings: SQLInputValue[] = [];
-  if (filters.primaryLanguage !== ALL_BROWSE_LANGUAGES) {
-    const primary = languageMatch("p", filters.primaryLanguage, indexed);
-    clauses.push(`EXISTS (SELECT 1 FROM ${trackSource("p", indexed)}${primary.sql})`);
-    bindings.push(primary.value);
-  }
+  const primary = filters.primaryLanguage !== ALL_BROWSE_LANGUAGES
+    ? languageMatch("p", filters.primaryLanguage, indexed) : null;
   if (filters.mediaType === "movie" || filters.mediaType === "series") {
     clauses.push("media_type = ?");
     bindings.push(filters.mediaType === "movie" ? "movie" : "episode");
@@ -47,7 +56,9 @@ function conditions(filters: LibraryFilters, indexed: boolean) {
     clauses.push("instr(catalog_lower(title || ' ' || coalesce(series_name, '')), ?) > 0");
     bindings.push(search);
   }
-  if (filters.companion === "missing") clauses.push("companion_status = 'missing'");
+  if (primary) bindings.push(primary.value);
+  let condition = primary?.sql ?? "";
+  if (filters.companion === "missing") clauses.push(missingCondition(primary, indexed, bindings));
   else {
     const match: string[] = [];
     if (filters.companion && filters.companion !== "any") {
@@ -60,8 +71,14 @@ function conditions(filters: LibraryFilters, indexed: boolean) {
       match.push(indexed ? "c.described = ?" : "COALESCE(json_extract(c.value, '$.audioDescription'), 0) = ?");
       bindings.push(Number(kind === "description"));
     }
-    if (match.length) clauses.push(`EXISTS (SELECT 1 FROM ${trackSource("c", indexed)}${match.join(" AND ")})`);
+    if (match.length) {
+      if (primary) match.push(indexed ? "c.edition=p.edition" :
+        "COALESCE(json_extract(c.value,'$.edition'),0)=COALESCE(json_extract(p.value,'$.edition'),0)");
+      const companion = `EXISTS (SELECT 1 FROM ${trackSource("c", indexed)}${match.join(" AND ")})`;
+      condition = primary ? `${condition} AND ${companion}` : companion;
+    }
   }
+  if (condition) clauses.push(primary ? `EXISTS (SELECT 1 FROM ${trackSource("p", indexed)}${condition})` : condition);
   return { where: clauses.join(" AND ") || "1", bindings };
 }
 

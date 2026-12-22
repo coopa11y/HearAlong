@@ -10,6 +10,7 @@ import { registerArrSettingsRoutes } from "./arr-settings-routes.js";
 import { registerPluginRoutes } from "./plugin-routes.js";
 import { mediaServerKey, withoutMediaServer } from "../media-server-scope.js";
 import { saveAdditionalMediaServer } from "./media-servers.js";
+import { MediaServerReplacementRequired } from "./provider-identity.js";
 import { IncompleteMediaServerRemoval, MediaServerRemovals } from "./media-server-removal.js";
 import { securityAction } from "./security-audit.js";
 import { routeAudience } from "./route-audience.js";
@@ -20,48 +21,12 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : "HearAlong could not save the settings.";
 }
 
-export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, auth: SetupAuth,
-  { onFinished, onSourcesChanged, retireCatalog }: {
-    onFinished?: () => void; onSourcesChanged?: () => void; retireCatalog?: (id: string) => Promise<void>;
-  } = {},
-  service = new SetupService(store)): void {
-  registerPluginRoutes(app, auth);
-  const removals = new MediaServerRemovals(store, auth.accounts, retireCatalog);
-  app.addHook("onReady", async () => {
-    await removals.finishPending().catch(() => app.log.error("Media server cleanup remains pending. Reconnection is blocked."));
-  });
+function registerOwnerRoutes(app: FastifyInstance, store: SetupStore, auth: SetupAuth, service: SetupService,
+  { authorized, commitGuard }: {
+    authorized: (request: FastifyRequest, reply: FastifyReply) => boolean;
+    commitGuard: (request: FastifyRequest) => () => void;
+  }): void {
   let ownerUpdatePending = false;
-
-  function authorized(request: FastifyRequest, reply: FastifyReply): boolean {
-    if (auth.account(request)?.role !== "admin" && !auth.isClaim(request)) {
-      reply.code(401).send({ error: "Unlock owner settings to continue." });
-      return false;
-    }
-    return true;
-  }
-
-  function commitGuard(request: FastifyRequest): () => void {
-    const actor = auth.account(request);
-    const claim = auth.isClaim(request);
-    const revision = store.revision;
-    return () => {
-      const current = auth.account(request);
-      if (store.revision !== revision || (actor
-        ? current?.id !== actor.id || current.role !== "admin"
-        : !claim || !auth.isClaim(request))) {
-        throw new Error("Authorization or server settings changed. Reload Settings and try again.");
-      }
-    };
-  }
-
-  function removalError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
-    if (error instanceof IncompleteMediaServerRemoval) {
-      request.log.error("Media server cleanup remains pending. Reconnection is blocked.");
-      return reply.code(503).send({ error: error.message });
-    }
-    return reply.code(400).send({ error: message(error) });
-  }
-
   app.get("/api/setup/status", routeAudience("public"), async (request) => statusForAccount(service, auth, request));
 
   app.post<{ Body: Body }>("/api/setup/unlock", securityAction("claim-verification", undefined, "public"), async (request, reply) => {
@@ -110,6 +75,53 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
       return reply.code(400).send({ error: message(error) });
     } finally { ownerUpdatePending = false; }
   });
+}
+
+export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, auth: SetupAuth,
+  { onFinished, onSourcesChanged, retireCatalog }: {
+    onFinished?: () => void; onSourcesChanged?: () => void; retireCatalog?: (id: string) => Promise<void>;
+  } = {},
+  service = new SetupService(store)): void {
+  registerPluginRoutes(app, auth);
+  const removals = new MediaServerRemovals(store, auth.accounts, retireCatalog);
+  app.addHook("onReady", async () => {
+    await removals.finishPending().catch(() => app.log.error("Media server cleanup remains pending. Reconnection is blocked."));
+  });
+
+  function authorized(request: FastifyRequest, reply: FastifyReply): boolean {
+    if (auth.account(request)?.role !== "admin" && !auth.isClaim(request)) {
+      reply.code(401).send({ error: "Unlock owner settings to continue." });
+      return false;
+    }
+    return true;
+  }
+
+  function commitGuard(request: FastifyRequest): () => void {
+    const actor = auth.account(request);
+    const claim = auth.isClaim(request);
+    const revision = store.revision;
+    return () => {
+      const current = auth.account(request);
+      if (store.revision !== revision || (actor
+        ? current?.id !== actor.id || current.role !== "admin"
+        : !claim || !auth.isClaim(request))) {
+        throw new Error("Authorization or server settings changed. Reload Settings and try again.");
+      }
+    };
+  }
+
+  function removalError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
+    if (error instanceof MediaServerReplacementRequired) {
+      return reply.code(409).send({ error: error.message, replacementConfirmation: error.confirmation });
+    }
+    if (error instanceof IncompleteMediaServerRemoval) {
+      request.log.error("Media server cleanup remains pending. Reconnection is blocked.");
+      return reply.code(503).send({ error: error.message });
+    }
+    return reply.code(400).send({ error: message(error) });
+  }
+
+  registerOwnerRoutes(app, store, auth, service, { authorized, commitGuard });
 
   app.post<{ Body: Body }>("/api/setup/media-server/test", async (request, reply) => {
     if (!authorized(request, reply)) return;
@@ -128,11 +140,11 @@ export function registerSetupRoutes(app: FastifyInstance, store: SetupStore, aut
     try {
       await removals.finishPending();
       if (!authorized(request, reply)) return;
-      const { url, apiKey, provider, add } = request.body ?? {};
+      const { url, apiKey, provider, add, replacementConfirmation: confirmation } = request.body ?? {};
       const guard = commitGuard(request);
       const result = add === true || mediaServerKey()
-        ? await saveAdditionalMediaServer(store, { url, apiKey, provider, add: add === true }, guard)
-        : await service.emby(url, apiKey, provider, guard);
+        ? await saveAdditionalMediaServer(store, { url, apiKey, provider, add: add === true, confirmation }, guard)
+        : await service.emby(url, apiKey, provider, guard, confirmation);
       await removals.finishPending();
       if (!authorized(request, reply)) return;
       return { status: statusForAccount(service, auth, request), connection: result };

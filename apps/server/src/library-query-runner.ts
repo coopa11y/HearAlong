@@ -2,12 +2,15 @@ import { Worker } from "node:worker_threads";
 import type { LibraryFilters, LibraryQueries, QueryScope } from "./library-query.js";
 import { browseConcurrency } from "./work-limit.js";
 
-type Page = ReturnType<LibraryQueries["page"]>;
+type Page = ReturnType<LibraryQueries["page"]> & { catalogRevision: string };
 
 export class CatalogQueryRunner {
   private worker: Worker | undefined;
   private sequence = 0;
-  private readonly pending = new Map<number, { resolve: (result: Page | null) => void; reject: (reason: Error) => void }>();
+  private readonly pending = new Map<
+    number,
+    { resolve: (result: Page | null) => void; reject: (reason: Error) => void }
+  >();
 
   constructor(private readonly filename: string) {}
 
@@ -34,7 +37,7 @@ export class CatalogQueryRunner {
 
   query(filters: LibraryFilters, source: string, scope?: QueryScope): Promise<Page | null> {
     if (this.pending.size >= browseConcurrency) return Promise.reject(new Error("Catalog queries are busy."));
-    const worker = this.worker ??= this.start();
+    const worker = (this.worker ??= this.start());
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
