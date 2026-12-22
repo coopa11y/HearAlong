@@ -90,6 +90,12 @@ def raw_offset_windows(
             groups.append({"start": support_start, "end": support_end, "offset": center,
                            "indices": set(indices.tolist()), "min_fraction": fraction})
 
+    return _probe_targets(groups, ad, offsets, duration=duration, hop_sec=hop_sec, max_probe_sec=max_probe_sec)
+
+
+def _probe_targets(groups: list[dict], ad: np.ndarray, offsets: np.ndarray, *,
+                   duration: float, hop_sec: float, max_probe_sec: float) -> list[dict]:
+    """Request bounded independent probes for each supported offset run."""
     targets: list[dict] = []
     for group in groups:
         indices = np.asarray(sorted(group["indices"]), dtype=np.int64)

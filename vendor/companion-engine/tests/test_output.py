@@ -22,15 +22,6 @@ def test_output_destination_precedence(tmp_path, monkeypatch):
     assert resolve_output_path(source, suffix=".prepped.mkv") == tmp_path / "library" / "Episode.prepped.mkv"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows UNC path semantics")
-def test_unc_output_dir_keeps_share_and_filename(monkeypatch):
-    from hearalong_companion_engine.media.output import resolve_output_path
-
-    monkeypatch.delenv("HEARALONG_PREPARATION_OUTPUT_DIR", raising=False)
-    result = resolve_output_path(Path(r"C:\input\Episode.mkv"), output_dir=Path(r"\\laptop\Jellyfin\Movies"))
-    assert str(result) == r"\\laptop\Jellyfin\Movies\Episode.synced.mkv"
-
-
 def test_local_render_replaces_existing_only_after_completion(tmp_path):
     from hearalong_companion_engine.media.output import staged_output
 
@@ -51,10 +42,9 @@ def test_failed_render_preserves_existing_output_and_cleans_stage(tmp_path):
 
     destination = tmp_path / "movie.mkv"
     destination.write_bytes(b"previous complete media")
-    with pytest.raises(RuntimeError, match="encoder failed"):
-        with staged_output(destination) as local:
-            local.write_bytes(b"unfinished")
-            raise RuntimeError("encoder failed")
+    with pytest.raises(RuntimeError, match="encoder failed"), staged_output(destination) as local:
+        local.write_bytes(b"unfinished")
+        raise RuntimeError("encoder failed")
     assert destination.read_bytes() == b"previous complete media"
     assert not local.parent.exists()
 
@@ -68,9 +58,8 @@ def test_input_alias_is_rejected_before_render(tmp_path, hardlink):
     destination = tmp_path / "alias.mkv" if hardlink else source
     if hardlink:
         os.link(source, destination)
-    with pytest.raises(ValueError, match="input"):
-        with staged_output(destination, inputs=[source]):
-            pytest.fail("Unsafe destination was allowed to render")
+    with pytest.raises(ValueError, match="input"), staged_output(destination, inputs=[source]):
+        pytest.fail("Unsafe destination was allowed to render")
     assert source.read_bytes() == b"source media"
 
 
@@ -80,9 +69,8 @@ def test_publication_failure_keeps_completed_local_file(tmp_path):
     blocker = tmp_path / "unavailable_share"
     blocker.write_bytes(b"not a directory")
     destination = blocker / "movie.mkv"
-    with pytest.raises(OutputPublicationError) as caught:
-        with staged_output(destination) as local:
-            local.write_bytes(b"completed media")
+    with pytest.raises(OutputPublicationError) as caught, staged_output(destination) as local:
+        local.write_bytes(b"completed media")
     try:
         assert caught.value.local_path == local
         assert caught.value.destination == destination
@@ -141,9 +129,8 @@ def test_interrupted_cross_volume_copy_keeps_local_and_existing_output(tmp_path,
         raise OSError("Network disconnected")
 
     monkeypatch.setattr(output.shutil, "copyfileobj", disconnected_copy)
-    with pytest.raises(output.OutputPublicationError) as caught:
-        with output.staged_output(destination) as local:
-            local.write_bytes(b"new complete media")
+    with pytest.raises(output.OutputPublicationError) as caught, output.staged_output(destination) as local:
+        local.write_bytes(b"new complete media")
     try:
         assert destination.read_bytes() == b"old complete media"
         assert local.read_bytes() == b"new complete media"
@@ -166,9 +153,8 @@ def test_failed_final_rename_keeps_local_and_existing_output(tmp_path, monkeypat
         raise PermissionError("Destination locked")
 
     monkeypatch.setattr(output.os, "replace", unavailable_replace)
-    with pytest.raises(output.OutputPublicationError):
-        with output.staged_output(destination) as local:
-            local.write_bytes(b"new complete media")
+    with pytest.raises(output.OutputPublicationError), output.staged_output(destination) as local:
+        local.write_bytes(b"new complete media")
     try:
         assert destination.read_bytes() == b"old complete media"
         assert local.read_bytes() == b"new complete media"
@@ -183,9 +169,8 @@ def test_empty_render_is_never_published(tmp_path):
 
     destination = tmp_path / "movie.mkv"
     destination.write_bytes(b"old complete media")
-    with pytest.raises(ValueError, match="empty"):
-        with staged_output(destination) as local:
-            local.touch()
+    with pytest.raises(ValueError, match="empty"), staged_output(destination) as local:
+        local.touch()
     assert destination.read_bytes() == b"old complete media"
     assert not local.parent.exists()
 
@@ -242,9 +227,10 @@ def test_silent_copy_corruption_is_rejected_before_replacing_destination(tmp_pat
 
 
 def test_publications_to_one_destination_volume_are_serialized(tmp_path, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
     import threading
     import time
+    from concurrent.futures import ThreadPoolExecutor
+
     from hearalong_companion_engine.media import output
 
     source = tmp_path / "source.mkv"

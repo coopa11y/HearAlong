@@ -104,6 +104,47 @@ def commit_state(path: str | Path, fingerprint: dict, *, verify_hash: bool = Tru
     return "match"
 
 
+def _recheck_inputs(spec: dict, progress: dict, progress_path: Path) -> None:
+    from hearalong_companion_engine.batch.runner import atomic_json
+
+    fingerprint = spec["fingerprint"]
+    # Input hashes were captured before any worker read. Verify again even
+    # when reusing QC, so a source replacement during this run cannot attach a
+    # passing receipt to the previous source content.
+    for source in ("video", "ad"):
+        expected_source = fingerprint.get(source)
+        if expected_source and not signature_matches(spec[f"{source}_path"], expected_source):
+            progress["phase"] = "source_changed"
+            for key in ("local_signature", "local_report_signature", "local_qc_signature"):
+                progress.pop(key, None)
+            atomic_json(progress_path, progress)
+            raise ValueError(f"{source.upper()} source changed during processing; publication refused")
+
+
+def _publish_render(local_output: Path, destination: Path, progress: dict, *, overwrite: bool) -> dict:
+    from hearalong_companion_engine.media.output import publish_completed_file
+
+    # If publication succeeded just before a crash, recognize exactly those
+    # bytes. Never infer permission to replace a different existing output.
+    expected = progress["local_signature"]["sha256"]
+    existing_matches = False
+    if destination.is_file():
+        with destination_publication_lock(destination):
+            existing_matches = (destination.stat().st_size == progress["local_signature"]["size"]
+                                and sha256_file(destination) == expected)
+    if not existing_matches:
+        publish_completed_file(local_output, destination, expected_sha256=expected,
+                               overwrite=overwrite)
+    progress["phase"] = "published"
+    # The destination's bytes were checked before atomic rename by publication.
+    # Reuse that proof instead of reading the HDD a second time.
+    stat = destination.stat()
+    output_signature = {"path": os.path.normcase(str(destination.resolve())), "size": stat.st_size,
+                        "mtime_ns": stat.st_mtime_ns, "sha256": expected}
+    progress["output_signature"] = output_signature
+    return output_signature
+
+
 def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_media_sync: Callable,
                         verify_video_preservation: Callable) -> dict:
     """Resume processed/QC/published phases; the commit marker is written last.
@@ -114,7 +155,6 @@ def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_me
     without that marker remains recoverable but is never accepted as complete.
     """
     from hearalong_companion_engine.batch.runner import atomic_json
-    from hearalong_companion_engine.media.output import publish_completed_file
 
     work = Path(spec["work_path"])
     work.mkdir(parents=True, exist_ok=True)
@@ -183,17 +223,7 @@ def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_me
         progress["qc_status"] = qc.get("status")
         progress["phase"] = "locally_verified" if qc.get("status") == "pass" else "processed"
         atomic_json(progress_path, progress)
-    # Input hashes were captured before any worker read. Verify again even
-    # when reusing QC, so a source replacement during this run cannot attach a
-    # passing receipt to the previous source content.
-    for source in ("video", "ad"):
-        expected_source = fingerprint.get(source)
-        if expected_source and not signature_matches(spec[f"{source}_path"], expected_source):
-            progress["phase"] = "source_changed"
-            for key in ("local_signature", "local_report_signature", "local_qc_signature"):
-                progress.pop(key, None)
-            atomic_json(progress_path, progress)
-            raise ValueError(f"{source.upper()} source changed during processing; publication refused")
+    _recheck_inputs(spec, progress, progress_path)
     qc = read_record(local_qc)
     summary = _qc_summary(qc, fingerprint.get("qc_revision"))
     if report.get("quality_check") != summary:
@@ -210,24 +240,7 @@ def execute_transaction(spec: dict, config, *, run_pipeline: Callable, verify_me
                 "phase": progress["phase"], "retained_local_path": str(local_output),
                 "error": "Local quality checks require review; output has not been published."}
 
-    # If publication succeeded just before a crash, recognize exactly those
-    # bytes. Never infer permission to replace a different existing output.
-    expected = progress["local_signature"]["sha256"]
-    existing_matches = False
-    if destination.is_file():
-        with destination_publication_lock(destination):
-            existing_matches = (destination.stat().st_size == progress["local_signature"]["size"]
-                                and sha256_file(destination) == expected)
-    if not existing_matches:
-        publish_completed_file(local_output, destination, expected_sha256=expected,
-                               overwrite=spec.get("overwrite", False))
-    progress["phase"] = "published"
-    # The destination's bytes were checked before atomic rename by publication.
-    # Reuse that proof instead of reading the HDD a second time.
-    stat = destination.stat()
-    output_signature = {"path": os.path.normcase(str(destination.resolve())), "size": stat.st_size,
-                        "mtime_ns": stat.st_mtime_ns, "sha256": expected}
-    progress["output_signature"] = output_signature
+    output_signature = _publish_render(local_output, destination, progress, overwrite=spec.get("overwrite", False))
     atomic_json(progress_path, progress)
     atomic_json(report_path, report)
     atomic_json(qc_path, qc)

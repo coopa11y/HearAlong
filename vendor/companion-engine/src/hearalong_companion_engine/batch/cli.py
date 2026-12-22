@@ -71,6 +71,77 @@ def _print_outcomes(results, echo) -> None:
             echo(f"  Unpublished render for review: {item.retained_local_path}")
 
 
+def _requested_episodes(discovery, seasons, episodes):
+    """Report missing selections even if neither input root contains them."""
+    from hearalong_companion_engine.batch.discovery import DiscoveryIssue, EpisodeKey
+
+    pairs = discovery.pairs
+    issues = list(discovery.issues)
+    known_keys = {p.key for p in pairs} | {i.key for i in issues if i.key is not None}
+    known_seasons = {key.season for key in known_keys}
+    for missing_season in sorted(set(seasons or ()) - known_seasons):
+        issues.append(DiscoveryIssue(None, f"No files found for requested season {missing_season:02d}", ()))
+    if episodes:
+        wanted = set(episodes)
+        pairs = [p for p in pairs if p.key.episode in wanted]
+        issues = [i for i in issues if i.key is None or i.key.episode in wanted]
+        for selected_season in sorted(set(seasons or known_seasons)):
+            for episode in sorted(wanted):
+                key = EpisodeKey(selected_season, episode)
+                if key not in known_keys:
+                    issues.append(DiscoveryIssue(key, "Requested episode is missing from both input folders", ()))
+    return pairs, issues
+
+
+def _preview_selection(pairs, issues, notes, *, preparation: str, strict: bool, dry_run: bool) -> None:
+    typer.echo(f"Matched {len(pairs)} episode(s). Preparation: {preparation}.")
+    for note in notes:
+        typer.echo(f"Pairing note: {note}")
+    for pair in pairs:
+        typer.echo(f"{pair.key.label}: {pair.video_path.name} + {pair.ad_path.name}")
+        typer.echo(f"  Output: {pair.output_path}")
+    for issue in issues:
+        typer.echo(f"Review {issue.key.label if issue.key else 'file'}: {issue.reason}")
+        for path in issue.paths:
+            typer.echo(f"  {path}")
+    if strict and issues:
+        typer.echo("Strict mode: resolve the listed inputs before processing.")
+        raise typer.Exit(2)
+    if not pairs:
+        typer.echo("No unambiguous episode pairs to process.")
+        raise typer.Exit(2)
+    if dry_run:
+        typer.echo("Dry run complete. No media or output files were written.")
+        raise typer.Exit(1 if issues else 0)
+
+
+def _season_summary(work: Path, pairs, result, *, hardware, resources, notes, content_records, issues, probe_issues) -> None:
+    from hearalong_companion_engine.batch.runner import atomic_json
+
+    summary_path = work / "season-summary.json"
+    from hearalong_companion_engine.media.output import validate_output_path
+    protected = [path for pair in pairs for path in (pair.video_path, pair.ad_path, pair.output_path)]
+    validate_output_path(summary_path, protected)
+    summary = {
+        "hardware": asdict(hardware), "resources": asdict(resources),
+        "pairing_notes": notes, "content_check": content_records,
+        "unresolved": [asdict(issue) for issue in issues], "probe_errors": probe_issues,
+        "counts": result.counts, "batch": asdict(result),
+    }
+    atomic_json(summary_path, json.loads(json.dumps(summary, default=str)))
+    typer.echo("Season summary: " + ", ".join(f"{count} {status.replace('_', ' ')}"
+                                            for status, count in sorted(result.counts.items())))
+    _print_outcomes(result.results, typer.echo)
+    typer.echo(f"State: {result.state_path}")
+    typer.echo(f"Summary: {summary_path}")
+    if result.interrupted:
+        raise typer.Exit(130)
+    if any(result.counts.get(s, 0) for s in ("failed", "conflict", "canceled", "pending")):
+        raise typer.Exit(2)
+    if issues or probe_issues or any(result.counts.get(s, 0) for s in ("needs_review", "skipped_needs_review", "skipped_unverified")):
+        raise typer.Exit(1)
+
+
 def season(
     video_folder: Path = typer.Argument(..., exists=True, file_okay=False, help="Video folder for one show; scanned recursively"),
     ad_folder: Path = typer.Argument(..., exists=True, file_okay=False, help="AD audio folder for the same show; scanned recursively"),
@@ -102,7 +173,7 @@ def season(
 ) -> None:
     """Match, prepare and sync one or more seasons with hardware-sized workers."""
     from hearalong_companion_engine.batch.content_pairing import LABEL_SOURCES
-    from hearalong_companion_engine.batch.discovery import DiscoveryIssue, EpisodeKey, discover_season
+    from hearalong_companion_engine.batch.discovery import discover_season
     from hearalong_companion_engine.media.output import destination_reachable
 
     try:
@@ -123,21 +194,7 @@ def season(
         work = (state_dir or default_state_dir(video_folder, ad_folder, destination)).expanduser().resolve()
         discovery = discover_season(video_folder, ad_folder, destination,
                                     seasons=seasons, excluded_dirs=[work])
-        pairs = discovery.pairs
-        issues = list(discovery.issues)
-        known_keys = {p.key for p in pairs} | {i.key for i in issues if i.key is not None}
-        known_seasons = {key.season for key in known_keys}
-        for missing_season in sorted(set(seasons or ()) - known_seasons):
-            issues.append(DiscoveryIssue(None, f"No files found for requested season {missing_season:02d}", ()))
-        if episodes:
-            wanted = set(episodes)
-            pairs = [p for p in pairs if p.key.episode in wanted]
-            issues = [i for i in issues if i.key is None or i.key.episode in wanted]
-            for selected_season in sorted(set(seasons or known_seasons)):
-                for episode in sorted(wanted):
-                    key = EpisodeKey(selected_season, episode)
-                    if key not in known_keys:
-                        issues.append(DiscoveryIssue(key, "Requested episode is missing from both input folders", ()))
+        pairs, issues = _requested_episodes(discovery, seasons, episodes)
         content_records: list[dict] = []
         if pairs and not no_content_check:
             from hearalong_companion_engine.batch.content_pairing import check_season_content
@@ -148,28 +205,12 @@ def season(
             issues.extend(content_issues)
             for note in content_notes:
                 typer.echo(f"Content note: {note}")
-        typer.echo(f"Matched {len(pairs)} episode(s). Preparation: {'disabled' if no_prep else language + ' / stereo as needed'}.")
-        for note in getattr(discovery, "notes", []):
-            typer.echo(f"Pairing note: {note}")
-        for pair in pairs:
-            typer.echo(f"{pair.key.label}: {pair.video_path.name} + {pair.ad_path.name}")
-            typer.echo(f"  Output: {pair.output_path}")
-        for issue in issues:
-            typer.echo(f"Review {issue.key.label if issue.key else 'file'}: {issue.reason}")
-            for path in issue.paths:
-                typer.echo(f"  {path}")
-        if strict and issues:
-            typer.echo("Strict mode: resolve the listed inputs before processing.")
-            raise typer.Exit(2)
-        if not pairs:
-            typer.echo("No unambiguous episode pairs to process.")
-            raise typer.Exit(2)
-        if dry_run:
-            typer.echo("Dry run complete. No media or output files were written.")
-            raise typer.Exit(1 if issues else 0)
+        _preview_selection(pairs, issues, getattr(discovery, "notes", []),
+                           preparation="disabled" if no_prep else language + " / stereo as needed",
+                           strict=strict, dry_run=dry_run)
 
         from hearalong_companion_engine.hardware import detect_hardware, plan_resources
-        from hearalong_companion_engine.batch.runner import atomic_json, run_season
+        from hearalong_companion_engine.batch.runner import run_season
 
         hardware = detect_hardware(device=device)
         pairs, tasks, probe_issues = _probe_tasks(pairs, analysis_sr)
@@ -193,28 +234,9 @@ def season(
         result = run_season(pairs, config=config, jobs=resources.jobs,
                             threads_per_job=resources.threads_per_job, state_dir=work,
                             resume=resume, overwrite=overwrite, prepare=not no_prep)
-        summary_path = work / "season-summary.json"
-        from hearalong_companion_engine.media.output import validate_output_path
-        protected = [path for pair in pairs for path in (pair.video_path, pair.ad_path, pair.output_path)]
-        validate_output_path(summary_path, protected)
-        summary = {
-            "hardware": asdict(hardware), "resources": asdict(resources),
-            "pairing_notes": getattr(discovery, "notes", []), "content_check": content_records,
-            "unresolved": [asdict(issue) for issue in issues], "probe_errors": probe_issues,
-            "counts": result.counts, "batch": asdict(result),
-        }
-        atomic_json(summary_path, json.loads(json.dumps(summary, default=str)))
-        typer.echo("Season summary: " + ", ".join(f"{count} {status.replace('_', ' ')}"
-                                                for status, count in sorted(result.counts.items())))
-        _print_outcomes(result.results, typer.echo)
-        typer.echo(f"State: {result.state_path}")
-        typer.echo(f"Summary: {summary_path}")
-        if result.interrupted:
-            raise typer.Exit(130)
-        if any(result.counts.get(s, 0) for s in ("failed", "conflict", "canceled", "pending")):
-            raise typer.Exit(2)
-        if issues or probe_issues or any(result.counts.get(s, 0) for s in ("needs_review", "skipped_needs_review", "skipped_unverified")):
-            raise typer.Exit(1)
+        _season_summary(work, pairs, result, hardware=hardware, resources=resources,
+                        notes=getattr(discovery, "notes", []), content_records=content_records,
+                        issues=issues, probe_issues=probe_issues)
     except typer.Exit:
         raise
     except (OSError, ValueError, RuntimeError) as exc:

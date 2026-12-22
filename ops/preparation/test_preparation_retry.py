@@ -13,6 +13,7 @@ from preparation_retry import RETRY_DELAYS, retryable_failure
 
 os.environ["HEARALONG_PREPARATION_MAPPINGS"] = json.dumps(TEST_MAPPINGS)
 import monitor  # noqa: E402
+from test_ready_index import ready_publication  # noqa: E402
 
 
 class PreparationRetryTests(unittest.TestCase):
@@ -28,8 +29,21 @@ class PreparationRetryTests(unittest.TestCase):
             with patch.object(monitor, "STATE_PATH", target), patch.object(monitor, "STATE_MAX_BYTES", 256_000):
                 monitor.checkpoint_state({"records": records})
                 remaining = monitor.load_state()["records"]
-            self.assertNotIn("discardable", remaining)
+            self.assertEqual(remaining["discardable"], review)
+            self.assertEqual(len(remaining), 2004)
             self.assertEqual({key: remaining[key] for key in protected}, protected)
+
+    def test_large_review_queues_survive_compaction_and_restart(self):
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / "state.json"
+            rows = {f"/media/{i}.mkv": {"state": "review-required", "reviewRequired": True,
+                                        "reason": "x" * 500, "issueCode": "invalid-audio"} for i in range(5000)}
+            with patch.object(monitor, "STATE_PATH", target), patch.object(monitor, "STATE_MAX_BYTES", 1_000_000):
+                monitor.checkpoint_state({"records": rows})
+                restored = monitor.load_state()["records"]
+            self.assertEqual(len(restored), 5000)
+            self.assertTrue(all(row["reviewRequired"] and row["issueCode"] == "invalid-audio"
+                                for row in restored.values()))
 
     def test_replaced_companion_rechecks_one_generation_without_spending_an_automatic_retry(self):
         for preserved in (False, True):
@@ -38,29 +52,30 @@ class PreparationRetryTests(unittest.TestCase):
                 primary, companion, audio = root / "film.mkv", root / "alternate.mkv", root / "ready.mka"
                 for path in (primary, companion, audio):
                     path.write_bytes(b"old")
-                signature, old = monitor.pair_snapshot(primary, companion)
+                receipt, state = root / "film.hearalong.json", root / "state.json"
+                source = "/films/film.mkv"
+                original = monitor.Pair.inspect(primary, companion, receipt, source)
+                signature, old = original.signature, original.generation
+                published = ready_publication(primary, companion, audio, source)
                 replacement = root / "new.mkv"
                 replacement.write_bytes(b"new")
                 os.utime(replacement, ns=(companion.stat().st_atime_ns, companion.stat().st_mtime_ns))
                 replacement.replace(companion)
-                same_signature, proof = monitor.pair_snapshot(primary, companion)
+                current = monitor.Pair.inspect(primary, companion, receipt, source)
+                same_signature, proof = current.signature, current.generation
                 self.assertEqual(signature, same_signature)
                 self.assertNotEqual(old, proof)
-                receipt, state = root / "film.hearalong.json", root / "state.json"
-                source = "/films/film.mkv"
                 state.write_text(json.dumps({"records": {source: {"signature": signature, "preservedReady": preserved}}}))
                 review = {"sourcePath": source, "state": "review-required", "pairGeneration": old, "repairAllowed": False}
                 if preserved:
-                    receipt.write_text(json.dumps({"sourcePath": source, "state": "ready", "pairGeneration": old,
-                                                   "audioFile": audio.name}))
+                    receipt.write_text(json.dumps(published))
                     monitor.attempt_path(receipt).write_text(json.dumps(review))
                 else:
                     receipt.write_text(json.dumps(review))
 
                 def prepare(*args, force):
                     self.assertTrue(force)
-                    receipt.write_text(json.dumps({"sourcePath": source, "state": "ready", "pairGeneration": proof,
-                                                   "audioFile": audio.name}))
+                    receipt.write_text(json.dumps(ready_publication(primary, companion, audio, source)))
                     return "prepared"
 
                 with (patch.object(monitor, "STATE_PATH", state), patch.object(monitor, "OUTPUT_ROOT", root),
@@ -91,10 +106,11 @@ class PreparationRetryTests(unittest.TestCase):
             primary.touch()
             companion.touch()
             audio, receipt = root / "ready.mka", root / "film.hearalong.json"
-            audio.touch()
+            audio.write_bytes(b"published")
             source = "/films/film.mkv"
-            signature, proof = monitor.pair_snapshot(primary, companion)
-            published = {"state": "ready", "sourcePath": source, "audioFile": audio.name, "pairGeneration": proof}
+            pair = monitor.Pair.inspect(primary, companion, receipt, source)
+            signature, proof = pair.signature, pair.generation
+            published = ready_publication(primary, companion, audio, source)
             receipt.write_text(json.dumps(published), encoding="utf-8")
             attempt = monitor.attempt_path(receipt)
             attempt.write_text(json.dumps({"state": "review-required", "sourcePath": source, "localRetryEligible": True,
@@ -137,8 +153,15 @@ class PreparationRetryTests(unittest.TestCase):
                 self.assertEqual(monitor.run_cycle()["automaticRetries"], 1)
                 self.assertFalse(recorded()["actionPending"])
                 self.assertEqual(recorded()["attempts"], 2)
+                with patch.object(monitor, "discover_pairs", return_value=[]):
+                    monitor.run_cycle()
+                    self.assertFalse(recorded()["reviewRequired"])
+                    self.assertEqual(recorded()["autoRetry"]["attempts"], 2)
                 clock.return_value += 86_400
                 monitor.run_cycle()
+                self.assertTrue(recorded()["reviewRequired"])
+                self.assertEqual(recorded()["attempts"], 2)
+                self.assertFalse(recorded()["actionPending"])
                 self.assertEqual(worker.call_count, 2)
                 self.assertEqual(json.loads(receipt.read_bytes()), published)
                 self.assertTrue(audio.is_file())
@@ -149,3 +172,21 @@ class PreparationRetryTests(unittest.TestCase):
         review = {"state": "review-required", "localRetryEligible": False, "pairGeneration": generation}
         self.assertIsNone(retry_state(None, review, generation, 10))
         self.assertIsNone(retry_state(None, {**review, "localRetryEligible": True}, [["new"], ["file-b"]], 10))
+
+    def test_exhausted_budget_survives_empty_mount_and_restart_until_inputs_change(self):
+        from preparation_retry import retry_state
+        generation = [["primary"], ["companion"]]
+        exhausted = {"generation": generation, "attempts": 2, "notBefore": 10}
+        records = {"film": {"state": "review-required", "autoRetry": exhausted, "reviewRequired": True}}
+        review = {"state": "review-required", "localRetryEligible": True, "pairGeneration": generation}
+        with TemporaryDirectory() as folder, patch.object(monitor, "STATE_PATH", Path(folder, "state.json")):
+            monitor.expire_missing_records(records, set())
+            monitor.checkpoint_state({"records": records})
+            restored = monitor.load_state()["records"]["film"]
+        self.assertFalse(restored["reviewRequired"])
+        self.assertEqual(retry_state(restored, review, generation, 20), exhausted)
+        replacement = [["primary"], ["new companion"]]
+        next_review = {**review, "pairGeneration": replacement}
+        fresh = retry_state(restored, next_review, replacement, 20)
+        self.assertEqual(fresh["attempts"], 0)
+        self.assertEqual(fresh["notBefore"], 20 + RETRY_DELAYS[0])

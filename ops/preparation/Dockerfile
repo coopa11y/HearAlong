@@ -1,3 +1,5 @@
+ARG ENGINE_VERSION=0.1.0+hearalong.5
+
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS wolfi-base
 
 FROM wolfi-base AS python-runtime
@@ -15,8 +17,6 @@ RUN sh /build-ffmpeg.sh
 
 FROM python-runtime AS dependencies
 
-ARG ENGINE_VERSION=0.1.0+hearalong.4
-
 RUN apk add --no-cache py3.15-pip=26.3-r0 build-base cmake-3 flac-dev libogg-dev libvorbis-dev opus-dev git
 COPY ops/preparation/build-libsndfile.sh /build-libsndfile.sh
 RUN sh /build-libsndfile.sh
@@ -30,8 +30,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && python -m pip --python /opt/venv install --only-binary=:all: --require-hashes -r /opt/hearalong/requirements.lock -r /opt/hearalong/policy-requirements.lock \
     && python -m pip --python /opt/engine-build install --only-binary=:all: --require-hashes -r /opt/hearalong/build-requirements.lock
 
-COPY vendor/companion-engine /opt/companion-engine
+COPY vendor/companion-engine/pyproject.toml vendor/companion-engine/README.md vendor/companion-engine/LICENSE /opt/companion-engine/
+COPY vendor/companion-engine/src /opt/companion-engine/src
 COPY ops/preparation/engine-revision.txt /opt/companion-engine/ENGINE_ORIGIN_COMMIT
+ARG ENGINE_VERSION
 RUN cd /opt/companion-engine \
     && /opt/engine-build/bin/python -m hatchling build -t wheel \
     && python -m pip --python /opt/venv install --no-cache-dir --no-deps --no-index dist/*.whl \
@@ -47,7 +49,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
     --target /opt/engine-test-python -r /opt/hearalong/test-requirements.lock
 
 FROM python-runtime AS runtime
-ARG ENGINE_VERSION=0.1.0+hearalong.4
+ARG ENGINE_VERSION
 ARG VERSION=1.1.0
 
 COPY --from=dependencies /opt/venv /opt/venv
@@ -73,12 +75,14 @@ COPY ops/preparation/preparation_track.py /opt/hearalong/
 COPY packages/shared/src/language-aliases.json /opt/hearalong/
 COPY ops/preparation/preparation_config.py /opt/hearalong/
 COPY ops/preparation/preparation_mappings.py /opt/hearalong/
+COPY ops/preparation/output_budget.py /opt/hearalong/
 COPY ops/preparation/plugin_runtime.py /opt/hearalong/
 COPY packages/shared/src/plugin-policy.schema.json /opt/hearalong/
 COPY packages/shared/src/track-markers.json /opt/hearalong/
 COPY packages/shared/src/preparation-engine-revisions.json /opt/hearalong/
 COPY ops/preparation/monitor.py /opt/hearalong/monitor.py
 COPY ops/preparation/ready_index.py /opt/hearalong/
+COPY ops/preparation/preparation_plan.py /opt/hearalong/
 COPY LICENSE ATTRIBUTION.md /licenses/hearalong/
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -108,6 +112,8 @@ USER 0:0
 RUN apk add --no-cache ffmpeg-9.1=9.1-r1
 USER 1000:1000
 COPY --from=test-dependencies /opt/engine-test-python /opt/engine-test-python
+# Keep the pytest root above tests/ so its required-test policy is loaded.
+COPY vendor/companion-engine/pyproject.toml vendor/companion-engine/conftest.py /engine-checks/
 COPY vendor/companion-engine/tests /engine-checks/tests
 COPY vendor/companion-engine/tools /engine-checks/tools
 ENV PYTHONPATH=/opt/engine-test-python OPENBLAS_NUM_THREADS=2 PATH=/opt/venv/bin:/usr/bin:$PATH

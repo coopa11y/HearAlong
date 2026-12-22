@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import arr_client
 import prepare
+from test_ready_index import ready_publication
 
 
 class PreparationSecurityTests(unittest.TestCase):
@@ -24,9 +25,7 @@ class PreparationSecurityTests(unittest.TestCase):
                 "identity_check": {"status": "pass"},
                 "segments": [{"dst_start": 0, "src_start": 0, "stretch": 1}]}), encoding="utf-8")
             source = "/library/video.mkv"
-            old = {"state": "review-required", "sourcePath": source, "audioFile": audio.name, "reason": "review",
-                "sourceSha256": prepare.hash_file(video), "adSourceSha256": prepare.hash_file(companion),
-                "audioSha256": prepare.hash_file(audio)}
+            old = {**ready_publication(video, companion, audio, source), "state": "review-required", "reason": "review"}
             receipt.write_text(json.dumps(old), encoding="utf-8")
             verify = Mock()
             args = (old, (audio, report, receipt, source), (video, companion), prepare.Track(), 0.9, (90, 90), verify)
@@ -44,7 +43,7 @@ class PreparationSecurityTests(unittest.TestCase):
             promoted = json.loads(receipt.read_text())
             self.assertEqual(promoted["state"], "ready")
             proof = prepare.pair_generation(video.stat(), companion.stat())
-            self.assertEqual(prepare.matching_ready_audio(receipt, promoted, source, proof), audio)
+            self.assertEqual(prepare.matching_ready_audio(receipt, promoted, source, proof, video.stat(), 0.9), audio)
             self.assertEqual(promoted["sourceMtimeNs"], str(video.stat().st_mtime_ns))
             self.assertEqual(promoted["confidence"], 0.99)
             self.assertEqual(old["state"], "review-required")
@@ -58,8 +57,7 @@ class PreparationSecurityTests(unittest.TestCase):
                 file.write_bytes(b"fixture")
             report.write_text(json.dumps({"confidence": 0.99, "identity_check": {"status": "pass"}}))
             source = "/films/film.mkv"
-            payload = {"state": "review-required", "sourcePath": source, "sourceSha256": prepare.hash_file(video),
-                       "adSourceSha256": prepare.hash_file(companion), "audioSha256": prepare.hash_file(audio)}
+            payload = {**ready_publication(video, companion, audio, source), "state": "review-required"}
             with patch("aligned_artifacts.output_capacity"):
                 prepare.publish_generation((audio, report, receipt), (audio, report), payload, None, lambda: None,
                                            output_root=root)
@@ -72,6 +70,21 @@ class PreparationSecurityTests(unittest.TestCase):
             self.assertEqual(published["state"], "ready")
             self.assertEqual(published["audioFile"], current["audioFile"])
             self.assertEqual(published["reportFile"], current["reportFile"])
+
+    def test_failed_copy_verification_keeps_the_published_receipt_and_track(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            audio, report, receipt = root / "film.mka", root / "report.json", root / "film.hearalong.json"
+            audio.write_bytes(b"previous")
+            receipt.write_text("previous receipt")
+            report.write_text("{}")
+            with (patch("aligned_artifacts.output_capacity"),
+                  self.assertRaisesRegex(prepare.PreparationDeferred, "failed verification")):
+                prepare.publish_generation((audio, report, receipt), (audio, report), {"audioSha256": "0" * 64},
+                                           None, lambda: None, output_root=root)
+            self.assertEqual(receipt.read_text(), "previous receipt")
+            self.assertEqual(audio.read_bytes(), b"previous")
+            self.assertEqual(set(root.iterdir()), {audio, report, receipt})
 
     def test_publish_keeps_the_retry_receipt_until_generation_commits(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -94,7 +107,7 @@ class PreparationSecurityTests(unittest.TestCase):
             self.assertFalse(attempt.exists())
 
     def test_ready_skip_requires_both_current_input_generations(self):
-        for changed in (None, "primary", "companion", "legacy"):
+        for changed in (None, "primary", "companion", "legacy", "damaged", "low-confidence"):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 video, companion, audio, receipt, report = [root / name for name in
@@ -102,9 +115,13 @@ class PreparationSecurityTests(unittest.TestCase):
                 for file in (video, companion, audio):
                     file.write_bytes(b"fixture")
                 source = "/library/primary.mkv"
-                entry = {"state": "ready", "sourcePath": source, "audioFile": audio.name}
-                if changed != "legacy":
-                    entry["pairGeneration"] = prepare.pair_generation(video.stat(), companion.stat())
+                entry = ready_publication(video, companion, audio, source)
+                if changed == "legacy":
+                    del entry["pairGeneration"]
+                if changed == "damaged":
+                    audio.write_bytes(b"corrupt")
+                if changed == "low-confidence":
+                    entry["confidence"] = 0.6
                 receipt.write_text(json.dumps(entry), encoding="utf8")
                 if changed in ("primary", "companion"):
                     (video if changed == "primary" else companion).write_bytes(b"replacement generation")

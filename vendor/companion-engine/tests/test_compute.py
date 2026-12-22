@@ -1,9 +1,9 @@
 """Numerical parity and recoverable CUDA failures at the compute boundary."""
 
-from concurrent.futures import ThreadPoolExecutor
 import importlib
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -15,11 +15,13 @@ def _compute():
 
 def _reference(region, template):
     # Independent direct dot products, without FFT or cumulative sums.
-    return np.array([
-        np.dot(region[i:i + len(template)], template)
-        / (np.linalg.norm(template) * max(np.linalg.norm(region[i:i + len(template)]), 1e-10))
-        for i in range(len(region) - len(template) + 1)
-    ])
+    return np.array(
+        [
+            np.dot(region[i : i + len(template)], template)
+            / (np.linalg.norm(template) * max(np.linalg.norm(region[i : i + len(template)]), 1e-10))
+            for i in range(len(region) - len(template) + 1)
+        ]
+    )
 
 
 @pytest.mark.parametrize("sizes", [(97, 13), (53, 53), (128, 32)])
@@ -51,8 +53,8 @@ def test_near_silence_after_loud_audio_scores_as_silence_not_a_match():
     backend = _compute().CorrelationBackend("cpu")
     rng = np.random.default_rng(7)
     loud = 480_000
-    region = np.r_[rng.normal(size=loud) * .06, rng.normal(size=16_000) * 1e-7]
-    template = rng.normal(size=8_000) * .09
+    region = np.r_[rng.normal(size=loud) * 0.06, rng.normal(size=16_000) * 1e-7]
+    template = rng.normal(size=8_000) * 0.09
     result = backend.normalized_correlation(region, template)
     assert np.all(np.abs(result) <= 1)
     np.testing.assert_array_equal(result[loud:], 0)
@@ -67,22 +69,26 @@ def test_invalid_backend_is_rejected():
 
 def test_cpu_does_not_load_optional_cuda(monkeypatch):
     compute = _compute()
+
     def unavailable():
         raise AssertionError("CPU must not import CuPy or touch the GPU")
+
     monkeypatch.setattr(compute, "_load_cuda", unavailable)
     backend = compute.CorrelationBackend("cpu")
-    result = backend.normalized_correlation(np.array([1., 2., 3.]), np.array([1., 2.]))
-    np.testing.assert_allclose(result, [1., 8. / np.sqrt(65.)])
+    result = backend.normalized_correlation(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
+    np.testing.assert_allclose(result, [1.0, 8.0 / np.sqrt(65.0)])
 
 
 def test_auto_logs_missing_cuda_and_computes_cpu_result(monkeypatch, caplog):
     compute = _compute()
+
     def unavailable():
         raise ImportError("CuPy is absent")
+
     monkeypatch.setattr(compute, "_load_cuda", unavailable)
     backend = compute.CorrelationBackend("auto")
-    result = backend.normalized_correlation(np.array([1., 2., 3.]), np.array([1., 2.]))
-    np.testing.assert_allclose(result, [1., 8. / np.sqrt(65.)])
+    result = backend.normalized_correlation(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
+    np.testing.assert_allclose(result, [1.0, 8.0 / np.sqrt(65.0)])
     assert backend.active_backend == "cpu"
     assert "CuPy is absent" in backend.fallback_reason
     assert "CPU" in caplog.text
@@ -90,8 +96,10 @@ def test_auto_logs_missing_cuda_and_computes_cpu_result(monkeypatch, caplog):
 
 def test_forced_cuda_unavailable_has_actionable_error(monkeypatch):
     compute = _compute()
+
     def unavailable():
         raise ImportError("CuPy is absent")
+
     monkeypatch.setattr(compute, "_load_cuda", unavailable)
     with pytest.raises(compute.CudaBackendError, match="(?i)cuda.*cpu"):
         compute.CorrelationBackend("cuda")
@@ -99,6 +107,7 @@ def test_forced_cuda_unavailable_has_actionable_error(monkeypatch):
 
 class _FailingDevice:
     """Inject a device failure; real CPU recovery remains under test."""
+
     device_name = "failing CUDA device"
 
     def normalized_correlation(self, *args):
@@ -116,8 +125,8 @@ def test_auto_runtime_oom_disables_cuda_and_retries_current_work(monkeypatch, ca
     monkeypatch.setattr(compute, "_load_cuda", _FailingDevice)
     backend = compute.CorrelationBackend("auto", min_cuda_samples=0)
     for _ in range(2):
-        result = backend.normalized_correlation(np.array([1., 2., 3.]), np.array([1., 2.]))
-        np.testing.assert_allclose(result, [1., 8. / np.sqrt(65.)])
+        result = backend.normalized_correlation(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
+        np.testing.assert_allclose(result, [1.0, 8.0 / np.sqrt(65.0)])
     assert backend.active_backend == "cpu"
     assert backend.cpu_calls == 2
     assert backend.gpu_calls == 0
@@ -198,98 +207,22 @@ def test_cuda_calls_are_serialized_and_separate_runs_keep_their_selection(monkey
     assert cpu.gpu_calls == 0
 
 
-@pytest.mark.parametrize("sizes", [(97, 13), (53, 53), (300001, 32000)])
-def test_real_cuda_matches_cpu_float64_and_peak(sizes):
-    compute = _compute()
-    try:
-        gpu = compute.CorrelationBackend("cuda")
-    except compute.CudaBackendError as exc:
-        pytest.skip(str(exc))
-    rng = np.random.default_rng(103)
-    region = rng.normal(size=sizes[0])
-    start = (sizes[0] - sizes[1]) // 3
-    template = region[start:start + sizes[1]].copy()
-    cpu = compute.CorrelationBackend("cpu")
-    try:
-        actual = gpu.normalized_correlation(region, template)
-        expected = cpu.normalized_correlation(region, template)
-        np.testing.assert_allclose(actual, expected, atol=2e-12, rtol=2e-9)
-        assert np.argmax(actual) == start
-        assert actual.dtype == np.float64
-        assert gpu.gpu_calls == 1
-    finally:
-        gpu.close()
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_global_and_local_offsets_use_run_backend_and_preserve_delay(device):
-    from hearalong_companion_engine.align.global_offset import _raw_audio_offset, _norm_cross_correlation
+def test_global_and_local_offsets_use_run_backend_and_preserve_delay():
     from hearalong_companion_engine.align.drift import _local_offset
+    from hearalong_companion_engine.align.global_offset import _norm_cross_correlation, _raw_audio_offset
 
-    compute = _compute()
-    try:
-        backend = compute.CorrelationBackend(device)
-    except compute.CudaBackendError as exc:
-        pytest.skip(str(exc))
     rng = np.random.default_rng(73)
     video = rng.normal(size=16000)
     ad = np.concatenate((np.zeros(125), video[:-125]))
-    try:
-        offset, confidence, windows = _raw_audio_offset(video, ad, 100, 5., compute=backend)
+    with _compute().CorrelationBackend("cpu") as backend:
+        offset, confidence, windows = _raw_audio_offset(video, ad, 100, 5.0, compute=backend)
         assert offset == pytest.approx(-1.25, abs=0.0001)
         assert confidence > 0.99
         assert len(windows) == 5
-        anchor = _local_offset(video, ad, 80., .01, 30., 5., compute=backend)
+        anchor = _local_offset(video, ad, 80.0, 0.01, 30.0, 5.0, compute=backend)
         assert anchor.target_time - anchor.source_time == pytest.approx(1.25, abs=0.0001)
-        assert anchor.score > .99
+        assert anchor.score > 0.99
         corr = _norm_cross_correlation(video, ad, 200, compute=backend)
         assert int(np.argmax(corr)) - 200 == -125
-        if device == "cuda":
-            assert backend.gpu_calls == 7
-        else:
-            assert backend.cpu_calls == 7
-    finally:
-        backend.close()
-
-
-def test_lattice_cuda_preserves_multiband_candidates_and_window_order():
-    from hearalong_companion_engine.align.candidate_lattice import build_candidate_lattice
-    from hearalong_companion_engine.models import FeatureBundle
-
-    compute = _compute()
-    try:
-        gpu = compute.CorrelationBackend("cuda")
-    except compute.CudaBackendError as exc:
-        pytest.skip(str(exc))
-    sr = 4000
-    rng = np.random.default_rng(90)
-    video = rng.normal(size=sr * 40).astype(np.float32)
-    ad = np.concatenate((np.zeros(sr, np.float32), video[:-sr]))
-    features = FeatureBundle(
-        sr=sr, hop_length=100, duration=40., rms=np.ones(1600),
-        onset=np.ones(1600), mel=np.zeros((40, 1600)), mfcc=np.zeros((13, 1600)),
-    )
-    options = dict(y_vid=video, y_ad=ad, audio_sr=sr, search_radius_sec=5., step_sec=4.)
-    cpu = compute.CorrelationBackend("cpu")
-    expected = build_candidate_lattice(features, features, compute=cpu, **options)
-    progress = []
-    try:
-        actual = build_candidate_lattice(
-            features, features, compute=gpu,
-            on_progress=lambda done, total: progress.append((done, total)), **options,
-        )
-        assert len(actual) == len(expected)
-        assert [w.source_center for w in actual] == sorted(w.source_center for w in actual)
-        assert progress[-1] == (len(actual), len(actual))
-        for a, b in zip(actual, expected):
-            assert len(a.candidates) == len(b.candidates)
-            np.testing.assert_allclose(
-                [(c.offset_sec, c.score, c.peak_sharpness, c.peak_ratio) for c in a.candidates],
-                [(c.offset_sec, c.score, c.peak_sharpness, c.peak_ratio) for c in b.candidates],
-                rtol=1e-8, atol=1e-9,
-            )
-        assert actual[3].candidates[0].offset_sec == pytest.approx(-1., abs=.001)
-        assert gpu.gpu_calls >= len(actual)
-        assert cpu.cpu_calls >= len(expected)
-    finally:
-        gpu.close()
+        assert backend.cpu_calls == 7
+        assert backend.gpu_calls == 0

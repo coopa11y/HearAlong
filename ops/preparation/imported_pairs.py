@@ -20,6 +20,22 @@ def mounted_file(root, name, media_extensions):
     return None
 
 
+def handoffs(state_path):
+    # Release the SQLite read lock between batches, before doing filesystem I/O.
+    # A new or replaced handoff beyond the high-water mark waits for the next pass.
+    with closing(sqlite3.connect(state_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.execute("PRAGMA trusted_schema = OFF")
+        last = db.execute("SELECT max(rowid) FROM imported").fetchone()[0]
+        after = 0
+        while last and after < last:
+            rows = db.execute("""SELECT rowid, kind, primary_rel, companion_rel FROM imported
+                                 WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 256""", (after, last)).fetchall()
+            if not rows:
+                break
+            after = rows[-1][0]
+            yield from rows
+
+
 def imported_pairs(state_path, mappings, media_extensions):
     if not state_path or not state_path.is_file() or state_path.is_symlink():
         return []
@@ -27,15 +43,14 @@ def imported_pairs(state_path, mappings, media_extensions):
     for _, primary, _, _, companion, _, kind in mappings:
         roots[kind].append((primary, companion))
     try:
-        with closing(sqlite3.connect(state_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            db.execute("PRAGMA trusted_schema = OFF")
-            rows = db.execute("SELECT kind, primary_rel, companion_rel FROM imported LIMIT 10001").fetchall()
+        return mapped_pairs(handoffs(state_path), roots, media_extensions)
     except (OSError, sqlite3.Error):
         return []  # No handoff yet, or the controller is completing a transaction.
-    if len(rows) > 10000:
-        return []
+
+
+def mapped_pairs(rows, roots, media_extensions):
     result = []
-    for kind, primary_name, companion_name in rows:
+    for _, kind, primary_name, companion_name in rows:
         pairs = roots.get({"movie": "movie", "episode": "series"}.get(kind), [])
         if len(pairs) != 1:
             continue

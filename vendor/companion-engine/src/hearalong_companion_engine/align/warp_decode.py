@@ -102,13 +102,24 @@ def decode_warp_path(
     # offset of the nearest non-empty window.
     prepared = _prepare_lattice(lattice, offset_hint, offset_hint_fn)
 
-    N = len(prepared)  # number of time steps
-    Ks = [len(w.candidates) for w in prepared]
-
-    if all(k == 0 for k in Ks):
+    sizes = [len(w.candidates) for w in prepared]
+    if not any(sizes):
         log.warning("No candidates in any window — returning empty warp path")
         return [], 0.0
+    path_indices, total_cost = _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
+                                         drift_hint_ppm, offset_hint, offset_hint_fn)
+    points = _warp_points(prepared, path_indices, terminal_support)
+    mean_conf = float(np.mean([p.confidence for p in points])) if points else 0.0
+    log.info(
+        "Warp decoder: %d points, path cost=%.2f, mean conf=%.3f",
+        len(points), total_cost, mean_conf,
+    )
+    return points, total_cost
 
+
+def _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
+               drift_hint_ppm, offset_hint, offset_hint_fn):
+    """Use candidate pairs as the state so curvature considers two transitions."""
     # Drift expectation: offset change per second
     drift_per_sec = (drift_hint_ppm or 0.0) * 1e-6
 
@@ -123,96 +134,94 @@ def decode_warp_path(
         if hint_at[t] is not None:
             r += _HINT_WEIGHT * min(abs(cand.offset_sec - hint_at[t]), _HINT_CLAMP)
         return r
-
-    # ── Second-order Viterbi over (previous, current) candidate pairs ──
-    # The curvature term compares this transition's offset delta with the
-    # previous transition's, so the Markov state must be the candidate PAIR
-    # (k_{t-1}, k_t).  A first-order DP that stores one best delta per node
-    # merges prefixes whose deltas differ and can return a suboptimal path
-    # (verified against brute force on evidence-gap trellises).
     offsets_by_t = [[c.offset_sec for c in w.candidates] for w in prepared]
 
     # t = 0: cost per single candidate
     cost0: list[float] = []
-    for k, cand in enumerate(prepared[0].candidates):
+    for cand in prepared[0].candidates:
         local = _reward(0, cand)
         if offset_hint is not None:
             local += 0.3 * abs(cand.offset_sec - offset_hint)
         cost0.append(local)
 
-    if N == 1:
+    if len(prepared) == 1:
         best_k = int(np.argmin(cost0))
-        path_indices = [best_k]
-        total_cost = cost0[best_k]
-    else:
-        # t = 1: pair states (j at t-1, k at t); no curvature yet
-        dt = prepared[1].source_center - prepared[0].source_center
-        expected = drift_per_sec * dt
-        pair_cost: list[list[float]] = [
-            [
-                cost0[j]
-                + lambda_jump * abs((offsets_by_t[1][k] - offsets_by_t[0][j]) - expected)
-                + _reward(1, prepared[1].candidates[k])
-                for k in range(Ks[1])
-            ]
-            for j in range(Ks[0])
+        return [best_k], cost0[best_k]
+
+    # t = 1: pair states (j at t-1, k at t); no curvature yet
+    dt = prepared[1].source_center - prepared[0].source_center
+    expected = drift_per_sec * dt
+    pair_cost: list[list[float]] = [
+        [
+            cost0[j]
+            + lambda_jump * abs((offsets_by_t[1][k] - offsets_by_t[0][j]) - expected)
+            + _reward(1, prepared[1].candidates[k])
+            for k in range(sizes[1])
         ]
-        # back2[t][j][k] = best predecessor candidate i at t-2 for state (j, k)
-        back2: list[list[list[int]]] = [[[-1] * Ks[1] for _ in range(Ks[0])]]
+        for j in range(sizes[0])
+    ]
+    # back2[t][j][k] = best predecessor candidate i at t-2 for state (j, k)
+    back2: list[list[list[int]]] = [[[-1] * sizes[1] for _ in range(sizes[0])]]
 
-        for t in range(2, N):
-            K_pp, K_p, K_c = Ks[t - 2], Ks[t - 1], Ks[t]
-            dt = prepared[t].source_center - prepared[t - 1].source_center
-            expected = drift_per_sec * dt
-            off_pp, off_p, off_c = offsets_by_t[t - 2], offsets_by_t[t - 1], offsets_by_t[t]
+    for t in range(2, len(prepared)):
+        K_c = sizes[t]
+        dt = prepared[t].source_center - prepared[t - 1].source_center
+        expected = drift_per_sec * dt
+        off_pp, off_p, off_c = offsets_by_t[t - 2], offsets_by_t[t - 1], offsets_by_t[t]
+        rewards = [_reward(t, prepared[t].candidates[k]) for k in range(K_c)]
+        pair_cost, new_back = _advance(pair_cost, off_pp, off_p, off_c, expected,
+                                       rewards, lambda_jump, lambda_curve)
+        back2.append(new_back)
+    return _backtrack(pair_cost, back2, len(prepared))
 
-            new_cost = [[_INF] * K_c for _ in range(K_p)]
-            new_back = [[0] * K_c for _ in range(K_p)]
-            rewards = [_reward(t, prepared[t].candidates[k]) for k in range(K_c)]
 
-            for j in range(K_p):
-                col = pair_cost  # cost of states (i, j) is col[i][j]
-                for k in range(K_c):
-                    delta = off_c[k] - off_p[j]
-                    base = lambda_jump * abs(delta - expected) + rewards[k]
-                    best_total = _INF
-                    best_i = 0
-                    for i in range(K_pp):
-                        prev_d = off_p[j] - off_pp[i]
-                        total = col[i][j] + base + lambda_curve * abs(delta - prev_d)
-                        if total < best_total:
-                            best_total = total
-                            best_i = i
-                    new_cost[j][k] = best_total
-                    new_back[j][k] = best_i
+def _advance(pair_cost, off_pp, off_p, off_c, expected, rewards, lambda_jump, lambda_curve):
+    """Minimize each pair's cost over all the preceding candidates, preserving tie order."""
+    K_pp, K_p, K_c = len(off_pp), len(off_p), len(off_c)
+    new_cost = [[_INF] * K_c for _ in range(K_p)]
+    new_back = [[0] * K_c for _ in range(K_p)]
+    for j in range(K_p):
+        for k in range(K_c):
+            delta = off_c[k] - off_p[j]
+            base = lambda_jump * abs(delta - expected) + rewards[k]
+            best_total = _INF
+            best_i = 0
+            for i in range(K_pp):
+                prev_d = off_p[j] - off_pp[i]
+                total = pair_cost[i][j] + base + lambda_curve * abs(delta - prev_d)
+                if total < best_total:
+                    best_total = total
+                    best_i = i
+            new_cost[j][k] = best_total
+            new_back[j][k] = best_i
+    return new_cost, new_back
 
-            pair_cost = new_cost
-            back2.append(new_back)
 
-        # ── Backtrack over pair states ─────────────────────────────────
-        best_j, best_k, total_cost = 0, 0, _INF
-        for j in range(len(pair_cost)):
-            for k in range(len(pair_cost[j])):
-                if pair_cost[j][k] < total_cost:
-                    total_cost = pair_cost[j][k]
-                    best_j, best_k = j, k
+def _backtrack(pair_cost, back2, count: int) -> tuple[list[int], float]:
+    best_j, best_k, total_cost = 0, 0, _INF
+    for j in range(len(pair_cost)):
+        for k in range(len(pair_cost[j])):
+            if pair_cost[j][k] < total_cost:
+                total_cost = pair_cost[j][k]
+                best_j, best_k = j, k
 
-        path_indices = [0] * N
-        path_indices[N - 1] = best_k
-        path_indices[N - 2] = best_j
-        for t in range(N - 1, 1, -1):
-            i = back2[t - 1][path_indices[t - 1]][path_indices[t]]
-            path_indices[t - 2] = i
+    path_indices = [0] * count
+    path_indices[count - 1] = best_k
+    path_indices[count - 2] = best_j
+    for t in range(count - 1, 1, -1):
+        i = back2[t - 1][path_indices[t - 1]][path_indices[t]]
+        path_indices[t - 2] = i
+    return path_indices, total_cost
 
-    # ── Spur suppression ──────────────────────────────────────────────
+
+def _suppress_spurs(path_offsets: list[float]) -> list[bool]:
+    """Snap short excursions onto agreeing flanks and mark their low confidence."""
+    N = len(path_offsets)
     # Runs of up to _MAX_SPUR_RUN points jumping >2 s away from flanks that
     # agree with each other are evidence noise, not an edit — a real edit
     # moves the offset permanently, so its flanks cannot agree.  Flanks are
     # medians over _SPUR_FLANK points so the DP's ramp-in "shoulders" don't
     # hide the excursion.  Snap the run onto the flanks at low confidence.
-    path_offsets = [
-        prepared[t].candidates[path_indices[t]].offset_sec for t in range(N)
-    ]
     spur = [False] * N
     t = 1
     while t < N - 1:
@@ -234,7 +243,16 @@ def decode_warp_path(
     n_spurs = sum(spur)
     if n_spurs:
         log.info("Suppressed %d offset spur point(s) in the decoded path", n_spurs)
+    return spur
 
+
+def _warp_points(prepared: list[CandidateWindow], path_indices: list[int],
+                 terminal_support: list[TerminalSupport] | None) -> list[WarpPoint]:
+    N = len(prepared)
+    path_offsets = [
+        prepared[t].candidates[path_indices[t]].offset_sec for t in range(N)
+    ]
+    spur = _suppress_spurs(path_offsets)
     # ── Convert to WarpPoint list ─────────────────────────────────────
     points: list[WarpPoint] = []
     for t in range(N):
@@ -262,39 +280,11 @@ def decode_warp_path(
                                 confidence=0.8)
                       for t in (support.first_time, support.last_time))
     points.sort(key=lambda p: p.source_time)
-
-    mean_conf = float(np.mean([p.confidence for p in points])) if points else 0.0
-    log.info(
-        "Warp decoder: %d points, path cost=%.2f, mean conf=%.3f",
-        len(points), total_cost, mean_conf,
-    )
-    return points, total_cost
+    return points
 
 
-def _prepare_lattice(
-    lattice: list[CandidateWindow],
-    offset_hint: float | None,
-    offset_hint_fn: Callable[[float], float] | None = None,
-) -> list[CandidateWindow]:
-    """Inject synthetic pass-through candidates so weak spots are bypassable.
-
-    Empty windows get low-confidence candidates carrying the best offset of
-    the nearest non-empty window on *each side* (plus the fingerprint hint
-    when available), so the DP can bridge a quiet stretch coherently from
-    either end.  Windows whose only evidence is weak get the same synthetic
-    alternatives *appended*: without them, a lone spurious peak in a quiet
-    region is mandatory — the trellis contains no other route — and it drags
-    its offset across every synthetic window that follows.
-
-    Strong windows get the synthetics too when **every** strong candidate
-    contradicts the fingerprint hint by more than ``_HINT_CONTRA`` seconds:
-    repeated soundtrack content scores high at physically wrong offsets,
-    and a confidently wrong peak must never be the only route.  Windows
-    whose evidence agrees with the hint stay as-is, so genuine edits keep
-    their forced jump.
-    """
-    from hearalong_companion_engine.models import OffsetCandidate
-
+def _neighbor_offsets(lattice: list[CandidateWindow], offset_hint: float | None) -> tuple[np.ndarray, np.ndarray]:
+    """Carry the nearest observed offset forward and backward across missing windows."""
     # Find the median offset across all candidates for a fallback
     all_offsets: list[float] = []
     for w in lattice:
@@ -321,6 +311,35 @@ def _prepare_lattice(
         bwd[i] = nxt
         if lattice[i].candidates:
             nxt = lattice[i].candidates[0].offset_sec
+    return fwd, bwd
+
+
+def _prepare_lattice(
+    lattice: list[CandidateWindow],
+    offset_hint: float | None,
+    offset_hint_fn: Callable[[float], float] | None = None,
+) -> list[CandidateWindow]:
+    """Inject synthetic pass-through candidates so weak spots are bypassable.
+
+    Empty windows get low-confidence candidates carrying the best offset of
+    the nearest non-empty window on *each side* (plus the fingerprint hint
+    when available), so the DP can bridge a quiet stretch coherently from
+    either end.  Windows whose only evidence is weak get the same synthetic
+    alternatives *appended*: without them, a lone spurious peak in a quiet
+    region is mandatory — the trellis contains no other route — and it drags
+    its offset across every synthetic window that follows.
+
+    Strong windows get the synthetics too when **every** strong candidate
+    contradicts the fingerprint hint by more than ``_HINT_CONTRA`` seconds:
+    repeated soundtrack content scores high at physically wrong offsets,
+    and a confidently wrong peak must never be the only route.  Windows
+    whose evidence agrees with the hint stay as-is, so genuine edits keep
+    their forced jump.
+    """
+    from hearalong_companion_engine.models import OffsetCandidate
+
+    n = len(lattice)
+    fwd, bwd = _neighbor_offsets(lattice, offset_hint)
 
     # Local consensus for the no-fingerprint case: median best offset over a
     # one-sided neighbourhood each way (excluding self, wide enough that a

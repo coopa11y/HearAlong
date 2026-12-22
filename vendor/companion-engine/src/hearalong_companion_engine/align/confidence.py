@@ -94,7 +94,14 @@ def compute_confidence(
     confidence = float(np.mean(factors)) if factors else 0.0
     confidence = max(0.0, min(1.0, confidence))
 
-    # Extra heuristic warnings
+    warnings.extend(_timing_warnings(anchors, segments))
+    log.info("Confidence: %.3f  (%d warnings)", confidence, len(warnings))
+    return confidence, warnings
+
+
+def _timing_warnings(anchors: list[Anchor], segments: list[SegmentMap]) -> list[str]:
+    """Report stretches and discontinuities without modifying the score."""
+    warnings: list[str] = []
     if segments:
         stretches = [abs(s.stretch - 1.0) for s in segments]
         if max(stretches) > 0.005:
@@ -120,9 +127,7 @@ def compute_confidence(
                 "Detected %d timing discontinuit%s in anchor offsets",
                 len(jumps), "y" if len(jumps) == 1 else "ies",
             )
-
-    log.info("Confidence: %.3f  (%d warnings)", confidence, len(warnings))
-    return confidence, warnings
+    return warnings
 
 
 def _warp_confidence(

@@ -287,6 +287,65 @@ def _stop_process_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=5)
 
 
+def _episode_workspace(job: _Job, progress: dict) -> tuple[Path, Path]:
+    """Only resume an episode directory directly beneath the configured work root."""
+    local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
+    configured_root = os.environ.get("HEARALONG_PREPARATION_WORK_DIR")
+    work_root = (Path(os.path.expandvars(configured_root)).expanduser() if configured_root else
+                 (Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine") / "episodes")
+    work_root = work_root.resolve()
+    work_root.mkdir(parents=True, exist_ok=True)
+    previous_work = Path(progress.get("work_path", "")).resolve()
+    if (job.resume and same_processing_identity(progress.get("fingerprint"), job.fingerprint) and previous_work.parent == work_root
+            and previous_work.name.startswith("episode-") and previous_work.is_dir()):
+        work_path = previous_work
+    else:
+        work_path = Path(tempfile.mkdtemp(prefix="episode-", dir=work_root))
+    return work_root, work_path
+
+
+def _worker_environment(work_path: Path, threads: int) -> dict[str, str]:
+    env = os.environ.copy()
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        env[name] = str(work_path)
+    env["HEARALONG_PREPARATION_STAGING_DIR"] = str(work_path / "publication")
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                 "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
+        env[name] = str(max(1, threads // 2))
+    env["HEARALONG_PREPARATION_THREADS"] = str(threads)
+    source_root = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = source_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
+def _record_worker_result(job: _Job, returncode: int) -> None:
+    """Validate the worker's attempt, exit status and artifacts before accepting it."""
+    result = job.result
+    try:
+        payload = json.loads(job.result_path.read_text(encoding="utf-8"))
+        if payload.get("attempt_id") != job.attempt_id:
+            raise ValueError("Worker result belongs to a previous attempt")
+        status = payload["status"]
+        if status not in {*_SUCCESS, "failed"}:
+            raise ValueError(f"Unknown worker status: {status}")
+        if status in _SUCCESS:
+            if returncode != (0 if status == "completed" else 1):
+                raise ValueError(f"Worker exited with code {returncode} after reporting {status}")
+            if _signature(result.report_path)["size"] == 0:
+                raise ValueError("Worker output or report is empty")
+            if status == "completed" and not commit_matches(result.commit_path, job.fingerprint, verify_hash=False):
+                raise ValueError("Worker has no valid hash-bound publication commit")
+            if status == "needs_review" and not Path(payload.get("retained_local_path", "")).is_file():
+                raise ValueError("Review output was not retained locally")
+        result.status = status
+        result.error = payload.get("error")
+        result.retained_local_path = payload.get("retained_local_path")
+        result.phase = payload.get("phase", "pending")
+    except (OSError, ValueError, KeyError) as exc:
+        result.status = "failed"
+        result.error = f"Worker exited with code {returncode} without a valid result: {exc}. See {result.log_path}"
+
+
 def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepare: bool, canceled: Event) -> EpisodeResult:
     result = job.result
     started = time.monotonic()
@@ -306,18 +365,7 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
                 result.status = "conflict"
                 result.error = "Output already exists without a matching completion receipt; use --overwrite to replace it."
                 return result
-            local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-            configured_root = os.environ.get("HEARALONG_PREPARATION_WORK_DIR")
-            work_root = (Path(os.path.expandvars(configured_root)).expanduser() if configured_root else
-                         (Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine") / "episodes")
-            work_root = work_root.resolve()
-            work_root.mkdir(parents=True, exist_ok=True)
-            previous_work = Path(progress.get("work_path", "")).resolve()
-            if (job.resume and same_processing_identity(progress.get("fingerprint"), job.fingerprint) and previous_work.parent == work_root
-                    and previous_work.name.startswith("episode-") and previous_work.is_dir()):
-                work_path = previous_work
-            else:
-                work_path = Path(tempfile.mkdtemp(prefix="episode-", dir=work_root))
+            work_root, work_path = _episode_workspace(job, progress)
             spec = {
                 "attempt_id": job.attempt_id, "label": result.label,
                 "video_path": result.video_path, "ad_path": result.ad_path,
@@ -329,16 +377,7 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
                 "resume": job.resume,
             }
             atomic_json(job.spec_path, spec)
-            env = os.environ.copy()
-            for name in ("TEMP", "TMP", "TMPDIR"):
-                env[name] = str(work_path)
-            env["HEARALONG_PREPARATION_STAGING_DIR"] = str(work_path / "publication")
-            for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-                         "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
-                env[name] = str(max(1, threads // 2))
-            env["HEARALONG_PREPARATION_THREADS"] = str(threads)
-            source_root = str(Path(__file__).resolve().parents[2])
-            env["PYTHONPATH"] = source_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env = _worker_environment(work_path, threads)
             options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
             with Path(result.log_path).open("wb") as log_file:
                 proc = subprocess.Popen(
@@ -366,29 +405,7 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
             if canceled.is_set():
                 result.status = "canceled"
                 return result
-            try:
-                payload = json.loads(job.result_path.read_text(encoding="utf-8"))
-                if payload.get("attempt_id") != job.attempt_id:
-                    raise ValueError("Worker result belongs to a previous attempt")
-                status = payload["status"]
-                if status not in {*_SUCCESS, "failed"}:
-                    raise ValueError(f"Unknown worker status: {status}")
-                if status in _SUCCESS:
-                    if returncode != (0 if status == "completed" else 1):
-                        raise ValueError(f"Worker exited with code {returncode} after reporting {status}")
-                    if _signature(result.report_path)["size"] == 0:
-                        raise ValueError("Worker output or report is empty")
-                    if status == "completed" and not commit_matches(result.commit_path, job.fingerprint, verify_hash=False):
-                        raise ValueError("Worker has no valid hash-bound publication commit")
-                    if status == "needs_review" and not Path(payload.get("retained_local_path", "")).is_file():
-                        raise ValueError("Review output was not retained locally")
-                result.status = status
-                result.error = payload.get("error")
-                result.retained_local_path = payload.get("retained_local_path")
-                result.phase = payload.get("phase", "pending")
-            except (OSError, ValueError, KeyError) as exc:
-                result.status = "failed"
-                result.error = f"Worker exited with code {returncode} without a valid result: {exc}. See {result.log_path}"
+            _record_worker_result(job, returncode)
     except BatchStateError as exc:
         result.status, result.error = "conflict", str(exc)
     except Exception as exc:
@@ -414,6 +431,86 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
     return result
 
 
+def _validate_season_paths(pairs: list, state_dir: Path, state_path: Path) -> list[str]:
+    protected = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path, pair.output_path)]
+    input_paths = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path)]
+    labels = [pair.key.label for pair in pairs]
+    if len(set(labels)) != len(labels) or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or label in {".", ".."} for label in labels):
+        raise ValueError("Episode labels must be unique and safe filenames")
+    outputs = [_canonical(pair.output_path) for pair in pairs]
+    if len(set(outputs)) != len(outputs):
+        raise ValueError("Two episodes cannot publish to the same output path")
+    for target in (state_path, state_dir / "run.lock"):
+        validate_output_path(target, protected)
+    for pair in pairs:
+        validate_output_path(pair.output_path, input_paths)
+        for suffix in (".job.json", ".result.json", ".report.json", ".qc.json", ".commit.json", ".progress.json", ".log"):
+            validate_output_path(state_dir / "episodes" / f"{pair.key.label}{suffix}", protected)
+    return labels
+
+
+def _load_or_create_state(state_path: Path) -> dict:
+    if state_path.exists():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if state.get("schema_version") != 1 or not isinstance(state.get("episodes"), dict):
+                raise ValueError("Unrecognized state schema")
+        except (OSError, ValueError) as exc:
+            raise BatchStateError(f"Cannot read season state {state_path}: {exc}") from exc
+    else:
+        state = {"schema_version": 1, "episodes": {}}
+        atomic_json(state_path, state)
+    return state
+
+
+def _run_queue(scheduled_jobs: dict[str, _Job], *, jobs: int, worker_config: dict, threads_per_job: int,
+               overwrite: bool, prepare: bool, checkpoint: Callable, emit: Callable) -> bool:
+    """Run in discovery order. Keep all jobs available for interrupted checkpoint repair."""
+    pending = deque(scheduled_jobs.values())
+    canceled = Event()
+    interrupted = False
+    with ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="hearalong_companion_engine-episode") as pool:
+        active = {}
+        try:
+            while pending or active:
+                while pending and len(active) < jobs:
+                    job = pending.popleft()
+                    job.result.status = "running"
+                    checkpoint(job, job.result)
+                    emit("start", job.result)
+                    future = pool.submit(_run_worker, job, config=worker_config, threads=threads_per_job,
+                                         overwrite=overwrite, prepare=prepare, canceled=canceled)
+                    active[future] = job
+                done, _ = wait(active, timeout=0.2, return_when=FIRST_COMPLETED)
+                for future in done:
+                    job = active.pop(future)
+                    result = future.result()
+                    checkpoint(job, result)
+                    emit("done", result)
+        except BaseException as exc:
+            canceled.set()
+            interrupted = isinstance(exc, KeyboardInterrupt)
+            for future, job in active.items():
+                try:
+                    future.result()
+                except Exception:
+                    pass
+                if job.result.status not in _SUCCESS:
+                    job.result.status = "canceled"
+                checkpoint(job, job.result)
+                emit("done", job.result)
+            # An interruption can land between the running checkpoint and
+            # pool submission; no episode may remain recorded as running.
+            for job in scheduled_jobs.values():
+                if job.result.status == "running":
+                    job.result.status = "canceled"
+                    checkpoint(job, job.result)
+                    emit("done", job.result)
+            if not interrupted:
+                raise
+    return interrupted
+
+
 def run_season(
     pairs: Iterable,
     *,
@@ -437,20 +534,7 @@ def run_season(
     pairs = list(pairs)
     state_dir = Path(state_dir).expanduser().resolve()
     state_path = state_dir / "state.json"
-    protected = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path, pair.output_path)]
-    input_paths = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path)]
-    labels = [pair.key.label for pair in pairs]
-    if len(set(labels)) != len(labels) or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or label in {".", ".."} for label in labels):
-        raise ValueError("Episode labels must be unique and safe filenames")
-    outputs = [_canonical(pair.output_path) for pair in pairs]
-    if len(set(outputs)) != len(outputs):
-        raise ValueError("Two episodes cannot publish to the same output path")
-    for target in (state_path, state_dir / "run.lock"):
-        validate_output_path(target, protected)
-    for pair in pairs:
-        validate_output_path(pair.output_path, input_paths)
-        for suffix in (".job.json", ".result.json", ".report.json", ".qc.json", ".commit.json", ".progress.json", ".log"):
-            validate_output_path(state_dir / "episodes" / f"{pair.key.label}{suffix}", protected)
+    labels = _validate_season_paths(pairs, state_dir, state_path)
     state_dir.mkdir(parents=True, exist_ok=True)
 
     def emit(event: str, result: EpisodeResult) -> None:
@@ -468,16 +552,7 @@ def run_season(
             log.info("%s", message)
 
     with _exclusive_lock(state_dir / "run.lock", "Season state"):
-        if state_path.exists():
-            try:
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-                if state.get("schema_version") != 1 or not isinstance(state.get("episodes"), dict):
-                    raise ValueError("Unrecognized state schema")
-            except (OSError, ValueError) as exc:
-                raise BatchStateError(f"Cannot read season state {state_path}: {exc}") from exc
-        else:
-            state = {"schema_version": 1, "episodes": {}}
-            atomic_json(state_path, state)
+        state = _load_or_create_state(state_path)
         worker_config = config.model_dump(mode="json")
         if "threads" in type(config).model_fields:
             worker_config["threads"] = threads_per_job
@@ -487,7 +562,6 @@ def run_season(
                           if k not in {"threads", "device"} and not (k in _LATER_SETTINGS and v is None)}
         results: dict[str, EpisodeResult] = {}
         scheduled_jobs: dict[str, _Job] = {}
-        pending: deque[_Job] = deque()
 
         def checkpoint(job: _Job, result: EpisodeResult) -> None:
             previous = state["episodes"].get(result.label, {})
@@ -573,49 +647,10 @@ def run_season(
                 checkpoint(job, result)
                 emit("done", result)
                 continue
-            pending.append(job)
             scheduled_jobs[label] = job
             checkpoint(job, result)
 
-        canceled = Event()
-        interrupted = False
-        with ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="hearalong_companion_engine-episode") as pool:
-            active = {}
-            try:
-                while pending or active:
-                    while pending and len(active) < jobs:
-                        job = pending.popleft()
-                        job.result.status = "running"
-                        checkpoint(job, job.result)
-                        emit("start", job.result)
-                        future = pool.submit(_run_worker, job, config=worker_config, threads=threads_per_job,
-                                             overwrite=overwrite, prepare=prepare, canceled=canceled)
-                        active[future] = job
-                    done, _ = wait(active, timeout=0.2, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        job = active.pop(future)
-                        result = future.result()
-                        checkpoint(job, result)
-                        emit("done", result)
-            except BaseException as exc:
-                canceled.set()
-                interrupted = isinstance(exc, KeyboardInterrupt)
-                for future, job in active.items():
-                    try:
-                        future.result()
-                    except Exception:
-                        pass
-                    if job.result.status not in _SUCCESS:
-                        job.result.status = "canceled"
-                    checkpoint(job, job.result)
-                    emit("done", job.result)
-                # An interruption can land between the running checkpoint and
-                # pool submission; no episode may remain recorded as running.
-                for job in scheduled_jobs.values():
-                    if job.result.status == "running":
-                        job.result.status = "canceled"
-                        checkpoint(job, job.result)
-                        emit("done", job.result)
-                if not interrupted:
-                    raise
+        interrupted = _run_queue(scheduled_jobs, jobs=jobs, worker_config=worker_config,
+                                 threads_per_job=threads_per_job, overwrite=overwrite, prepare=prepare,
+                                 checkpoint=checkpoint, emit=emit)
         return BatchReport([results[label] for label in labels], str(state_path), interrupted)

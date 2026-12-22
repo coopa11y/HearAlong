@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Prepare companion audio or observe pending companion imports; never repair Arr media."""
 
 from __future__ import annotations
@@ -7,22 +6,35 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
-import re
 import sqlite3
-import stat
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from job_staging import cleanup_abandoned_jobs
-from prepare import ENDING_POLICY_PATH, MAPPINGS, OUTPUT_ROOT, WORK_ROOT, PreparationError, atomic_json, attempt_path, discover_pairs, matching_ready_audio, output_paths, pair_generation, prepare_pair, ready_audio_path
-from ending_policy import ending_rule, receipt_rule
-from path_safety import safe_unlink
-from preparation_retry import reserve_retry, retry_fields, retry_pending, retry_state
-from preparation_config import minimum_confidence as configured_minimum_confidence, preparation_setting
+from output_budget import OutputBudget, StorageHold, writer_batch
 from plugin_runtime import plugin_enabled, plugin_heartbeat
+from preparation_config import minimum_confidence as configured_minimum_confidence
+from preparation_config import preparation_setting
+from preparation_mappings import mapping_error
+from preparation_plan import Pair, Plan, plan_pair
+from preparation_retry import RetryBatch, read_retry_requests, reserve_retry, retry_fields
 from preparation_track import read_preparation_policy
-from ready_index import read_bounded_receipt as receipt_state, recover_ready_sources
-
+from prepare import (
+    ENDING_POLICY_PATH,
+    MAPPINGS,
+    OUTPUT_ROOT,
+    WORK_ROOT,
+    PreparationError,
+    atomic_json,
+    attempt_path,
+    discover_pairs,
+    output_paths,
+    pair_generation,
+    prepare_pair,
+)
+from ready_index import read_bounded_receipt as receipt_state
+from ready_index import recover_ready_sources, verified_ready_audio
 
 STATE_PATH = Path(os.environ.get("HEARALONG_MONITOR_STATE", "/state/remediation.json"))
 CONTROL_PATH = Path(preparation_setting("CONTROL_PATH", "/control"))
@@ -31,46 +43,57 @@ MAX_PREPARATIONS = max(1, int(os.environ.get("HEARALONG_MAX_PREPARATIONS_PER_CYC
 CONFIG_PATH = Path(os.environ.get("HEARALONG_WORKER_POLICY_FILE", "/worker-policy/policy.json"))
 STATE_SCHEMA_VERSION = 1
 STATE_MAX_BYTES = 8 * 1024 * 1024
+MAX_STORAGE_HOLDS = 8192
+
+
+class MonitorStateError(RuntimeError):
+    """A damaged or incompatible checkpoint must never reset progress."""
+
 
 def load_state() -> dict[str, object]:
     try:
         if STATE_PATH.is_symlink():
-            raise RuntimeError("Refusing to load linked remediation state.")
+            raise MonitorStateError("Refusing to load linked remediation state.")
         with STATE_PATH.open("rb") as handle:
             payload = handle.read(STATE_MAX_BYTES + 1)
         if len(payload) > STATE_MAX_BYTES:
-            raise RuntimeError("Remediation state exceeds its safety limit; the monitor stopped.")
+            raise MonitorStateError("Remediation state exceeds its safety limit; the monitor stopped.")
         value = json.loads(payload)
         if not isinstance(value, dict):
-            raise RuntimeError("Invalid remediation state; the monitor stopped.")
+            raise MonitorStateError("Invalid remediation state; the monitor stopped.")
         version = value.get("schemaVersion", STATE_SCHEMA_VERSION)
         if version != STATE_SCHEMA_VERSION:
-            raise RuntimeError(f"Unsupported remediation state schema {version}; the monitor stopped.")
+            raise MonitorStateError(f"Unsupported remediation state schema {version}; the monitor stopped.")
         value["schemaVersion"] = STATE_SCHEMA_VERSION
         return value
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
-        raise RuntimeError("Unreadable remediation state; the monitor stopped.") from error
+        raise MonitorStateError("Unreadable remediation state; the monitor stopped.") from error
 
 
-def pair_snapshot(video: Path, companion_source: Path) -> tuple[str, list[list[str]]]:
-    primary, companion = video.stat(), companion_source.stat()
-    # Keep the durable signature format; both checks refer to the same metadata snapshot.
-    signature = json.dumps([str(video.resolve()), primary.st_size, primary.st_mtime_ns,
-                            str(companion_source.resolve()), companion.st_size, companion.st_mtime_ns], separators=(",", ":"))
-    return signature, pair_generation(primary, companion)
+def ready_receipt_sources(minimum_confidence: float = 0.9, invalid=None) -> set[str]:
+    return recover_ready_sources(OUTPUT_ROOT, MAPPINGS, minimum_confidence, invalid)
 
 
-def ready_receipt_sources(minimum_confidence: float = 0.9) -> set[str]:
-    return recover_ready_sources(OUTPUT_ROOT, MAPPINGS, minimum_confidence)
-
-
-def rebuild_ready_index(state: dict, minimum_confidence: float) -> int:
-    sources = ready_receipt_sources(minimum_confidence)
+def rebuild_ready_index(state: dict, minimum_confidence: float, discovered: set[str] | None = None) -> int:
+    invalid: set[str] = set()
+    sources = ready_receipt_sources(minimum_confidence, invalid)
+    if discovered is not None:
+        # A damaged publication may have outlived its companion. It still
+        # needs attention, but cannot be retried until the pair returns.
+        records = state["records"]
+        for source in invalid - sources:
+            code = "invalid-audio" if source in discovered else "missing-input"
+            records[source] = {
+                **records.get(source, {}),
+                "issueCode": code,
+                "state": "review-required",
+                "reviewRequired": True,
+            }
     signatures = state.setdefault("readySignatures", {})
     if not isinstance(signatures, dict):
-        raise RuntimeError("Invalid readiness state section.")
+        raise MonitorStateError("Invalid readiness state section.")
     for key in signatures.keys() - sources:
         signatures.pop(key)
     # A retired companion can still have a usable prepared track, but it
@@ -83,52 +106,31 @@ def issue_id(source_path: str) -> str:
     return hashlib.sha256(source_path.encode()).hexdigest()
 
 
-def retry_requests() -> dict[str, list[tuple[Path, str | None]]]:
-    requests: dict[str, list[tuple[Path, str | None]]] = {}
-    if CONTROL_PATH.is_symlink() or not CONTROL_PATH.is_dir():
-        return requests
-    with os.scandir(CONTROL_PATH) as entries:
-        checked = 0
-        for index, entry in enumerate(entries):
-            if index >= 1024 or checked >= 256:
-                break
-            modern = re.fullmatch(r"retry-([a-f0-9]{64})\.json", entry.name)
-            legacy = re.fullmatch(r"\d+-[a-f0-9-]{36}\.json", entry.name)
-            if not (modern or legacy) or not entry.is_file(follow_symlinks=False):
-                continue
-            checked += 1
-            try:
-                descriptor = os.open(entry.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-                with os.fdopen(descriptor, "rb") as handle:
-                    info = os.fstat(handle.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_size > 512:
-                        continue
-                    payload = handle.read(513)
-                if len(payload) > 512:
-                    continue
-                value = json.loads(payload)
-                issue = value.get("issueId") if isinstance(value, dict) and value.get("action") == "retry" else None
-                if isinstance(issue, str) and re.fullmatch(r"[a-f0-9]{64}", issue) and (not modern or modern[1] == issue):
-                    revision = value.get("revision")
-                    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", revision):
-                        revision = None
-                    requests.setdefault(issue, []).append((Path(entry.path), revision))
-            except (OSError, ValueError):
-                continue
-    return requests
+def retry_requests():
+    return read_retry_requests(CONTROL_PATH)
 
 
 def new_counts() -> dict[str, int]:
     return {
-        "pairs": 0, "prepared": 0, "review": 0, "searches": 0, "errors": 0, "preparationQueued": 0,
+        "pairs": 0,
+        "prepared": 0,
+        "review": 0,
+        "searches": 0,
+        "errors": 0,
+        "preparationQueued": 0,
     }
 
 
 def disposable_review(record: object) -> bool:
     # Forgetting a reservation would re-open its automatic retry budget.
-    return (isinstance(record, dict) and record.get("state") == "review-required"
-            and "autoRetry" not in record and not record.get("actionPending")
-            and not record.get("preservedReady") and not record.get("retainWithoutPair"))
+    return (
+        isinstance(record, dict)
+        and record.get("state") == "review-required"
+        and "autoRetry" not in record
+        and not record.get("actionPending")
+        and not record.get("preservedReady")
+        and not record.get("retainWithoutPair")
+    )
 
 
 def checkpoint_state(state: dict[str, object], *, heartbeat: bool = True) -> None:
@@ -136,23 +138,26 @@ def checkpoint_state(state: dict[str, object], *, heartbeat: bool = True) -> Non
         state["lastCycle"] = int(time.time())
     state["schemaVersion"] = STATE_SCHEMA_VERSION
     if len(json.dumps(state, indent=2).encode("utf-8")) + 1 > STATE_MAX_BYTES:
-        # Terminal display history and rebuildable readiness are disposable;
-        # unfinished action and retirement transactions are not.
-        for key, keep in (("readySignatures", 10000), ("records", 2000)):
-            section = state.get(key)
-            if not isinstance(section, dict):
-                continue
-            terminal = [name for name, value in section.items() if key == "readySignatures" or disposable_review(value)]
-            for name in terminal[:-keep]:
-                section.pop(name, None)
+        # Rebuildable details may be discarded, never the actionable rows.
+        # Compact in place: the running cycle retains references to these maps.
+        signatures = state.get("readySignatures")
+        if isinstance(signatures, dict):
+            signatures.clear()
+        records = state.get("records")
+        if isinstance(records, dict):
+            for value in records.values():
+                if disposable_review(value):
+                    for key in ("reason", "confidence", "signature", "preservedReady"):
+                        value.pop(key, None)
         if len(json.dumps(state, indent=2).encode("utf-8")) + 1 > STATE_MAX_BYTES:
-            raise RuntimeError("State cannot be compacted safely; the previous readable checkpoint was retained.")
+            raise MonitorStateError("State cannot be compacted safely; the previous readable checkpoint was retained.")
     atomic_json(STATE_PATH, state)
 
 
 def preparation_confidence() -> float:
     policy = read_preparation_policy(CONFIG_PATH)
     return policy[0] if policy else configured_minimum_confidence()
+
 
 class PolicyPermissionError(PermissionError):
     pass
@@ -166,7 +171,9 @@ def check_policy_permissions() -> None:
         except FileNotFoundError:
             continue
         except PermissionError as error:
-            raise PolicyPermissionError("Preparation policy is unreadable: check the policy volume and shared group 1000.") from error
+            raise PolicyPermissionError(
+                "Preparation policy is unreadable: check the policy volume and shared group 1000."
+            ) from error
 
 
 def monitor_roles() -> tuple[bool, bool]:
@@ -179,34 +186,59 @@ def monitor_roles() -> tuple[bool, bool]:
     return controller, preparation
 
 
-def run_cycle(dry_run: bool = False) -> dict[str, int]:
+def run_cycle(dry_run: bool = False, *, serviced: bool = False) -> dict[str, int]:
     controller, preparation = monitor_roles()
     if (controller or preparation) and not plugin_enabled("arr" if controller else "preparation"):
         return {"disabled": 1}
     if not controller:
         check_policy_permissions()
-    # A legacy unsplit invocation is also read-only: old policy files cannot
-    # authorize local overlay changes, even though the API rejects Arr writes.
+    if mismatch := mapping_error(MAPPINGS, CONFIG_PATH):
+        if not dry_run:
+            state = load_state()
+            state["mappingError"] = mismatch
+            checkpoint_state(state)
+        print(
+            json.dumps({"error": f"Preparation mapping mismatch: {mismatch}. Check HEARALONG_PREPARATION_MAPPINGS."}),
+            flush=True,
+        )
+        return {"mappingBlocked": 1}
+    # A legacy unsplit invocation cannot authorize controller changes.
     counts = monitor_cycle(dry_run, controller, preparation)
     if controller and not plugin_enabled("arr"):
         return counts
-    if controller and not dry_run:
+    if controller and not dry_run and not serviced:
         from arr_settings import process_settings
+
         process_settings(STATE_PATH.parent)
     if controller and not dry_run and os.environ.get("HEARALONG_COMPANION_SEARCH") == "1" and plugin_enabled("arr"):
         from companion_search import JOURNAL_PATH, MANIFEST_PATH, load_manifest, resume_pending
+
         if JOURNAL_PATH.is_file():
-            counts.update({f"import_{key}": value for key, value in
-                           resume_pending(load_manifest(MANIFEST_PATH), JOURNAL_PATH).items()})
+            counts.update(
+                {
+                    f"import_{key}": value
+                    for key, value in resume_pending(load_manifest(MANIFEST_PATH), JOURNAL_PATH).items()
+                }
+            )
     if controller and not dry_run and plugin_enabled("arr"):
         from arr_inventory import inventory_options, publish_connections, run_inventory
         from ui_search_requests import tick
 
         publish_connections(STATE_PATH.parent)
-        tick(receipt_state)
+        if not serviced:
+            tick(receipt_state)
+        from arr_sync import run_sync
+
+        run_sync(STATE_PATH.parent)
         ongoing, backfill = inventory_options()
         if (ongoing or backfill) and plugin_enabled("arr"):
-            counts.update(run_inventory(ongoing=ongoing, backfill=backfill))
+            counts.update(
+                run_inventory(
+                    ongoing=ongoing,
+                    backfill=backfill,
+                    authorized=lambda: plugin_enabled("arr") and inventory_options() == (ongoing, backfill),
+                )
+            )
         if os.environ.get("HEARALONG_MANAGE_LIBRARY_LINKS") == "1" and plugin_enabled("arr"):
             from library_links import run_library_links
 
@@ -215,197 +247,256 @@ def run_cycle(dry_run: bool = False) -> dict[str, int]:
 
 
 def scheduled_pairs(pairs: list[tuple[Path, Path]], cursor: object, limit: int):
-    start = next((index for index, pair in enumerate(pairs) if str(pair[0]).casefold() > cursor), 0) if isinstance(cursor, str) else 0
+    start = (
+        next((index for index, pair in enumerate(pairs) if str(pair[0]).casefold() > cursor), 0)
+        if isinstance(cursor, str)
+        else 0
+    )
     for index in range(min(limit, len(pairs))):
         yield pairs[(start + index) % len(pairs)]
 
 
-def stale_review_generation(review: dict | None, proof: list[list[str]]) -> bool:
-    # Replacing a file can leave its path, size and mtime unchanged. The review
-    # belongs to the recorded pair, independently of permission to repair it.
-    if not review:
+def run_preparation(pair: Pair, plan: Plan, cycle: Cycle, now: int) -> bool:
+    cycle.remaining -= 1
+    cycle.state["preparationCursor"] = str(pair.video).casefold()
+    if plan.reservation:
+        # Commit before launching the expensive job so a restart cannot
+        # spend the same automatic attempt twice.
+        previous = cycle.records[pair.source]
+        previous["autoRetry"] = reserve_retry(plan.reservation, now)
+        checkpoint_state(cycle.state)
+        cycle.counts["automaticRetries"] += 1
+    try:
+        result = prepare_pair(pair.video, pair.companion, cycle.confidence, force=plan.action == "force")
+        if result in {"prepared", "promoted-ready"}:
+            cycle.counts["prepared"] += 1
+        return True
+    except StorageHold:
+        if plan.reservation:
+            cycle.records[pair.source]["autoRetry"] = plan.reservation
+            cycle.counts["automaticRetries"] -= 1
+        raise
+    except PreparationError, OSError:
+        cycle.counts["errors"] += 1
         return False
-    recorded = review.get("pairGeneration")
-    return recorded != proof and (isinstance(recorded, list) or review.get("repairAllowed") is True)
 
 
-def pair_action(*, controller: bool, ready: bool, review: bool, stale_review: bool,
-                preserved: bool, changed: bool, requested: bool, auto_due: bool,
-                can_prepare: bool) -> str:
-    """Decide only. The coordinator owns reservations, checkpoints and writes."""
-    if controller:
-        return "queued" if stale_review or not (ready or review) else "observe"
-    needed = ((changed and not preserved) or requested or auto_due
-              or not (ready or review or preserved))
-    if not needed:
-        return "observe"
-    if not can_prepare:
-        return "queued"
-    return "force" if changed or requested or auto_due else "prepare"
+def record_review(cycle: Cycle, pair: Pair, review: dict, preserved: bool, attempted_at: int | None):
+    previous = cycle.records.get(pair.source)
+    if attempted_at is None and isinstance(previous, dict):
+        attempted_at = previous.get("lastAttempt")
+    cycle.records[pair.source] = {
+        "signature": pair.signature,
+        "reason": review.get("reason") or "Audio rendering needs review.",
+        "confidence": review.get("confidence"),
+        "preservedReady": preserved,
+        "state": "review-required",
+        "reviewRequired": True,
+        **({"issueCode": "invalid-audio"} if review.get("state") == "ready" else {}),
+        **({"lastAttempt": attempted_at} if attempted_at is not None else {}),
+        **({"lastError": "Temporary audio preparation failure."} if review.get("localRetryEligible") is True else {}),
+        **retry_fields(previous, review, cycle.automatic, int(time.time())),
+    }
+    cycle.counts["review"] += 1
+
+
+def record_outcome(cycle: Cycle, pair: Pair, current, playable, *, failed: bool, attempted_at: int | None) -> str:
+    proof = pair.generation
+    if attempted_at is not None:
+        # A job can run for minutes. Never acknowledge the pre-job snapshot.
+        try:
+            primary = pair.video.stat()
+            proof = pair_generation(primary, pair.companion.stat())
+        except OSError:
+            cycle.counts["errors"] += 1
+            return "needs-review"
+        current = receipt_state(pair.receipt)
+        playable = verified_ready_audio(pair.receipt, current, pair.source, primary, cycle.confidence)
+    if not failed and playable and current.get("pairGeneration") == proof:
+        cycle.records.pop(pair.source, None)
+        cycle.signatures[pair.source] = pair.signature
+        return "verified"
+
+    preserved = bool(failed and playable)
+    if preserved:
+        current = receipt_state(attempt_path(pair.receipt))
+    if current and current.get("sourcePath") == pair.source and current.get("state") in ("review-required", "ready"):
+        record_review(cycle, pair, current, preserved, attempted_at)
+    elif failed:
+        # A failed write can leave no readable review receipt. Keep the
+        # reservation and expose the failure instead of silently clearing it.
+        previous = cycle.records.get(pair.source) or {}
+        cycle.records[pair.source] = {
+            **previous,
+            "state": "review-required",
+            "reviewRequired": True,
+            "actionPending": False,
+            "lastError": "Preparation did not publish a result.",
+        }
+        cycle.counts["review"] += 1
+    return "needs-review"
+
+
+@dataclass
+class Cycle:
+    state: dict
+    counts: dict
+    records: dict
+    signatures: dict
+    retries: RetryBatch
+    confidence: float
+    automatic: bool
+    controller: bool
+    dry_run: bool
+    remaining: int
+    budget: OutputBudget | None = None
+    stale_holds: set[str] = field(default_factory=set)
+
+    def storage_held(self, key: str) -> bool:
+        if not self.budget:
+            return False
+        holds = self.state.get("storageHolds", {})
+        required = holds.get(key, 0)
+        if not required and len(holds) >= MAX_STORAGE_HOLDS:
+            # Never drop a known reservation and start rendering it repeatedly.
+            # Continue checking existing holds so new work resumes when space returns.
+            self.budget.blocked = (
+                "byte-limit"
+                if self.budget.limit - self.budget.used < self.budget.status()["freeBytes"] - self.budget.reserve
+                else "free-space"
+            )
+            return True
+        if type(required) is int and required > 0:
+            free = self.budget.status()["freeBytes"]
+            if reason := self.budget.reason(required, free):
+                self.budget.blocked = reason
+                return True
+        holds.pop(key, None)
+        return False
+
+    def process(self, pair: Pair):
+        now = int(time.time())
+        requests = self.retries.claim(issue_id(pair.source))
+        current = receipt_state(pair.receipt)
+        plan = plan_pair(
+            pair,
+            current,
+            self.records.get(pair.source),
+            self.signatures.get(pair.source),
+            controller=self.controller,
+            minimum_confidence=self.confidence,
+            ending_path=ENDING_POLICY_PATH,
+            requested=bool(requests),
+            auto_available=self.automatic and not self.counts["automaticRetries"],
+            can_prepare=self.remaining > 0 and not self.dry_run,
+            now=now,
+        )
+        key = issue_id(json.dumps([pair.source, pair.generation])) if self.stale_holds else None
+        if key and plan.action != "observe":
+            self.stale_holds.discard(key)
+        if plan.action == "queued":
+            self.counts["preparationQueued"] += 1
+            return
+        attempted = plan.action in {"prepare", "force"}
+        if attempted:
+            key = key or issue_id(json.dumps([pair.source, pair.generation]))
+            if self.storage_held(key):
+                self.counts["preparationQueued"] += 1
+                return
+            try:
+                failed = not run_preparation(pair, plan, self, now)
+            except StorageHold as hold:
+                if self.budget:
+                    self.budget.blocked = hold.code
+                    # Remember the exact size only when this render was too large.
+                    # A replacement pair gets its own key and may fit immediately.
+                    if hold.required > 512:
+                        self.state.setdefault("storageHolds", {})[key] = hold.required
+                self.counts["preparationQueued"] += 1
+                return  # Don't acknowledge a manual retry or replace prior evidence.
+        else:
+            failed = plan.preserved
+        outcome = record_outcome(
+            self, pair, current, plan.last_good, failed=failed, attempted_at=now if attempted else None
+        )
+        if attempted:
+            self.retries.finish(requests, outcome)
+
+    def save(self):
+        if not self.dry_run:
+            if self.budget:
+                self.state["storage"] = self.budget.status()
+            checkpoint_state(self.state)
+            self.retries.acknowledge()
+
+
+def start_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> Cycle:
+    state = load_state()
+    state.pop("healthError", None)
+    state.pop("mappingError", None)
+    records = state.setdefault("records", {})
+    signatures = state.setdefault("readySignatures", {})
+    outcomes = state.setdefault("retryOutcomes", {})
+    if not all(isinstance(section, dict) for section in (records, signatures, outcomes)):
+        raise MonitorStateError("Invalid preparation state sections.")
+    counts = new_counts()
+    counts["automaticRetries"] = 0
+    counts["stagingCleaned"] = 0 if dry_run or controller else cleanup_abandoned_jobs(WORK_ROOT)
+    retries = RetryBatch({} if dry_run or controller else retry_requests(), outcomes)
+    automatic = prepare_only and not controller and os.environ.get("HEARALONG_AUTO_RETRY_PREPARATION") == "1"
+    confidence = preparation_confidence() if prepare_only else 0.9
+    if not controller and not dry_run and "readyCount" not in state:
+        rebuild_ready_index(state, confidence)
+        checkpoint_state(state)
+    return Cycle(
+        state, counts, records, signatures, retries, confidence, automatic, controller, dry_run, MAX_PREPARATIONS
+    )
 
 
 def monitor_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> dict[str, int]:
-    state = load_state()
-    state.pop("healthError", None)
-    records = state.setdefault("records", {})
-    ready_signatures = state.setdefault("readySignatures", {})
-    retry_outcomes = state.setdefault("retryOutcomes", {})
-    if not isinstance(records, dict) or not isinstance(ready_signatures, dict) or not isinstance(retry_outcomes, dict):
-        raise RuntimeError("Invalid preparation state sections.")
-    counts = new_counts()
-    counts["stagingCleaned"] = 0 if dry_run or controller else cleanup_abandoned_jobs(WORK_ROOT)
-    pending_retries = {} if dry_run or controller else retry_requests()
-    handled_retries = []
+    if controller or dry_run or not OUTPUT_ROOT.is_dir():
+        return process_cycle(start_cycle(dry_run, controller, prepare_only), prepare_only)
+    with writer_batch(OUTPUT_ROOT) as budget:
+        cycle = start_cycle(dry_run, controller, prepare_only)
+        cycle.budget = budget
+        holds = cycle.state.get("storageHolds", {})
+        if not isinstance(holds, dict) or not all(type(value) is int and value > 0 for value in holds.values()):
+            raise MonitorStateError("Invalid prepared-audio capacity reservations.")
+        cycle.stale_holds = set(holds)
+        return process_cycle(cycle, prepare_only)
 
-    def finish_retries(requests, outcome: str) -> None:
-        for filename, revision in requests:
-            handled_retries.append(filename)
-            if revision is not None and revision not in retry_outcomes:
-                retry_outcomes[revision] = outcome
-        for revision in list(retry_outcomes)[:-512]:
-            retry_outcomes.pop(revision, None)
-    discovered_sources: set[str] = set()
-    preparations_left = MAX_PREPARATIONS
-    auto_retry_enabled = prepare_only and not controller and os.environ.get("HEARALONG_AUTO_RETRY_PREPARATION") == "1"
-    auto_retry_remaining = int(auto_retry_enabled)
-    counts["automaticRetries"] = 0
-    minimum_confidence = preparation_confidence() if prepare_only else 0.9
-    if not controller and not dry_run and "readyCount" not in state:
-        rebuild_ready_index(state, minimum_confidence)
-        checkpoint_state(state)
+
+def process_cycle(cycle: Cycle, prepare_only: bool) -> dict[str, int]:
+    controller = cycle.controller
+    discovered: set[str] = set()
     pairs = discover_pairs()
-    cursor = state.get("controllerCursor" if controller else "preparationCursor")
-    for video, companion_source in scheduled_pairs(pairs, cursor, 256 if controller else len(pairs)):
+    cursor = cycle.state.get("controllerCursor" if controller else "preparationCursor")
+    for video, companion in scheduled_pairs(pairs, cursor, 256 if controller else len(pairs)):
         if (controller or prepare_only) and not plugin_enabled("arr" if controller else "preparation"):
-            if not dry_run:
-                checkpoint_state(state)
-                for filename in handled_retries:
-                    safe_unlink(filename)
-            return counts
+            cycle.save()
+            return cycle.counts
         if controller:
-            state["controllerCursor"] = str(video).casefold()
-        counts["pairs"] += 1
-        _, receipt_path, _, source_path = output_paths(video)
-        discovered_sources.add(source_path)
-        current = receipt_state(receipt_path)
+            cycle.state["controllerCursor"] = str(video).casefold()
+        cycle.counts["pairs"] += 1
         try:
-            pair_signature, proof = pair_snapshot(video, companion_source)
+            _, receipt, _, source = output_paths(video)
+            discovered.add(source)
+            pair = Pair.inspect(video, companion, receipt, source)
         except OSError:
-            counts["errors"] += 1
+            cycle.counts["errors"] += 1
             continue
-        previous = records.get(source_path)
-        known_ready = matching_ready_audio(receipt_path, current, source_path, proof)
-        known_review = current and current.get("sourcePath") == source_path and current.get("state") == "review-required"
-        policy_changed = False
-        if known_review:
-            try:
-                configured_rule = ending_rule(ENDING_POLICY_PATH, source_path)
-                policy_changed = configured_rule is not None and configured_rule != receipt_rule(current)
-            except (OSError, ValueError):
-                pass  # A bad optional setting must not trigger a forced retry.
-        stale_review = bool(known_review and stale_review_generation(current, proof))
-        changed = (known_ready and source_path in ready_signatures and ready_signatures[source_path] != pair_signature
-                   or known_review and isinstance(previous, dict) and previous.get("signature") != pair_signature
-                   or policy_changed or stale_review)
-        request_files = pending_retries.pop(issue_id(source_path), [])
-        handled_retries.extend(filename for filename, revision in request_files if revision in retry_outcomes)
-        request_files = [(filename, revision) for filename, revision in request_files if revision not in retry_outcomes]
-        attempted_preparation = False
-        attempted_retry = False
-        last_good = bool(current and current.get("sourcePath") == source_path and ready_audio_path(receipt_path, current)
-                         and isinstance(current.get("pairGeneration"), list) and current["pairGeneration"][:1] == proof[:1])
-        previous_attempt = (last_good and isinstance(previous, dict) and previous.get("signature") == pair_signature
-                            and previous.get("preservedReady") is True)
-        failure_receipt = receipt_state(attempt_path(receipt_path)) if previous_attempt else current if known_review else None
-        if failure_receipt and failure_receipt.get("sourcePath") != source_path:
-            failure_receipt = None
-        if previous_attempt and stale_review_generation(failure_receipt, proof):
-            previous_attempt = False
-            changed = True
-        now = int(time.time())
-        automatic = retry_state(previous, failure_receipt, proof, now) if auto_retry_enabled else None
-        auto_due = (not request_files and not changed and retry_pending(automatic)
-                    and automatic["notBefore"] <= now)
-        failed = bool(previous_attempt)
-        action = pair_action(controller=controller, ready=bool(known_ready), review=bool(known_review),
-                             stale_review=stale_review, preserved=previous_attempt, changed=bool(changed),
-                             requested=bool(request_files), auto_due=bool(auto_due and auto_retry_remaining),
-                             can_prepare=preparations_left > 0 and not dry_run)
-        if action == "queued":
-            counts["preparationQueued"] += 1
-            continue
-        if action in {"prepare", "force"}:
-            preparations_left -= 1
-            state["preparationCursor"] = str(video).casefold()
-            if auto_due and auto_retry_remaining:
-                # Consume the attempt before any expensive work. Restarting cannot
-                # run the same reservation twice, even after abrupt interruption.
-                records[source_path] = {**(previous or {}), "autoRetry": reserve_retry(automatic, now)}
-                checkpoint_state(state)
-                auto_retry_remaining -= 1
-                counts["automaticRetries"] += 1
-            try:
-                attempted_preparation = True
-                result = prepare_pair(video, companion_source, minimum_confidence, force=action == "force")
-                if result in {"prepared", "promoted-ready"}:
-                    counts["prepared"] += 1
-            except (PreparationError, OSError):
-                counts["errors"] += 1
-                failed = True
-            else:
-                failed = False
-            attempted_retry = bool(request_files)
-
-        current = receipt_state(receipt_path)
-        preserved_ready = bool(failed and last_good and ready_audio_path(receipt_path, current))
-        if preserved_ready:
-            current = receipt_state(attempt_path(receipt_path))
-        try:
-            final_proof = pair_generation(video.stat(), companion_source.stat())
-        except OSError:
-            counts["errors"] += 1
-            if attempted_retry:
-                finish_retries(request_files, "needs-review")
-            continue
-        if not failed and matching_ready_audio(receipt_path, current, source_path, final_proof):
-            if attempted_retry:
-                finish_retries(request_files, "verified")
-            records.pop(source_path, None)
-            ready_signatures[source_path] = pair_signature
-            continue
-        if not current or current.get("sourcePath") != source_path or current.get("state") != "review-required":
-            if attempted_retry:
-                finish_retries(request_files, "needs-review")
-            records.pop(source_path, None)
-            continue
-
-        records[source_path] = {
-            "signature": pair_signature,
-            "reason": current.get("reason") or "Audio rendering needs review.",
-            "confidence": current.get("confidence"),
-            "preservedReady": preserved_ready,
-            "state": "review-required",
-            "reviewRequired": True,
-            **({"lastAttempt": now} if attempted_preparation else (
-                {"lastAttempt": previous["lastAttempt"]} if isinstance(previous, dict) and "lastAttempt" in previous else {})),
-            **({"lastError": "Temporary audio preparation failure."} if current.get("localRetryEligible") is True else {}),
-            **retry_fields(records.get(source_path), current, auto_retry_enabled, int(time.time())),
-        }
-        if attempted_retry:
-            finish_retries(request_files, "needs-review")
-        counts["review"] += 1
+        cycle.process(pair)
 
     if not controller or len(pairs) <= 256:
-        expire_missing_records(records, discovered_sources)
+        expire_missing_records(cycle.records, discovered)
     if not controller:
-        counts["ready"] = rebuild_ready_index(state, minimum_confidence)
-    for requests in pending_retries.values():
-        finish_retries(requests, "source-unavailable")
-    if not dry_run:
-        checkpoint_state(state)
-    for request_file in handled_retries:
-        safe_unlink(request_file)
-    return counts
+        # Prune only after a complete scan, never when the plugin pauses midway.
+        for key in cycle.stale_holds:
+            cycle.state["storageHolds"].pop(key, None)
+        cycle.counts["ready"] = rebuild_ready_index(cycle.state, cycle.confidence, discovered)
+    cycle.retries.finish_missing()
+    cycle.save()
+    return cycle.counts
 
 
 def expire_missing_records(records: dict[str, object], discovered_sources: set[str]) -> None:
@@ -415,6 +506,11 @@ def expire_missing_records(records: dict[str, object], discovered_sources: set[s
         # Keep historical action records for inspection, but never replay them.
         if isinstance(record, dict) and record.get("retainWithoutPair") is True:
             continue
+        # A missing mount is not a new generation. Hide stale work while
+        # absent, but preserve retry reservations and last-good attempts.
+        if isinstance(record, dict) and ("autoRetry" in record or record.get("preservedReady")):
+            record.update(reviewRequired=False, actionPending=False)
+            continue
         records.pop(source_path, None)
 
 
@@ -422,8 +518,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--rebuild-ready-index", action="store_true",
-                        help="Recount prepared tracks without preparing media or processing pending jobs.")
+    parser.add_argument(
+        "--rebuild-ready-index",
+        action="store_true",
+        help="Recount prepared tracks without preparing media or processing pending jobs.",
+    )
     args = parser.parse_args()
     if args.rebuild_ready_index:
         if os.environ.get("HEARALONG_CONTROLLER_ONLY") == "1":
@@ -445,6 +544,16 @@ def main() -> int:
 
 
 def monitor_loop(args, capability: str) -> int:
+    if capability == "arr" and not (args.once or args.dry_run):
+        from controller_service import serve
+
+        return serve(
+            STATE_PATH.parent,
+            INTERVAL,
+            lambda: run_cycle(serviced=True),
+            receipt_state,
+            lambda: mapping_error(MAPPINGS, CONFIG_PATH) is None,
+        )
     while True:
         enabled_before = plugin_enabled(capability)
         try:
@@ -457,37 +566,22 @@ def monitor_loop(args, capability: str) -> int:
                 checkpoint_state(state, heartbeat=False)
             if args.once:
                 return 1
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
             print(json.dumps({"error": str(error)}), flush=True)
             if args.once:
                 return 1
         if args.once:
             return 0
-        settings_loop = capability == "arr" and bool(os.environ.get("HEARALONG_ARR_SETTINGS_DIR")) and not args.dry_run
         managed = bool(os.environ.get("HEARALONG_PLUGIN_POLICY_PATH"))
-        if not settings_loop and not managed:
+        if not managed:
             time.sleep(INTERVAL)
             continue
 
         deadline = time.monotonic() + INTERVAL
         while (remaining := deadline - time.monotonic()) > 0:
             time.sleep(min(5, remaining))
-            enabled_now = plugin_enabled(capability)
-            if enabled_now != enabled_before:
+            if plugin_enabled(capability) != enabled_before:
                 break
-            if not enabled_now or not settings_loop:
-                continue
-            try:
-                from arr_inventory import publish_connections
-                from arr_settings import process_settings
-                from ui_search_requests import tick
-
-                if process_settings(STATE_PATH.parent):
-                    publish_connections(STATE_PATH.parent)
-                if plugin_enabled("arr"):
-                    tick(receipt_state)
-            except (OSError, RuntimeError, ValueError, sqlite3.Error):
-                print(json.dumps({"error": "Arr connection or search requests could not be processed."}), flush=True)
 
 
 if __name__ == "__main__":
