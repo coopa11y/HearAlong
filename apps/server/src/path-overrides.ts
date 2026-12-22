@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { CompanionAudioPathMapping, MediaPathMapping, PathOverride } from "@hearalong/shared";
 
-type Override<T> = { status: PathOverride; mappings: T[] };
+type Override<T> = { status: PathOverride; mappings: T[]; issue?: string };
 
 // Never use a partial override or silently fall back to a different saved root.
 // The decoder still checks readability and containment on the actual file.
@@ -20,8 +20,14 @@ function override<T>(name: string, parse: (row: Record<string, unknown>) => T, v
       const mappings = rows.map(parse);
       validate(mappings);
       return (cached = { status: "managed", mappings });
-    } catch {
-      return (cached = { status: "invalid", mappings: [] });
+    } catch (error) {
+      const issue =
+        error instanceof DuplicateRoot
+          ? error.advice
+          : error instanceof SyntaxError
+            ? "Provide a JSON array."
+            : error instanceof Error && error.message;
+      return (cached = { status: "invalid", mappings: [], issue: issue || "Provide up to 128 valid folder pairs." });
     }
   };
 }
@@ -37,9 +43,22 @@ export function directory(raw: unknown): string {
   return normalized === paths.parse(normalized).root ? normalized : normalized.replace(/[/\\]$/, "");
 }
 
+class DuplicateRoot extends Error {
+  readonly advice: string;
+
+  constructor(label: string, first: number, second: number) {
+    super(`Each ${label} must be unique. Remove the duplicate folder mapping.`);
+    this.advice = `Rows ${first} and ${second} use the same ${label}. Keep one canonical mapping or mount each alias at a different folder.`;
+  }
+}
+
 function unique(roots: string[], label: string) {
-  if (new Set(roots).size !== roots.length)
-    throw new Error(`Each ${label} must be unique. Remove the duplicate folder mapping.`);
+  const seen = new Map<string, number>();
+  for (const [index, root] of roots.entries()) {
+    const previous = seen.get(root);
+    if (previous !== undefined) throw new DuplicateRoot(label, previous + 1, index + 1);
+    seen.set(root, index);
+  }
 }
 
 export function validatePrimaryRoots(rows: MediaPathMapping[]) {
