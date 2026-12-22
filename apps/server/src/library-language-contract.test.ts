@@ -4,7 +4,9 @@ import { languageBase } from "@hearalong/shared";
 import { expect, it } from "vitest";
 import { LibraryQueries } from "./library-query.js";
 
-const cases = JSON.parse(readFileSync(new URL("../../../ops/preparation/language_contract_cases.json", import.meta.url), "utf8")) as string[][];
+const cases = JSON.parse(
+  readFileSync(new URL("../../../ops/preparation/language_contract_cases.json", import.meta.url), "utf8"),
+) as string[][];
 it.each(cases)("normalizes %s to %s across the app and worker", (input, expected) => {
   expect(languageBase(input)).toBe(expected);
 });
@@ -19,10 +21,20 @@ it("matches legacy stored language tags without rescanning, while keeping both f
     const write = database.prepare("INSERT INTO library_items VALUES (?, ?, NULL, NULL, NULL, 'movie', ?, ?)");
     const primary = JSON.stringify([{ language: "wel" }]);
     write.run("match", "Matches", primary, JSON.stringify([{ language: "ice", audioDescription: true }]));
-    write.run("not-match", "Does not match", primary, JSON.stringify([
-      { language: "ice", audioDescription: false }, { language: "eng", audioDescription: true },
-    ]));
-    const page = new LibraryQueries(database).page<{ id: string }>({ primaryLanguage: "cy", companion: "isl", trackType: "description" });
+    write.run(
+      "not-match",
+      "Does not match",
+      primary,
+      JSON.stringify([
+        { language: "ice", audioDescription: false },
+        { language: "eng", audioDescription: true },
+      ]),
+    );
+    const page = new LibraryQueries(database).page<{ id: string }>({
+      primaryLanguage: "cy",
+      companion: "isl",
+      trackType: "description",
+    });
     expect(page.rows.map(row => row.id)).toEqual(["match"]);
     expect(page.total).toBe(1);
     expect(page.primaryLanguages).toEqual([{ value: "cy", label: "Welsh" }]);
@@ -36,10 +48,20 @@ it("matches legacy stored language tags without rescanning, while keeping both f
 it("distinguishes script and regional tags but accepts a language-wide filter", () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE TABLE library_items(id TEXT, title TEXT, series_name TEXT, season_number INTEGER, episode_number INTEGER, media_type TEXT, primary_tracks TEXT, companion_tracks TEXT)");
+    db.exec(
+      "CREATE TABLE library_items(id TEXT, title TEXT, series_name TEXT, season_number INTEGER, episode_number INTEGER, media_type TEXT, primary_tracks TEXT, companion_tracks TEXT)",
+    );
     const write = db.prepare("INSERT INTO library_items VALUES(?, ?, NULL, NULL, NULL, 'movie', ?, ?)");
-    for (const [id, primary, companion] of [["simplified", "chi_Hans", "zh-Hans"], ["traditional", "zh-Hant", "zho_hant"]]) {
-      write.run(id!, id!, JSON.stringify([{ language: primary }]), JSON.stringify([{ language: companion, audioDescription: true }]));
+    for (const [id, primary, companion] of [
+      ["simplified", "chi_Hans", "zh-Hans"],
+      ["traditional", "zh-Hant", "zho_hant"],
+    ]) {
+      write.run(
+        id!,
+        id!,
+        JSON.stringify([{ language: primary }]),
+        JSON.stringify([{ language: companion, audioDescription: true }]),
+      );
     }
     const queries = new LibraryQueries(db);
     const ids = (primaryLanguage: string, companion: string) =>
@@ -49,7 +71,10 @@ it("distinguishes script and regional tags but accepts a language-wide filter", 
     expect(ids("zh-Hant", "zh-Hans")).toEqual([]);
     expect(ids("zho", "chi")).toEqual(["simplified", "traditional"]);
     expect(queries.page({ primaryLanguage: "zh" }).primaryLanguages).toEqual([
-      { value: "zh-hans", label: "Simplified Chinese" }, { value: "zh-hant", label: "Traditional Chinese" },
+      { value: "zh-hans", label: "Simplified Chinese" },
+      { value: "zh-hant", label: "Traditional Chinese" },
     ]);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });

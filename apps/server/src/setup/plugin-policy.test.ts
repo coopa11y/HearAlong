@@ -25,10 +25,18 @@ describe("managed plugin lifecycle", () => {
   });
 
   async function pulse(role: "prep" | "arr", fields: Record<string, unknown> = {}) {
-    return writeFile(join(root, role, "plugin-heartbeat.json"), JSON.stringify({
-      version: 1, capability: role === "prep" ? "preparation" : role, id: `test.${role}`, timestamp: Date.now(),
-      policyMode: "managed", installationId: (await readPluginPolicy(policy))?.installationId, ...fields,
-    }));
+    return writeFile(
+      join(root, role, "plugin-heartbeat.json"),
+      JSON.stringify({
+        version: 1,
+        capability: role === "prep" ? "preparation" : role,
+        id: `test.${role}`,
+        timestamp: Date.now(),
+        policyMode: "managed",
+        installationId: (await readPluginPolicy(policy))?.installationId,
+        ...fields,
+      }),
+    );
   }
 
   it("rejects missing, incompatible and offline plugins before any write", async () => {
@@ -59,9 +67,16 @@ describe("managed plugin lifecycle", () => {
     await pulse("prep", { timestamp: Date.now() - 30_000 });
     expect(await pluginActionError("preparation")).toMatch(/not connected/);
     await setPluginEnabled("preparation", false, () => {});
-    expect(JSON.parse(await readFile(policy, "utf8"))).toMatchObject({ version: 1, enabled: { preparation: false, arr: true } });
+    expect(JSON.parse(await readFile(policy, "utf8"))).toMatchObject({
+      version: 1,
+      enabled: { preparation: false, arr: true },
+    });
     expect(await pluginActionError("arr")).toBeNull();
-    await expect(setPluginEnabled("arr", false, () => { throw new Error("Owner access changed"); })).rejects.toThrow("Owner access changed");
+    await expect(
+      setPluginEnabled("arr", false, () => {
+        throw new Error("Owner access changed");
+      }),
+    ).rejects.toThrow("Owner access changed");
     expect(await pluginActionError("arr")).toBeNull();
   });
 
@@ -93,7 +108,10 @@ describe("managed plugin lifecycle", () => {
     await writeFile(policy, JSON.stringify({ version: 1, enabled: { preparation: false, arr: true } }));
     await initializePluginPolicy();
     const installed = await readPluginPolicy(policy);
-    expect(installed).toMatchObject({ installationId: expect.stringMatching(/^[0-9a-f]{32}$/), enabled: { preparation: false, arr: true } });
+    expect(installed).toMatchObject({
+      installationId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      enabled: { preparation: false, arr: true },
+    });
     await pulse("prep", { installationId: "a".repeat(32) });
     expect((await readPluginSettings()).plugins[0]?.connection).toBe("incompatible");
     await expect(setPluginEnabled("preparation", true, () => {})).rejects.toThrow(/compatible/);

@@ -8,11 +8,23 @@ const sources = [
   { Id: "b", Path: "/media/edition-b.mkv", RunTimeTicks: 150_000, MediaStreams: [{ Index: 4, Type: "Audio" }] },
 ];
 const full = { Id: "movie", Path: sources[0]!.Path, RunTimeTicks: 100_000, MediaSources: sources };
-const session: EmbySession = { Id: "session", UserId: "watcher", NowPlayingItem: full, PlayState: { MediaSourceId: "b" } };
+const session: EmbySession = {
+  Id: "session",
+  UserId: "watcher",
+  NowPlayingItem: full,
+  PlayState: { MediaSourceId: "b" },
+};
 
 describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => {
-  const connection: EmbyConnection = { provider, url: "https://media.example", apiKey: "fixture",
-    profileId: "default-profile", source: "test", grantSource: "test", serverId: "" };
+  const connection: EmbyConnection = {
+    provider,
+    url: "https://media.example",
+    apiKey: "fixture",
+    profileId: "default-profile",
+    source: "test",
+    grantSource: "test",
+    serverId: "",
+  };
   afterEach(() => vi.unstubAllGlobals());
 
   it("binds opaque track selections to one server and edition, not the position or selected track", async () => {
@@ -23,7 +35,10 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
     const later = { ...session, PlayState: { ...session.PlayState, PositionTicks: 99_000, AudioStreamIndex: 2 } };
     expect(playbackTarget(connection, later, edition)).toBe(key);
     const noSourceId = { ...session, PlayState: {} };
-    const original = await playbackEdition({ ...noSourceId, NowPlayingItem: { ...full, MediaSources: [sources[0]!] } }, connection);
+    const original = await playbackEdition(
+      { ...noSourceId, NowPlayingItem: { ...full, MediaSources: [sources[0]!] } },
+      connection,
+    );
     expect(playbackTarget(connection, noSourceId, original)).not.toBe(playbackTarget(connection, noSourceId, edition));
   });
 
@@ -31,7 +46,9 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     expect(await playbackEdition(session, connection, true)).toMatchObject({
-      mediaPath: sources[1]!.Path, durationTicks: 150_000, streams: [{ Index: 4 }],
+      mediaPath: sources[1]!.Path,
+      durationTicks: 150_000,
+      streams: [{ Index: 4 }],
     });
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -51,7 +68,10 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
     const item = { ...full, MediaSources: [sources[0]!] };
     const original = { ...session, PlayState: {}, NowPlayingItem: item };
     const target = playbackTarget(connection, original, await playbackEdition(original, connection, true));
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(item)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(item)),
+    );
     const replacement = { ...original, NowPlayingItem: { Id: item.Id, Path: "/media/other.mkv" } };
     expect(await sameReceiverEdition(connection, replacement, target, true)).toBe(false);
   });
@@ -68,12 +88,25 @@ describe.each(["emby", "jellyfin"] as const)("%s playback edition", provider => 
   });
 
   it("rejects unknown or ambiguous editions but accepts a single no-ID source", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(full)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(full)),
+    );
     expect(await playbackEdition({ ...session, PlayState: { MediaSourceId: "missing" } }, connection)).toBeNull();
     expect(await playbackEdition({ ...session, PlayState: {} }, connection)).toBeNull();
     const { Path, RunTimeTicks, MediaStreams } = sources[1]!;
-    const legacy = { ...session, PlayState: {}, NowPlayingItem: { ...full, MediaSources: [{ Path, RunTimeTicks, MediaStreams }] } };
+    const legacy = {
+      ...session,
+      PlayState: {},
+      NowPlayingItem: { ...full, MediaSources: [{ Path, RunTimeTicks, MediaStreams }] },
+    };
     expect((await playbackEdition(legacy, connection))?.mediaPath).toBe(sources[1]!.Path);
-    expect(await playbackEdition({ ...session, UserId: "", NowPlayingItem: { ...full, MediaSources: [sources[0]!] } }, connection, true)).toBeNull();
+    expect(
+      await playbackEdition(
+        { ...session, UserId: "", NowPlayingItem: { ...full, MediaSources: [sources[0]!] } },
+        connection,
+        true,
+      ),
+    ).toBeNull();
   });
 });

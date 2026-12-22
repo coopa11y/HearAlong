@@ -10,7 +10,14 @@ it("backfills old catalogs without changing scoped pages or facets, and rolls ed
     const insert = db.prepare("INSERT INTO library_items VALUES(?,?,?,NULL,NULL,NULL,?,?,?)");
     const audio = (language: string, audioDescription = false) => ({ language, audioDescription });
     const add = (id: string, language: string, tracks: ReturnType<typeof audio>[], type = "movie") =>
-      insert.run(id, type, id, JSON.stringify([audio(language)]), JSON.stringify(tracks), tracks.length ? "ready" : "missing");
+      insert.run(
+        id,
+        type,
+        id,
+        JSON.stringify([audio(language)]),
+        JSON.stringify(tracks),
+        tracks.length ? "ready" : "missing",
+      );
     add("movie", "eng", [audio("spa-MX"), audio("spa", true)]);
     add("episode", "en-US", [audio("es-MX", true)], "episode");
     add("unshared", "en-US", [audio("swe")]);
@@ -28,7 +35,9 @@ it("backfills old catalogs without changing scoped pages or facets, and rolls ed
     const indexed = new LibraryQueries(db);
     expect(profiles.map(profile => filters.map(filter => indexed.page(filter, profile)))).toEqual(baseline);
     expect(indexed.page(filters[0]!, scope([])).total).toBe(0);
-    expect(indexed.page(filters[0]!, profiles[0]).companionLanguages.map(language => language.value)).not.toContain("sv");
+    expect(indexed.page(filters[0]!, profiles[0]).companionLanguages.map(language => language.value)).not.toContain(
+      "sv",
+    );
     db.exec("BEGIN IMMEDIATE");
     db.prepare("UPDATE library_items SET companion_tracks=? WHERE id='movie'").run(JSON.stringify([audio("es", true)]));
     db.exec("DELETE FROM library_items WHERE id='episode'; ROLLBACK;");
@@ -40,5 +49,7 @@ it("backfills old catalogs without changing scoped pages or facets, and rolls ed
     expect(indexed.page(filters[0]!, profiles[0]).total).toBe(0);
     expect(db.prepare("SELECT count(*) n FROM library_track_lookup WHERE item_id='episode'").get()?.n).toBe(0);
     expect(new LibraryQueries(db, true).page(filters[0]!, profiles[0]).total).toBe(0);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });

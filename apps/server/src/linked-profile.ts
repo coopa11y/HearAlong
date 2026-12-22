@@ -7,7 +7,9 @@ interface ProviderProfile {
 
 export class DisabledProfileError extends Error {
   constructor(provider: MediaProvider) {
-    super(`Your linked ${mediaProviderName(provider)} profile is disabled. Ask an administrator to re-enable it or link another profile.`);
+    super(
+      `Your linked ${mediaProviderName(provider)} profile is disabled. Ask an administrator to re-enable it or link another profile.`,
+    );
   }
 }
 

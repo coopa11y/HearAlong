@@ -9,12 +9,14 @@ const root = (value: string) => path.posix.normalize(value).replace(/\/?$/, "/")
 function activeCompanionMappings() {
   // Mirror resolveCompanionAudio: only the default connection may also use
   // provider paths for separate files. Ignore pairs outside this catalog.
-  const roots = config.mediaPathMappings.flatMap(row => mediaServerKey()
-    ? [root(row.containerPath)] : [root(row.containerPath), root(row.embyPath)]);
+  const roots = config.mediaPathMappings.flatMap(row =>
+    mediaServerKey() ? [root(row.containerPath)] : [root(row.containerPath), root(row.embyPath)],
+  );
   return config.companionPathMappings.flatMap(row => {
     const normal = root(row.normalPath);
     return roots.some(folder => normal.startsWith(folder) || folder.startsWith(normal))
-      ? [[normal, root(row.companionPath)]] : [];
+      ? [[normal, root(row.companionPath)]]
+      : [];
   });
 }
 
@@ -22,12 +24,17 @@ function activeCompanionMappings() {
 // policy invalidates companion availability, not profile visibility.
 export function availabilityRevision(): string {
   const { embedded, prepared, separate } = config.companionAudioSources;
-  return createHash("sha256").update(JSON.stringify([
-    "edition-statuses", embedded,
-    config.mediaPathMappings.map(row => [row.embyPath, row.containerPath, prepared && row.alignedAudioGroup]),
-    prepared && [config.alignedAudioRoot, config.preparationMinimumConfidence],
-    separate && [config.companionAudioSource, activeCompanionMappings()],
-  ])).digest("hex");
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "edition-statuses",
+        embedded,
+        config.mediaPathMappings.map(row => [row.embyPath, row.containerPath, prepared && row.alignedAudioGroup]),
+        prepared && [config.alignedAudioRoot, config.preparationMinimumConfidence],
+        separate && [config.companionAudioSource, activeCompanionMappings()],
+      ]),
+    )
+    .digest("hex");
 }
 
 export function initializeCatalog(db: DatabaseSync): void {
@@ -56,7 +63,10 @@ export function initializeCatalog(db: DatabaseSync): void {
       season_number INTEGER, episode_number INTEGER, media_path TEXT, primary_tracks TEXT
     );
   `);
-  const columns = db.prepare("PRAGMA table_info(library_items)").all().map(row => row.name);
+  const columns = db
+    .prepare("PRAGMA table_info(library_items)")
+    .all()
+    .map(row => row.name);
   if (!columns.includes("series_id")) {
     db.exec("ALTER TABLE library_items ADD COLUMN series_id TEXT; DELETE FROM library_meta WHERE key = 'lastScanAt';");
   }
@@ -79,10 +89,15 @@ function reconcileInterruptedScan(db: DatabaseSync): void {
   if (marker?.value !== "true") return;
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.prepare("INSERT OR REPLACE INTO library_meta VALUES ('scanning', 'false'), ('lastFailureAt', ?)")
-      .run(new Date().toISOString());
-    db.exec("INSERT OR REPLACE INTO library_meta SELECT 'lastFailureSource', value FROM library_meta WHERE key='scanningSource'");
-    db.exec("UPDATE library_items SET companion_status = 'error' WHERE companion_status = 'scanning'; DELETE FROM library_meta WHERE key='availabilityRevision'; COMMIT");
+    db.prepare("INSERT OR REPLACE INTO library_meta VALUES ('scanning', 'false'), ('lastFailureAt', ?)").run(
+      new Date().toISOString(),
+    );
+    db.exec(
+      "INSERT OR REPLACE INTO library_meta SELECT 'lastFailureSource', value FROM library_meta WHERE key='scanningSource'",
+    );
+    db.exec(
+      "UPDATE library_items SET companion_status = 'error' WHERE companion_status = 'scanning'; DELETE FROM library_meta WHERE key='availabilityRevision'; COMMIT",
+    );
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;

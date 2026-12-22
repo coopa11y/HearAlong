@@ -5,7 +5,8 @@ import { atomicWrite } from "./state-files.js";
 
 const ttl = 120_000;
 const heartbeatTtl = 25_000;
-export const validRevision = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
+export const validRevision = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
 export class ArrConnectionConflict extends Error {}
 let writes = Promise.resolve();
 
@@ -13,15 +14,23 @@ let writes = Promise.resolve();
 // decisions; the controller competes for the same file with an atomic rename.
 export function withArrIntake<T>(action: () => Promise<T>): Promise<T> {
   const result = writes.then(action);
-  writes = result.then(() => undefined, () => undefined);
+  writes = result.then(
+    () => undefined,
+    () => undefined,
+  );
   return result;
 }
 
 export async function controllerPulse(state: string) {
   const pulse = await readRegularJson<{ version?: number; timestamp?: number; connectionTest?: boolean }>(
-    join(dirname(state), "arr-settings-heartbeat.json"), 4096).catch(() => null);
-  return pulse?.version === 1 && typeof pulse.timestamp === "number"
-    && Math.abs(Date.now() - pulse.timestamp) <= heartbeatTtl ? pulse : null;
+    join(dirname(state), "arr-settings-heartbeat.json"),
+    4096,
+  ).catch(() => null);
+  return pulse?.version === 1 &&
+    typeof pulse.timestamp === "number" &&
+    Math.abs(Date.now() - pulse.timestamp) <= heartbeatTtl
+    ? pulse
+    : null;
 }
 
 export async function controllerReady(state: string): Promise<boolean> {
@@ -41,10 +50,13 @@ export async function expireArrIntake(root: string): Promise<void> {
     const stat = await lstat(file).catch(() => null);
     if (!stat?.isFile() || Date.now() - stat.mtimeMs < (test ? arrTestDeadline : ttl)) continue;
     const pending = test ? null : await readRegularJson<{ revision?: unknown }>(file, 16384).catch(() => null);
-    const removed = await unlink(file).then(() => true, (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return false;
-    });
+    const removed = await unlink(file).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return false;
+      },
+    );
     if (removed && !test) await recordDiscard(root, pending?.revision, "expired");
   }
 }
@@ -60,7 +72,8 @@ export function cancelArrConnection(revision: string, guard: () => void): Promis
     if (!root || !validRevision(revision)) throw new ArrConnectionConflict("Invalid Arr submission revision.");
     const file = join(root, "pending.json");
     const pending = await readRegularJson<{ revision?: unknown }>(file, 16_384).catch(() => null);
-    if (pending?.revision !== revision) throw new ArrConnectionConflict("This submission has already been claimed or cleared.");
+    if (pending?.revision !== revision)
+      throw new ArrConnectionConflict("This submission has already been claimed or cleared.");
     guard();
     await unlink(file).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") throw new ArrConnectionConflict("The controller already claimed this submission.");

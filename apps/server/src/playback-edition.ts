@@ -2,15 +2,26 @@ import { createHash } from "node:crypto";
 import { itemDetails, type EmbyItem, type EmbySession } from "./emby.js";
 import type { EmbyConnection } from "./emby-connection.js";
 
-export const playbackIdentity = (session: EmbySession): string => JSON.stringify([
-  session.Id, session.UserId, session.DeviceId, session.NowPlayingItem?.Id, session.PlayState?.MediaSourceId,
-]);
+export const playbackIdentity = (session: EmbySession): string =>
+  JSON.stringify([
+    session.Id,
+    session.UserId,
+    session.DeviceId,
+    session.NowPlayingItem?.Id,
+    session.PlayState?.MediaSourceId,
+  ]);
 
 /** Keep provider identifiers and media paths server-side. Some providers omit MediaSourceId. */
-export function playbackTarget(connection: EmbyConnection, session: EmbySession, edition: ReturnType<typeof selectEdition>) {
-  return createHash("sha256").update(JSON.stringify([
-    connection.grantSource, playbackIdentity(session), edition?.source?.Id, edition?.mediaPath,
-  ])).digest("hex");
+export function playbackTarget(
+  connection: EmbyConnection,
+  session: EmbySession,
+  edition: ReturnType<typeof selectEdition>,
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([connection.grantSource, playbackIdentity(session), edition?.source?.Id, edition?.mediaPath]),
+    )
+    .digest("hex");
 }
 
 function selectEdition(item: EmbyItem, sourceId?: string) {
@@ -20,7 +31,9 @@ function selectEdition(item: EmbyItem, sourceId?: string) {
   const mediaPath = source?.Path || (!sourceId ? item.Path : undefined);
   if (!mediaPath) return null;
   return {
-    item, mediaPath, source,
+    item,
+    mediaPath,
+    source,
     streams: source?.MediaStreams ?? (!sourceId ? item.MediaStreams : undefined),
     durationTicks: source?.RunTimeTicks ?? (sources.length <= 1 ? item.RunTimeTicks : undefined),
   };
@@ -41,8 +54,12 @@ export async function playbackEdition(session: EmbySession, connection: EmbyConn
 }
 
 /** Call after matching playbackIdentity on a fresh, authorized receiver snapshot. */
-export async function sameReceiverEdition(connection: EmbyConnection, session: EmbySession,
-                                          target: string | undefined, listener: boolean): Promise<boolean> {
+export async function sameReceiverEdition(
+  connection: EmbyConnection,
+  session: EmbySession,
+  target: string | undefined,
+  listener: boolean,
+): Promise<boolean> {
   // playbackIdentity already includes a reported source ID. Without one, the
   // same session and item can point to a new cut after a slow operation.
   if (session.PlayState?.MediaSourceId) return true;
