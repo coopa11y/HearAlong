@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    ...(process.env.CI === "true" ? { reporters: ["default", "../../scripts/release/require-tests.mjs"] } : {}),
     exclude: ["dist/**", "node_modules/**"],
     // Password tests use the real memory-hard parameters. Bound parallel suites,
     // rather than reducing password strength or hiding collisions with retries.

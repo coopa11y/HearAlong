@@ -49,10 +49,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: 3.15.2
+      - name: Check worker and Companion Engine function budgets
+        run: python scripts/release/check_python_complexity.py
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --audit-level low
       - run: node scripts/release/check-python-advisories.mjs
       - run: pnpm lint
+      - name: Install the development-only Python formatter and linter
+        run: python -m pip install --only-binary=:all: --no-deps ruff==0.17.8
+      - run: pnpm lint:python
+      - run: pnpm format:check
       - run: node scripts/generate-language-aliases.mjs --check
       - run: pnpm docs:check
       - run: pnpm docs:check-compose
@@ -61,9 +67,8 @@ jobs:
       - run: >-
           python -m pip install --only-binary=:all: --require-hashes
           -r ops/preparation/policy-wheels-linux-amd64-cp315.lock
-      - run: python -m unittest discover -s scripts/release -p 'test_*.py'
-      - run: python -m unittest discover -s ops/preparation -p 'test_*.py'
-      - run: python -m unittest discover -s test/fixtures/emby -p 'test_*.py'
+      - run: python scripts/release/strict_unittest.py -s scripts/release -p 'test_*.py'
+      - run: python scripts/release/strict_unittest.py -s test/fixtures/emby -p 'test_*.py'
       - run: pnpm build
       - run: pnpm --filter @hearalong/web exec playwright install --with-deps chromium
       - run: pnpm --filter @hearalong/web test:browser
@@ -113,6 +118,12 @@ jobs:
           pull: ${{ inputs.refresh_images }}
           no-cache: ${{ inputs.refresh_images }}
 
+      - name: Check worker behavior with the packaged FFmpeg and policy dependencies
+        run: >-
+          docker run --rm --network none --cpus 2 --memory 4g
+          --mount "type=bind,src=$PWD,dst=/project,readonly" -w /project
+          --entrypoint python hearalong-worker:test -B
+          scripts/release/strict_unittest.py -s ops/preparation -p 'test_*.py'
       - name: Build the installed engine test image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -195,6 +206,12 @@ jobs:
         run: bash test/smoke/run-jellyfin-smoke.sh hearalong:test
       - name: Verify plugin lifecycle and shared policy mounts
         run: node test/smoke/smoke-plugin-images.mjs
+      - name: Verify preparation and retry permissions across service identities
+        env:
+          HEARALONG_SMOKE_APP: hearalong:test
+          HEARALONG_SMOKE_WORKER: hearalong-worker:test
+          HEARALONG_SMOKE_CONTROLLER: hearalong-controller:test
+        run: bash test/smoke/check-preparation-permissions.sh
       - name: Verify that the controller cannot execute a media decoder
         run: >-
           docker run --rm --network none --entrypoint sh hearalong-controller:test -ec
@@ -220,6 +237,7 @@ jobs:
           docker run --rm --network none --entrypoint sh hearalong-worker:test -ec '
             test -f /opt/companion-engine/ENGINE_ORIGIN_COMMIT
             test ! -e /opt/engine-test-python
+            test ! -e /engine-checks
             for path in /opt/companion-engine/src /opt/companion-engine/tests /opt/companion-engine/tools /opt/hearalong/synthetic_prepare_test.py /opt/hearalong/verify-native-sndfile.py; do
               test ! -e "$path"
             done
