@@ -21,7 +21,12 @@ function override<T>(name: string, parse: (row: Record<string, unknown>) => T, v
       validate(mappings);
       return (cached = { status: "managed", mappings });
     } catch (error) {
-      const issue = error instanceof SyntaxError ? "Provide a JSON array." : error instanceof Error && error.message;
+      const issue =
+        error instanceof DuplicateRoot
+          ? error.advice
+          : error instanceof SyntaxError
+            ? "Provide a JSON array."
+            : error instanceof Error && error.message;
       return (cached = { status: "invalid", mappings: [], issue: issue || "Provide up to 128 valid folder pairs." });
     }
   };
@@ -38,15 +43,20 @@ export function directory(raw: unknown): string {
   return normalized === paths.parse(normalized).root ? normalized : normalized.replace(/[/\\]$/, "");
 }
 
+class DuplicateRoot extends Error {
+  readonly advice: string;
+
+  constructor(label: string, first: number, second: number) {
+    super(`Each ${label} must be unique. Remove the duplicate folder mapping.`);
+    this.advice = `Rows ${first} and ${second} use the same ${label}. Keep one canonical mapping or mount each alias at a different folder.`;
+  }
+}
+
 function unique(roots: string[], label: string) {
   const seen = new Map<string, number>();
   for (const [index, root] of roots.entries()) {
     const previous = seen.get(root);
-    if (previous !== undefined) {
-      throw new Error(
-        `Rows ${previous + 1} and ${index + 1} use the same ${label}. Keep one canonical mapping or mount each alias at a different folder.`,
-      );
-    }
+    if (previous !== undefined) throw new DuplicateRoot(label, previous + 1, index + 1);
     seen.set(root, index);
   }
 }
