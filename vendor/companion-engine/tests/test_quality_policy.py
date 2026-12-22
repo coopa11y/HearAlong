@@ -7,28 +7,55 @@ import pytest
 
 
 def _measured(start, end, lag=0.01):
-    return {"start_sec": start, "end_sec": end, "center_sec": (start + end) / 2,
-            "status": "pass", "reasons": ["regular"],
-            "waveform": {"status": "strong", "lag_sec": lag, "method": "waveform"}}
+    return {
+        "start_sec": start,
+        "end_sec": end,
+        "center_sec": (start + end) / 2,
+        "status": "pass",
+        "reasons": ["regular"],
+        "waveform": {"status": "strong", "lag_sec": lag, "method": "waveform"},
+    }
 
 
 def _gap(start, end, *, before_lag=0.01, after_lag=0.012):
-    return {"start_sec": start, "end_sec": end, "center_sec": (start + end) / 2,
-            "status": "supported_context", "reasons": ["short_support_gap"],
-            "waveform": {"status": "weak", "lag_sec": None},
-            "context": {
-                "before": {"status": "strong", "lag_sec": before_lag, "method": "waveform",
-                           "sample_start_sec": start - 8, "sample_end_sec": start},
-                "after": {"status": "strong", "lag_sec": after_lag, "method": "waveform",
-                          "sample_start_sec": end, "sample_end_sec": end + 8},
-            }}
+    return {
+        "start_sec": start,
+        "end_sec": end,
+        "center_sec": (start + end) / 2,
+        "status": "supported_context",
+        "reasons": ["short_support_gap"],
+        "waveform": {"status": "weak", "lag_sec": None},
+        "context": {
+            "before": {
+                "status": "strong",
+                "lag_sec": before_lag,
+                "method": "waveform",
+                "sample_start_sec": start - 8,
+                "sample_end_sec": start,
+            },
+            "after": {
+                "status": "strong",
+                "lag_sec": after_lag,
+                "method": "waveform",
+                "sample_start_sec": end,
+                "sample_end_sec": end + 8,
+            },
+        },
+    }
 
 
 def _evidence(*windows):
-    return {"duration_sec": 180, "tolerance_sec": 0.15, "status": "review",
-            "identity": {"status": "pass", "coverage": 0.90}, "failures": [],
-            "review_reasons": ["More than three percent of the rendered track relies on bounded context instead of direct timing evidence"],
-            "windows": [_measured(2, 8), _measured(85, 91), _measured(166, 174), *windows]}
+    return {
+        "duration_sec": 180,
+        "tolerance_sec": 0.15,
+        "status": "review",
+        "identity": {"status": "pass", "coverage": 0.90},
+        "failures": [],
+        "review_reasons": [
+            "More than three percent of the rendered track relies on bounded context instead of direct timing evidence"
+        ],
+        "windows": [_measured(2, 8), _measured(85, 91), _measured(166, 174), *windows],
+    }
 
 
 def test_many_separated_short_gaps_are_not_rejected_for_narration_frequency():
@@ -51,14 +78,15 @@ def test_correctly_timed_audio_with_intermittent_narration_is_a_positive_fixture
 
     sr = 1000
     rng = np.random.default_rng(342)
-    main = rng.normal(scale=.1, size=180 * sr)
+    main = rng.normal(scale=0.1, size=180 * sr)
     ad = main.copy()
-    times = np.arange(.1, 180, .05)
+    times = np.arange(0.1, 180, 0.05)
     for start in (20, 50, 80, 110, 140):
-        ad[start * sr:(start + 2) * sr] += rng.normal(scale=2, size=2 * sr)
+        ad[start * sr : (start + 2) * sr] += rng.normal(scale=2, size=2 * sr)
         times = times[(times < start) | (times >= start + 2)]
-    fp = FingerprintResult(spans=[FingerprintSpan(0, 180, 0, len(times))], n_matches=len(times),
-                           match_t_ad=times, match_t_vid=times.copy())
+    fp = FingerprintResult(
+        spans=[FingerprintSpan(0, 180, 0, len(times))], n_matches=len(times), match_t_ad=times, match_t_vid=times.copy()
+    )
     evidence = verify_audio_sync(main, ad, sr, fingerprint=fp)
     result = evaluate_quality_policy(evidence)
     assert result["status"] == "pass", result["review_reasons"]
@@ -81,7 +109,7 @@ def test_wrong_episode_identity_cannot_pass_with_an_aligned_intro():
     from hearalong_companion_engine.quality_policy import evaluate_quality_policy
 
     evidence = _evidence()
-    evidence["identity"] = {"status": "fail", "coverage": .03, "reasons": ["Sparse intro-only identity"]}
+    evidence["identity"] = {"status": "fail", "coverage": 0.03, "reasons": ["Sparse intro-only identity"]}
     assert evaluate_quality_policy(evidence)["status"] == "fail"
 
 
@@ -97,10 +125,15 @@ def test_long_or_unbracketed_boundary_uncertainty_stays_for_review(start, end):
 def test_unknown_opening_is_not_approved_by_episode_average_confidence():
     from hearalong_companion_engine.quality_policy import evaluate_quality_policy
 
-    opening = {"start_sec": 0, "end_sec": 12, "status": "review", "reasons": ["sparse_anchors"],
-               "waveform": {"status": "weak", "lag_sec": None}}
+    opening = {
+        "start_sec": 0,
+        "end_sec": 12,
+        "status": "review",
+        "reasons": ["sparse_anchors"],
+        "waveform": {"status": "weak", "lag_sec": None},
+    }
     evidence = _evidence(opening)
-    evidence["confidence"] = .99
+    evidence["confidence"] = 0.99
     result = evaluate_quality_policy(evidence)
     assert result["status"] == "review"
     assert [0, 12] in result["policy_summary"]["unresolved_ranges"]
@@ -128,7 +161,7 @@ def test_context_requires_consistent_independent_flanks_and_no_nearby_edit(chang
     gap = _gap(50, 52)
     cuts = []
     if change == "disagreement":
-        gap["context"]["after"]["lag_sec"] = .10
+        gap["context"]["after"]["lag_sec"] = 0.10
     elif change == "weak":
         gap["context"]["before"]["status"] = "weak"
     elif change == "conflict":
@@ -150,11 +183,21 @@ def test_generic_decoder_failure_and_missing_independent_third_are_not_dropped()
 
 
 def _quiet_opening(state="near_silent"):
-    return {"start_sec": 0, "end_sec": 4, "status": "review", "reasons": ["sparse_anchors"],
-            "waveform": {"status": "weak", "lag_sec": None,
-                         "signal": {"state": state,
-                                    "main": {"ac_rms": 1e-7, "peak_ac": 5e-7, "noise_floor_rms": 1e-6},
-                                    "ad": {"ac_rms": 2e-7, "peak_ac": 8e-7, "noise_floor_rms": 1e-6}}}}
+    return {
+        "start_sec": 0,
+        "end_sec": 4,
+        "status": "review",
+        "reasons": ["sparse_anchors"],
+        "waveform": {
+            "status": "weak",
+            "lag_sec": None,
+            "signal": {
+                "state": state,
+                "main": {"ac_rms": 1e-7, "peak_ac": 5e-7, "noise_floor_rms": 1e-6},
+                "ad": {"ac_rms": 2e-7, "peak_ac": 8e-7, "noise_floor_rms": 1e-6},
+            },
+        },
+    }
 
 
 def test_credible_two_track_near_silence_is_recorded_without_inventing_a_measurement():
@@ -180,7 +223,7 @@ def test_a_measured_nonzero_offset_cannot_be_hidden_by_a_quiet_label():
     from hearalong_companion_engine.quality_policy import evaluate_quality_policy
 
     window = _quiet_opening()
-    window["waveform"].update(status="strong", lag_sec=.36, method="waveform")
+    window["waveform"].update(status="strong", lag_sec=0.36, method="waveform")
     result = evaluate_quality_policy(_evidence(window))
     assert result["status"] == "fail"
     assert result["windows"][-1]["status"] == "fail"

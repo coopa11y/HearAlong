@@ -6,9 +6,9 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import tempfile
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -32,8 +32,12 @@ def content_key(source: Path, options: dict[str, Any], *, revision: str = ANALYS
 
 
 def derived_key(parent: str, options: dict[str, Any], *, revision: str = ANALYSIS_REVISION) -> str:
-    payload = json.dumps({"source": parent, "options": options, "revision": revision},
-                         sort_keys=True, separators=(",", ":"), allow_nan=False)
+    payload = json.dumps(
+        {"source": parent, "options": options, "revision": revision},
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -47,12 +51,14 @@ def default_cache() -> ArtifactCache | None:
     elif os.name == "nt":
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "ADSync" / "analysis"
     else:
-        root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hearalong_companion_engine" / "analysis"
+        root = (
+            Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hearalong_companion_engine" / "analysis"
+        )
     try:
         max_gb = float(os.environ.get("HEARALONG_PREPARATION_CACHE_MAX_GB", DEFAULT_MAX_GB))
     except ValueError:
         raise ValueError("HEARALONG_PREPARATION_CACHE_MAX_GB must be a number of gigabytes") from None
-    return ArtifactCache(root, max_bytes=int(max_gb * 1024 ** 3))
+    return ArtifactCache(root, max_bytes=int(max_gb * 1024**3))
 
 
 class ArtifactCache:
@@ -83,6 +89,7 @@ class ArtifactCache:
         except Exception as exc:
             # ZIP CRC failures are disposable cache misses, never media failures.
             import zipfile
+
             if isinstance(exc, zipfile.BadZipFile):
                 log.warning("Ignoring corrupt analysis cache %s", path)
                 return None

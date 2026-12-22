@@ -3,15 +3,20 @@
 from pathlib import Path
 
 import pytest
-
 from hearalong_companion_engine.media.prep import pick_ad_stream, pick_audio_stream
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
-from test_pipeline_regressions import pipeline_case
 
 
 def _stream(index, title=None, *, language="eng", visual_impaired=False, channels=2, sample_rate=48000):
-    return StreamInfo(index=index, codec_type="audio", channels=channels, sample_rate=sample_rate,
-                      language=language, title=title, visual_impaired=visual_impaired)
+    return StreamInfo(
+        index=index,
+        codec_type="audio",
+        channels=channels,
+        sample_rate=sample_rate,
+        language=language,
+        title=title,
+        visual_impaired=visual_impaired,
+    )
 
 
 def _info(*streams):
@@ -24,8 +29,10 @@ def test_flagged_description_stream_is_analyzed_and_rendered(pipeline_case, monk
     def probe(path):
         streams = [_stream(0, sample_rate=case.sr)]
         if Path(path).name == "ad.wav":
-            streams = [_stream(0, "English", sample_rate=case.sr),
-                       _stream(1, "English Audio Description", visual_impaired=True, sample_rate=case.sr)]
+            streams = [
+                _stream(0, "English", sample_rate=case.sr),
+                _stream(1, "English Audio Description", visual_impaired=True, sample_rate=case.sr),
+            ]
         return MediaInfo(path=str(path), duration=case.duration, audio_streams=streams)
 
     monkeypatch.setattr("hearalong_companion_engine.media.probe.probe", probe)
@@ -33,16 +40,31 @@ def test_flagged_description_stream_is_analyzed_and_rendered(pipeline_case, monk
     assert [kw.get("stream_index") for name, kw in case.extractions if name == "ad.wav"] == [1, 1]
 
 
-@pytest.mark.parametrize("title", ["Audio Description", "English [AD]", "Described Video", "Descriptive audio",
-                                   "Dansk Synstolkning", "Syntolkning", "Norsk synstolking", "Audiodeskription",
-                                   "Deutsch Hörfilm", "Kuvailutulkkaus", "Audiodescription"])
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Audio Description",
+        "English [AD]",
+        "Described Video",
+        "Descriptive audio",
+        "Dansk Synstolkning",
+        "Syntolkning",
+        "Norsk synstolking",
+        "Audiodeskription",
+        "Deutsch Hörfilm",
+        "Kuvailutulkkaus",
+        "Audiodescription",
+    ],
+)
 def test_description_title_identifies_the_stream_without_a_flag(title):
     assert pick_ad_stream(_info(_stream(0, "Stereo"), _stream(1, title))).index == 1
 
 
 def test_description_in_the_wanted_language_wins():
-    info = _info(_stream(1, "Audiodescripción", language="spa", visual_impaired=True),
-                 _stream(2, "Audio Description", visual_impaired=True))
+    info = _info(
+        _stream(1, "Audiodescripción", language="spa", visual_impaired=True),
+        _stream(2, "Audio Description", visual_impaired=True),
+    )
     assert pick_ad_stream(info, language="eng").index == 2
 
 

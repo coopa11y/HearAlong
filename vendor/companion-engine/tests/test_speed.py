@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from scipy.signal import resample_poly
-
 from hearalong_companion_engine.align.fingerprint import FingerprintSpan, fingerprint_align
-from hearalong_companion_engine.align.speed import SpeedDetection, detect_speed, fit_speed_slope
+from hearalong_companion_engine.align.speed import detect_speed, fit_speed_slope
+from scipy.signal import resample_poly
 
 SR = 16000
 PAL = 25.0 / 24.0
@@ -25,7 +24,7 @@ def _tone_bed(duration: float, seed: int = 7) -> np.ndarray:
         pip_len = int(0.06 * SR)
         i0 = int(t * SR)
         tt = np.arange(pip_len) / SR
-        y[i0:i0 + pip_len] += amp * np.sin(2 * np.pi * f * tt) * np.hanning(pip_len)
+        y[i0 : i0 + pip_len] += amp * np.sin(2 * np.pi * f * tt) * np.hanning(pip_len)
         t += rng.uniform(0.25, 0.45)
     return y / np.max(np.abs(y))
 

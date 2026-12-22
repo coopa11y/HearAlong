@@ -3,14 +3,15 @@ boundaries, and no doubled audio where segment video claims overlap."""
 
 from __future__ import annotations
 
-import numpy as np
-from scipy.interpolate import PchipInterpolator
+from itertools import pairwise
 
+import numpy as np
 from hearalong_companion_engine.align.warp_fit import fit_warp_function
 from hearalong_companion_engine.models import SegmentMap, WarpPoint
 from hearalong_companion_engine.rebuild.stitch import stitch_segments
 from hearalong_companion_engine.rebuild.warp_render import render_from_warp
 from hearalong_companion_engine.utils.mathx import catmull_rom_interp
+from scipy.interpolate import PchipInterpolator
 
 SR = 8000
 
@@ -47,9 +48,13 @@ def _decoded_path(offset_fn, ad_dur: float, step: float = 2.0) -> list[WarpPoint
     pts = []
     t = step
     while t < ad_dur - step:
-        pts.append(WarpPoint(
-            source_time=t, target_time=t + offset_fn(t), confidence=0.5,
-        ))
+        pts.append(
+            WarpPoint(
+                source_time=t,
+                target_time=t + offset_fn(t),
+                confidence=0.5,
+            )
+        )
         t += step
     return pts
 
@@ -63,7 +68,7 @@ def test_no_ad_dropped_at_discontinuity() -> None:
     assert len(warp_fns) == 2
 
     # Ranges must tile the AD timeline with no gap.
-    for (_, a_end), (b_start, _) in zip(ranges, ranges[1:]):
+    for (_, a_end), (b_start, _) in pairwise(ranges):
         assert b_start <= a_end + 1e-9, (a_end, b_start)
 
     y = 0.3 * np.random.default_rng(1).normal(size=int(ad_dur * SR)).astype(np.float32)
@@ -73,10 +78,10 @@ def test_no_ad_dropped_at_discontinuity() -> None:
     # Video seconds that must carry AD audio: right up to the jump (AD ~29 s
     # maps to video ~29 s) and right after it (AD ~29 s maps to video ~44 s).
     for lo, hi in ((27.5, 28.5), (28.5, 29.4), (44.6, 45.5), (46.0, 47.0)):
-        seg = out[int(lo * SR): int(hi * SR)]
+        seg = out[int(lo * SR) : int(hi * SR)]
         assert _rms(seg) > 0.3 * loud, f"AD audio missing in video [{lo}, {hi}]"
     # The video-only gap stays silent.
-    gap = out[int(31.0 * SR): int(43.0 * SR)]
+    gap = out[int(31.0 * SR) : int(43.0 * SR)]
     assert _rms(gap) < 0.02 * loud
 
 
@@ -86,15 +91,19 @@ def test_no_doubled_audio_on_overlapping_segments() -> None:
     ad_dur, vid_dur = 60.0, 60.0
     y = 0.3 * np.random.default_rng(2).normal(size=int(ad_dur * SR)).astype(np.float32)
 
-    fn_a = PchipInterpolator([0.0, 30.0], [0.0, 30.0])          # offset 0
-    fn_b = PchipInterpolator([30.0, 60.0], [29.0, 59.0])        # offset -1
+    fn_a = PchipInterpolator([0.0, 30.0], [0.0, 30.0])  # offset 0
+    fn_b = PchipInterpolator([30.0, 60.0], [29.0, 59.0])  # offset -1
     out = render_from_warp(
-        y, SR, [fn_a, fn_b], [(0.0, 30.0), (30.0, 60.0)], vid_dur,
+        y,
+        SR,
+        [fn_a, fn_b],
+        [(0.0, 30.0), (30.0, 60.0)],
+        vid_dur,
         crossfade_ms=80,
     )
 
-    base = _rms(out[int(26.0 * SR): int(28.5 * SR)])
-    overlap = _rms(out[int(29.2 * SR): int(29.95 * SR)])
+    base = _rms(out[int(26.0 * SR) : int(28.5 * SR)])
+    overlap = _rms(out[int(29.2 * SR) : int(29.95 * SR)])
     assert overlap < 1.25 * base, (overlap, base)
 
 
@@ -104,13 +113,13 @@ def test_stitch_overshoot_not_doubled() -> None:
     ad_dur = 60.0
     y = 0.3 * np.random.default_rng(3).normal(size=int(ad_dur * SR)).astype(np.float32)
     segs = [
-        SegmentMap(src_start=0.0, src_end=30.0, dst_start=0.0, dst_end=30.0,
-                   offset=0.0, stretch=1.0, confidence=0.9),
-        SegmentMap(src_start=30.0, src_end=60.0, dst_start=25.0, dst_end=55.0,
-                   offset=-5.0, stretch=1.0, confidence=0.9),
+        SegmentMap(src_start=0.0, src_end=30.0, dst_start=0.0, dst_end=30.0, offset=0.0, stretch=1.0, confidence=0.9),
+        SegmentMap(
+            src_start=30.0, src_end=60.0, dst_start=25.0, dst_end=55.0, offset=-5.0, stretch=1.0, confidence=0.9
+        ),
     ]
     out = stitch_segments(y, SR, segs, 60.0, crossfade_ms=80)
 
-    base = _rms(out[int(20.0 * SR): int(24.0 * SR)])
-    overlap = _rms(out[int(25.5 * SR): int(29.5 * SR)])
+    base = _rms(out[int(20.0 * SR) : int(24.0 * SR)])
+    overlap = _rms(out[int(25.5 * SR) : int(29.5 * SR)])
     assert overlap < 1.25 * base, (overlap, base)

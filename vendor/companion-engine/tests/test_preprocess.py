@@ -1,4 +1,5 @@
 """Chunked preprocessing preserves the full-signal result."""
+
 from __future__ import annotations
 
 from unittest import TestCase
@@ -6,10 +7,9 @@ from unittest.mock import patch
 
 import librosa
 import numpy as np
-from scipy.signal import butter, sosfilt
-
 from hearalong_companion_engine.features.preprocess import _highpass_blocks, preprocess
 from hearalong_companion_engine.utils.mathx import rms_normalize
+from scipy.signal import butter, sosfilt
 
 
 class PreprocessTests(TestCase):
@@ -36,8 +36,7 @@ class PreprocessTests(TestCase):
                         filtered = y
                     expected = rms_normalize(filtered, target_db=-14)
                     with patch("hearalong_companion_engine.features.preprocess._BLOCK_SAMPLES", 79):
-                        actual = preprocess(y, 16000, highpass_hz=highpass_hz,
-                                            normalize_db=-14, trim_silence=False)
+                        actual = preprocess(y, 16000, highpass_hz=highpass_hz, normalize_db=-14, trim_silence=False)
                     self.assertEqual(actual.dtype, dtype)
                     np.testing.assert_array_equal(y, before)
                     np.testing.assert_allclose(actual, expected, rtol=5e-7, atol=1e-9)

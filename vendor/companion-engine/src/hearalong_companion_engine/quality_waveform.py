@@ -5,15 +5,20 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from scipy.signal import butter, fftconvolve, sosfiltfilt, resample_poly
 from scipy.ndimage import uniform_filter1d
+from scipy.signal import butter, fftconvolve, resample_poly, sosfiltfilt
 
-from hearalong_companion_engine.quality_signal import signal_levels, raw_peak_supported, reassess_envelope_conflict
+from hearalong_companion_engine.quality_signal import raw_peak_supported, reassess_envelope_conflict, signal_levels
 
 
 def waveform_correlation(
-    main: np.ndarray, ad: np.ndarray, sr: int, *, guard_sec: float = 2.0,
-    absolute_rms_floor: float = 1e-6, relative_energy_floor: float = 1e-6,
+    main: np.ndarray,
+    ad: np.ndarray,
+    sr: int,
+    *,
+    guard_sec: float = 2.0,
+    absolute_rms_floor: float = 1e-6,
+    relative_energy_floor: float = 1e-6,
     template_bounds: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Independent Pearson lag; positive lag means main time minus AD time.
@@ -23,10 +28,15 @@ def waveform_correlation(
     into spurious matches. The relative floor is based on local signal energy.
     """
     x, y = np.asarray(main, dtype=np.float64), np.asarray(ad, dtype=np.float64)
-    guard = int(round(guard_sec * sr))
+    guard = round(guard_sec * sr)
     weak: dict[str, Any] = {"status": "weak", "reason": "insufficient samples", "lag_sec": None, "score": 0.0}
     start, end = template_bounds if template_bounds is not None else (guard, len(x) - guard)
-    if not (0 <= start < end <= len(x)) or end - start < max(round(sr * 0.5), 2) or not np.isfinite(x).all() or not np.isfinite(y).all():
+    if (
+        not (0 <= start < end <= len(x))
+        or end - start < max(round(sr * 0.5), 2)
+        or not np.isfinite(x).all()
+        or not np.isfinite(y).all()
+    ):
         return weak
     template = x[start:end].copy()
     template -= template.mean()
@@ -36,7 +46,7 @@ def waveform_correlation(
     n = len(template)
     energy = float(np.dot(template, template))
     reference_power = max(float(np.mean((x - x.mean()) ** 2)), float(np.mean(y * y)))
-    floor_power = max(absolute_rms_floor ** 2, reference_power * relative_energy_floor)
+    floor_power = max(absolute_rms_floor**2, reference_power * relative_energy_floor)
     weak.update(template_rms=float(np.sqrt(energy / n)), energy_floor_rms=float(np.sqrt(floor_power)))
     if energy / n <= floor_power or len(y) < n:
         return {**weak, "reason": "template energy below absolute or relative floor"}
@@ -56,14 +66,14 @@ def waveform_correlation(
     peak = int(np.argmax(scores))
     score = min(1.0, float(scores[peak]))
     fractional = 0.0
-    if 0 < peak < len(scores) - 1 and np.isfinite(scores[peak - 1:peak + 2]).all():
-        before, at, after = scores[peak - 1:peak + 2]
+    if 0 < peak < len(scores) - 1 and np.isfinite(scores[peak - 1 : peak + 2]).all():
+        before, at, after = scores[peak - 1 : peak + 2]
         denominator = before - 2 * at + after
         if abs(denominator) > 1e-12:
             fractional = float(np.clip(0.5 * (before - after) / denominator, -0.5, 0.5))
     outside = scores.copy()
     exclude = round(0.15 * sr)
-    outside[max(0, peak - exclude):min(len(scores), peak + exclude + 1)] = -np.inf
+    outside[max(0, peak - exclude) : min(len(scores), peak + exclude + 1)] = -np.inf
     competing = max(0.0, float(np.max(outside)))
     ratio = score / max(competing, 1e-12)
     # Diagnostic only: alignment callers retain the original score/ratio gate.
@@ -75,19 +85,34 @@ def waveform_correlation(
     peak_z = (score - median) / noise if noise > 1e-12 else 0.0
     bounded_zero = abs(peak - start) <= 1
     strong = score >= 0.30 and ratio >= 1.08 and (0 < peak < len(scores) - 1 or bounded_zero)
-    return {"status": "strong" if strong else "weak", "reason": "" if strong else "ambiguous waveform peak",
-            "lag_sec": -(peak + fractional - start) / sr, "score": score, "peak_ratio": ratio,
-            "template_rms": weak["template_rms"], "search_rms": float(np.sqrt(max(energies[peak], 0) / n)),
-            "energy_floor_rms": weak["energy_floor_rms"], "competing_score": competing,
-            "peak_z": float(peak_z), "background_median": median, "background_mad_sigma": noise,
-            "usable_peak": bool(0 < peak < len(scores) - 1 or bounded_zero)}
+    return {
+        "status": "strong" if strong else "weak",
+        "reason": "" if strong else "ambiguous waveform peak",
+        "lag_sec": -(peak + fractional - start) / sr,
+        "score": score,
+        "peak_ratio": ratio,
+        "template_rms": weak["template_rms"],
+        "search_rms": float(np.sqrt(max(energies[peak], 0) / n)),
+        "energy_floor_rms": weak["energy_floor_rms"],
+        "competing_score": competing,
+        "peak_z": float(peak_z),
+        "background_median": median,
+        "background_mad_sigma": noise,
+        "usable_peak": bool(0 < peak < len(scores) - 1 or bounded_zero),
+    }
 
 
-def _agreeing_group(rows: list[dict[str, Any]], *, min_count: int = 2,
-                    max_disagreement_sec: float = .035) -> tuple[list[dict[str, Any]], bool]:
-    groups = [tuple(i for i, other in enumerate(rows)
-                    if row["lag_sec"] <= other["lag_sec"] <= row["lag_sec"] + max_disagreement_sec)
-              for row in rows]
+def _agreeing_group(
+    rows: list[dict[str, Any]], *, min_count: int = 2, max_disagreement_sec: float = 0.035
+) -> tuple[list[dict[str, Any]], bool]:
+    groups = [
+        tuple(
+            i
+            for i, other in enumerate(rows)
+            if row["lag_sec"] <= other["lag_sec"] <= row["lag_sec"] + max_disagreement_sec
+        )
+        for row in rows
+    ]
     # Every member must agree with every other member. Center-radius grouping
     # could otherwise chain distant modes through a middle band.
     groups = sorted(set(groups), key=lambda group: (-len(group), -sum(rows[i].get("score", 0) for i in group), group))
@@ -104,22 +129,33 @@ def _carrier_matches(bands, signal):
     # One extremely clear full-band result is sufficient independent evidence;
     # ambiguous narration normally needs agreement between two filtered bands.
     full = bands["full"]
-    if not agreeing and not competing_groups and full["status"] == "strong" and full["score"] >= 0.85 and full["peak_ratio"] >= 1.5:
+    if (
+        not agreeing
+        and not competing_groups
+        and full["status"] == "strong"
+        and full["score"] >= 0.85
+        and full["peak_ratio"] >= 1.5
+    ):
         agreeing = [full]
     method = "waveform" if agreeing else None
     statistical_consensus = []
     if not agreeing and not competing_groups and signal["state"] != "near_silent":
-        statistical = [{"name": name, **row} for name, row in bands.items() if name != "full"
-                       and raw_peak_supported(row)]
+        statistical = [
+            {"name": name, **row} for name, row in bands.items() if name != "full" and raw_peak_supported(row)
+        ]
         # These are carrier waveform peaks after identical zero-phase filters,
         # not coarse energy-envelope events. Require sample-timing agreement
         # within five milliseconds; a broad fifteen-ms coincidence admitted
         # unrelated narration peaks in different frequency bands.
-        statistical_consensus, ambiguous = _agreeing_group(statistical, max_disagreement_sec=.005)
+        statistical_consensus, ambiguous = _agreeing_group(statistical, max_disagreement_sec=0.005)
         # One specific band identifies the lag; the other disjoint band's
         # statistically distinctive peak independently corroborates it, even
         # when that band's repeated musical notes admit several alternatives.
-        if statistical_consensus and not ambiguous and any(raw_peak_supported(r, require_unique=True) for r in statistical_consensus):
+        if (
+            statistical_consensus
+            and not ambiguous
+            and any(raw_peak_supported(r, require_unique=True) for r in statistical_consensus)
+        ):
             agreeing = statistical_consensus
             method = "cross_band_waveform"
         else:
@@ -135,16 +171,20 @@ def _envelope_matches(filtered, bounds, sr):
     # individual carrier samples decorrelate. Envelopes provide a separate
     # estimator with stricter multiband agreement and peak specificity.
     for name, xx, yy in filtered:
-        a = np.sqrt(np.maximum(uniform_filter1d(np.asarray(xx, dtype=np.float64) ** 2, max(1, round(.02 * sr))), 0))
-        b = np.sqrt(np.maximum(uniform_filter1d(np.asarray(yy, dtype=np.float64) ** 2, max(1, round(.02 * sr))), 0))
+        a = np.sqrt(np.maximum(uniform_filter1d(np.asarray(xx, dtype=np.float64) ** 2, max(1, round(0.02 * sr))), 0))
+        b = np.sqrt(np.maximum(uniform_filter1d(np.asarray(yy, dtype=np.float64) ** 2, max(1, round(0.02 * sr))), 0))
         a, b = resample_poly(a, 100, sr), resample_poly(b, 100, sr)
         envelope_audio[name] = (a, b)
         envelope_bounds = (round(bounds[0] / sr * 100), min(len(a), round(bounds[1] / sr * 100)))
         envelopes[name] = waveform_correlation(a, b, 100, template_bounds=envelope_bounds)
-    clear = [r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30]
+    clear = [
+        r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30
+    ]
     agreeing, _ = _agreeing_group(clear)
     if not agreeing:
-        clear = [r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.40 and r["peak_ratio"] >= 1.15]
+        clear = [
+            r for r in envelopes.values() if r["status"] == "strong" and r["score"] >= 0.40 and r["peak_ratio"] >= 1.15
+        ]
         agreeing, _ = _agreeing_group(clear, min_count=3)
     return envelopes, envelope_audio, agreeing
 
@@ -163,17 +203,29 @@ def _chunk_matches(envelope_audio, bounds, sr, left, duration):
             lo, hi = max(0, a0 - 200), min(len(a), b0 + 200)
             row = waveform_correlation(a[lo:hi], b[lo:hi], 100, template_bounds=(a0 - lo, b0 - lo))
             chunk_bands[name] = row
-        clear = [r for r in chunk_bands.values() if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30]
+        clear = [
+            r
+            for r in chunk_bands.values()
+            if r["status"] == "strong" and r["score"] >= 0.55 and r["peak_ratio"] >= 1.30
+        ]
         agreed, ambiguous = _agreeing_group(clear)
-        chunks.append({"start_sec": left / sr + chunk_start, "end_sec": left / sr + chunk_start + 2.0,
-                       "status": "strong" if agreed and not ambiguous else "weak",
-                       "lag_sec": float(np.median([r["lag_sec"] for r in agreed])) if agreed else None,
-                       "bands": chunk_bands})
+        chunks.append(
+            {
+                "start_sec": left / sr + chunk_start,
+                "end_sec": left / sr + chunk_start + 2.0,
+                "status": "strong" if agreed and not ambiguous else "weak",
+                "lag_sec": float(np.median([r["lag_sec"] for r in agreed])) if agreed else None,
+                "bands": chunk_bands,
+            }
+        )
     strong_chunks = [r for r in chunks if r["status"] == "strong"]
     chunk_consensus, ambiguous = _agreeing_group(strong_chunks, min_count=3)
     # Any other independently strong chunk outside the consensus is a
     # local inconsistency, even if the majority of the window agrees.
-    if chunk_consensus and (ambiguous or any(abs(r["lag_sec"] - np.median([c["lag_sec"] for c in chunk_consensus])) > .10 for r in strong_chunks)):
+    if chunk_consensus and (
+        ambiguous
+        or any(abs(r["lag_sec"] - np.median([c["lag_sec"] for c in chunk_consensus])) > 0.10 for r in strong_chunks)
+    ):
         chunk_consensus = []
     return chunks, chunk_consensus
 
@@ -182,8 +234,9 @@ def _check_conflicts(agreeing, method, bands, start, end):
     conflict = None
     if agreeing and method in {"band_energy_envelope", "separated_envelope_chunks"}:
         envelope_lag = float(np.median([r["lag_sec"] for r in agreeing]))
-        reassessment = reassess_envelope_conflict({"status": "strong", "lag_sec": envelope_lag,
-                                                  "method": method, "bands": bands})
+        reassessment = reassess_envelope_conflict(
+            {"status": "strong", "lag_sec": envelope_lag, "method": method, "bands": bands}
+        )
         if reassessment["decision"] == "conflict":
             # Narration can share another scene's amplitude pattern without
             # sharing its waveform. Such an envelope peak does not establish
@@ -191,24 +244,39 @@ def _check_conflicts(agreeing, method, bands, start, end):
             conflict = reassessment["waveform"]["conflict"]
             agreeing, method = [], None
         elif reassessment["decision"] == "remeasure":
-            conflict = {"reason": "Raw carrier statistics are incomplete", "missing_statistics": reassessment["missing_statistics"]}
+            conflict = {
+                "reason": "Raw carrier statistics are incomplete",
+                "missing_statistics": reassessment["missing_statistics"],
+            }
             agreeing, method = [], None
     if agreeing and method in {"waveform", "cross_band_waveform"}:
         consensus_lag = float(np.median([r["lag_sec"] for r in agreeing]))
-        contrary_raw = [{"name": name, **row} for name, row in bands.items() if name != "full"
-                        and raw_peak_supported(row, require_unique=True)
-                        and abs(row["lag_sec"] - consensus_lag) > .10]
+        contrary_raw = [
+            {"name": name, **row}
+            for name, row in bands.items()
+            if name != "full"
+            and raw_peak_supported(row, require_unique=True)
+            and abs(row["lag_sec"] - consensus_lag) > 0.10
+        ]
         if contrary_raw:
-            conflict = {"kind": "mixed_raw_lags", "reason": "Disjoint frequency bands support incompatible local lags",
-                        "consensus_lag_sec": consensus_lag, "consensus_method": method,
-                        "raw_bands": contrary_raw,
-                        "suggested_windows": [{"start_sec": float(t), "end_sec": min(end, float(t + 2))}
-                                              for t in np.arange(start, max(start, end - 1), 1.0)]}
+            conflict = {
+                "kind": "mixed_raw_lags",
+                "reason": "Disjoint frequency bands support incompatible local lags",
+                "consensus_lag_sec": consensus_lag,
+                "consensus_method": method,
+                "raw_bands": contrary_raw,
+                "suggested_windows": [
+                    {"start_sec": float(t), "end_sec": min(end, float(t + 2))}
+                    for t in np.arange(start, max(start, end - 1), 1.0)
+                ],
+            }
             agreeing, method = [], None
     return agreeing, method, conflict
 
 
-def _waveform_window(main: np.ndarray, ad: np.ndarray, sr: int, start: float, end: float, *, search_radius_sec: float = 2.0) -> dict[str, Any]:
+def _waveform_window(
+    main: np.ndarray, ad: np.ndarray, sr: int, start: float, end: float, *, search_radius_sec: float = 2.0
+) -> dict[str, Any]:
     # Shift the bounded search at the ends so the template itself still covers
     # the requested short tail; guards never require extrapolated audio.
     size = min(len(main), len(ad))
@@ -240,11 +308,19 @@ def _waveform_window(main: np.ndarray, ad: np.ndarray, sr: int, start: float, en
                 agreeing = chunk_consensus
                 method = "separated_envelope_chunks"
     agreeing, method, conflict = _check_conflicts(agreeing, method, bands, start, end)
-    return {"status": "strong" if agreeing else "weak",
-            "lag_sec": float(np.median([r["lag_sec"] for r in agreeing])) if agreeing else None,
-            "method": method, "bands": bands, "envelopes": envelopes,
-            "chunks": chunks, "chunk_consensus": chunk_consensus,
-            "conflict": conflict,
-            "statistical_consensus": statistical_consensus, "signal": signal,
-            "template_start_sec": start, "template_end_sec": end,
-            "sample_start_sec": left / sr, "sample_end_sec": right / sr}
+    return {
+        "status": "strong" if agreeing else "weak",
+        "lag_sec": float(np.median([r["lag_sec"] for r in agreeing])) if agreeing else None,
+        "method": method,
+        "bands": bands,
+        "envelopes": envelopes,
+        "chunks": chunks,
+        "chunk_consensus": chunk_consensus,
+        "conflict": conflict,
+        "statistical_consensus": statistical_consensus,
+        "signal": signal,
+        "template_start_sec": start,
+        "template_end_sec": end,
+        "sample_start_sec": left / sr,
+        "sample_end_sec": right / sr,
+    }

@@ -9,13 +9,13 @@ story order and decide whose numbering is correct.
 
 from __future__ import annotations
 
+import logging
+import os
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-import logging
-import os
 from pathlib import Path
 
 import numpy as np
@@ -28,10 +28,10 @@ LABEL_SOURCES = ("auto", "video", "ad")
 _RECAP_WINDOW_SEC = 300.0
 _RECAP_WINDOW_FRACTION = 0.25
 _CLIP_OFFSET_BIN_SEC = 0.1
-_DENSE_MATCHES_PER_SEC = 12   # identical audio gives ~35; reused score gives a few
+_DENSE_MATCHES_PER_SEC = 12  # identical audio gives ~35; reused score gives a few
 _MIN_CLIP_SEC = 2
-_MIN_RECAP_CLIPS = 2          # a montage of scenes, not one continuous shared sequence
-_SHARED_EPISODES = 3          # opening audio matching this many episodes is titles, not a recap
+_MIN_RECAP_CLIPS = 2  # a montage of scenes, not one continuous shared sequence
+_SHARED_EPISODES = 3  # opening audio matching this many episodes is titles, not a recap
 
 log = logging.getLogger("hearalong_companion_engine")
 
@@ -86,7 +86,7 @@ def relabel_stem(stem: str, key: EpisodeKey) -> str:
     match = _TAG.search(stem)
     if match is None:
         return f"{tag} - {stem}"
-    return stem[:match.start()] + tag + stem[match.end():]
+    return stem[: match.start()] + tag + stem[match.end() :]
 
 
 def _replayed_clips(later: Recording, earlier: Recording) -> list[tuple[int, int, int]]:
@@ -103,8 +103,9 @@ def _replayed_clips(later: Recording, earlier: Recording) -> list[tuple[int, int
     bins = np.round((t_earlier[story] - t_later[story]) / _CLIP_OFFSET_BIN_SEC).astype(np.int64)
     seconds = np.floor(t_later[story]).astype(np.int64)
     # Each match also counts for neighbouring offset bins, so quantization edges agree.
-    cells, counts = np.unique(np.stack([np.concatenate([bins - 1, bins, bins + 1]), np.tile(seconds, 3)]),
-                              axis=1, return_counts=True)
+    cells, counts = np.unique(
+        np.stack([np.concatenate([bins - 1, bins, bins + 1]), np.tile(seconds, 3)]), axis=1, return_counts=True
+    )
     dense = cells[:, counts >= _DENSE_MATCHES_PER_SEC]
     clips = []
     for offset in np.unique(dense[0]):
@@ -124,18 +125,22 @@ def _replayed_clips(later: Recording, earlier: Recording) -> list[tuple[int, int
 def _story_order_votes(matches: Sequence[ContentMatch]) -> tuple[int, int]:
     """Count recaps whose story order agrees only with the video or only with the AD numbering."""
     n = len(matches)
-    clips = {(i, j): _replayed_clips(matches[i].video, matches[j].video)
-             for i in range(n) for j in range(n) if i != j}
+    clips = {(i, j): _replayed_clips(matches[i].video, matches[j].video) for i in range(n) for j in range(n) if i != j}
     video_votes = ad_votes = 0
     for i, later in enumerate(matches):
-        owners = Counter(second for j in range(n) if j != i
-                         for second in {s for start, end, _ in clips[i, j] for s in range(start, end)})
+        owners = Counter(
+            second
+            for j in range(n)
+            if j != i
+            for second in {s for start, end, _ in clips[i, j] for s in range(start, end)}
+        )
         shared = {second for second, count in owners.items() if count >= _SHARED_EPISODES}
         for j, earlier in enumerate(matches):
             if i == j or not (later.changed or earlier.changed):
                 continue
-            recap = [clip for clip in clips[i, j]
-                     if sum(s not in shared for s in range(clip[0], clip[1])) >= _MIN_CLIP_SEC]
+            recap = [
+                clip for clip in clips[i, j] if sum(s not in shared for s in range(clip[0], clip[1])) >= _MIN_CLIP_SEC
+            ]
             if len(recap) < _MIN_RECAP_CLIPS:
                 continue
             video_order = earlier.video.key < later.video.key
@@ -148,19 +153,26 @@ def _story_order_votes(matches: Sequence[ContentMatch]) -> tuple[int, int]:
     return video_votes, ad_votes
 
 
-def _resolve_unconfirmed(confirmed: set[int], unresolved: list[int], video_hits: dict[int, list[int]],
-                         ad_hits: dict[int, list[int]]) -> tuple[dict[int, int], set[int]]:
+def _resolve_unconfirmed(
+    confirmed: set[int], unresolved: list[int], video_hits: dict[int, list[int]], ad_hits: dict[int, list[int]]
+) -> tuple[dict[int, int], set[int]]:
     """Repair only unique mutual matches; keep unclaimed pairs for per-episode checks."""
-    repaired = {i: video_hits[i][0] for i in unresolved
-                if len(video_hits[i]) == 1 and video_hits[i][0] in ad_hits and ad_hits[video_hits[i][0]] == [i]}
+    repaired = {
+        i: video_hits[i][0]
+        for i in unresolved
+        if len(video_hits[i]) == 1 and video_hits[i][0] in ad_hits and ad_hits[video_hits[i][0]] == [i]
+    }
     used_videos, used_ads = set(confirmed) | set(repaired), set(confirmed) | set(repaired.values())
-    kept = {i for i in unresolved if i not in used_videos and i not in used_ads
-            and not video_hits[i] and not ad_hits[i]}
+    kept = {
+        i for i in unresolved if i not in used_videos and i not in used_ads and not video_hits[i] and not ad_hits[i]
+    }
     return repaired, kept
 
 
 def resolve_content_pairs(
-    pairs: Sequence[tuple[Recording, Recording]], *, label_from: str = "auto",
+    pairs: Sequence[tuple[Recording, Recording]],
+    *,
+    label_from: str = "auto",
 ) -> ContentPairing:
     """Confirm filename pairs by audio, repair unique swaps, and report the rest.
 
@@ -193,15 +205,18 @@ def resolve_content_pairs(
 
     matches: list[ContentMatch] = []
     for i in sorted(confirmed | kept):
-        matches.append(ContentMatch(videos[i].key, videos[i], ads[i], coverage[i, i],
-                                    i in confirmed, False, "filenames"))
+        matches.append(
+            ContentMatch(videos[i].key, videos[i], ads[i], coverage[i, i], i in confirmed, False, "filenames")
+        )
         if i in kept:
             result.notes.append(
                 f"{videos[i].key.label}: the audio did not confirm this filename pairing, and neither file matches "
                 "another episode. It may differ in speed or mix; the per-episode identity check will decide."
             )
-    swapped = [ContentMatch(videos[i].key, videos[i], ads[j], coverage[i, j], True, True, "video")
-               for i, j in sorted(repaired.items())]
+    swapped = [
+        ContentMatch(videos[i].key, videos[i], ads[j], coverage[i, j], True, True, "video")
+        for i, j in sorted(repaired.items())
+    ]
     source = label_from
     if swapped and label_from == "auto":
         source = _auto_label_source(matches + swapped, result.notes)
@@ -221,15 +236,21 @@ def _auto_label_source(matches: Sequence[ContentMatch], notes: list[str]) -> str
     with _quiet_log():
         video_votes, ad_votes = _story_order_votes(matches)
     if ad_votes and not video_votes:
-        notes.append(f"Recaps replay earlier episodes in story order: {ad_votes} recap(s) fit only the AD "
-                     "numbering, so the swapped episodes are numbered from the AD filenames.")
+        notes.append(
+            f"Recaps replay earlier episodes in story order: {ad_votes} recap(s) fit only the AD "
+            "numbering, so the swapped episodes are numbered from the AD filenames."
+        )
         return "ad"
     if video_votes and not ad_votes:
-        notes.append(f"Recaps replay earlier episodes in story order: {video_votes} recap(s) fit only the "
-                     "video numbering, so the swapped episodes keep their video filenames' numbers.")
+        notes.append(
+            f"Recaps replay earlier episodes in story order: {video_votes} recap(s) fit only the "
+            "video numbering, so the swapped episodes keep their video filenames' numbers."
+        )
         return "video"
-    notes.append("Recap evidence does not settle which filenames are numbered correctly; the swapped episodes keep "
-                 "their video filenames' numbers. Use --label-from ad to number them from the AD filenames instead.")
+    notes.append(
+        "Recap evidence does not settle which filenames are numbered correctly; the swapped episodes keep "
+        "their video filenames' numbers. Use --label-from ad to number them from the AD filenames instead."
+    )
     return "video"
 
 
@@ -276,7 +297,11 @@ def _ad_reason(ad: Recording, hits: list[int], videos, used_videos, video_hits) 
 
 def load_recording_features(path: Path, config: SyncConfig, *, video: bool, threads: int = 1) -> FingerprintFeatures:
     """Fingerprint the same analysis audio alignment uses, sharing its cache entries."""
-    from hearalong_companion_engine.features.analysis_audio import ad_analysis_stream, analysis_stream, load_analysis_audio
+    from hearalong_companion_engine.features.analysis_audio import (
+        ad_analysis_stream,
+        analysis_stream,
+        load_analysis_audio,
+    )
     from hearalong_companion_engine.media.probe import probe
     from hearalong_companion_engine.quality import fingerprint_features
 
@@ -290,20 +315,26 @@ def _parallel_reads(files: int) -> int:
     import psutil
 
     # Landmark extraction holds roughly 1 GiB of spectrogram per hour of audio.
-    by_memory = int(psutil.virtual_memory().available // (2 * 1024 ** 3))
+    by_memory = int(psutil.virtual_memory().available // (2 * 1024**3))
     return max(1, min(8, files, (os.cpu_count() or 2) // 2, by_memory))
 
 
 def check_season_content(
-    pairs: Sequence[EpisodePair], config: SyncConfig, *, label_from: str = "auto",
+    pairs: Sequence[EpisodePair],
+    config: SyncConfig,
+    *,
+    label_from: str = "auto",
     echo: Callable[[str], None] = print,
 ) -> tuple[list[EpisodePair], list[DiscoveryIssue], list[str], list[dict]]:
     """Confirm or repair filename pairs by audio; return pairs, issues, notes and records.
 
     A pair with a file that cannot be decoded keeps its filename pairing.
     """
-    files = [(index, video, path) for index, pair in enumerate(pairs)
-             for video, path in ((True, pair.video_path), (False, pair.ad_path))]
+    files = [
+        (index, video, path)
+        for index, pair in enumerate(pairs)
+        for video, path in ((True, pair.video_path), (False, pair.ad_path))
+    ]
     workers = _parallel_reads(len(files))
     echo(f"Content check: comparing the audio of {len(pairs)} episode pair(s), {workers} file(s) at a time.")
     features: dict[tuple[int, bool], FingerprintFeatures] = {}
@@ -311,19 +342,23 @@ def check_season_content(
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
         with _quiet_log():
-            futures = {pool.submit(load_recording_features, path, config, video=video,
-                                   threads=max(1, (os.cpu_count() or 2) // workers)): (index, video, path)
-                       for index, video, path in files}
+            futures = {
+                pool.submit(
+                    load_recording_features, path, config, video=video, threads=max(1, (os.cpu_count() or 2) // workers)
+                ): (index, video, path)
+                for index, video, path in files
+            }
             pending, done = set(futures), 0
             while pending:
                 # A bounded wait keeps Ctrl+C responsive on Windows.
                 finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
                 for future in finished:
                     index, video, path = futures[future]
-                    try:
-                        features[index, video] = future.result()
-                    except Exception as exc:
+                    exc = future.exception()
+                    if isinstance(exc, Exception):
                         notes.append(f"Content check could not read {path.name} ({exc}); its pair relies on filenames.")
+                    else:
+                        features[index, video] = future.result()
                     done += 1
                     echo(f"Content check: read {done} of {len(files)} files.")
     except BaseException:
@@ -333,8 +368,13 @@ def check_season_content(
 
     readable = [i for i in range(len(pairs)) if (i, True) in features and (i, False) in features]
     resolved = resolve_content_pairs(
-        [(Recording(pairs[i].video_path, pairs[i].key, features[i, True]),
-          Recording(pairs[i].ad_path, pairs[i].key, features[i, False])) for i in readable],
+        [
+            (
+                Recording(pairs[i].video_path, pairs[i].key, features[i, True]),
+                Recording(pairs[i].ad_path, pairs[i].key, features[i, False]),
+            )
+            for i in readable
+        ],
         label_from=label_from,
     )
     output_roots = {pair.video_path: pair.output_path.parent.parent for pair in pairs}
@@ -346,10 +386,20 @@ def check_season_content(
             stem = relabel_stem(stem, match.key)
         output = output_roots[match.video.path] / f"Season {match.key.season:02d}" / f"{stem}.AD.mkv"
         corrected.append(EpisodePair(match.key, match.video.path, match.ad.path, output))
-        records.append({"episode": match.key.label, "video": str(match.video.path), "ad": str(match.ad.path),
-                        "coverage": round(match.coverage, 4), "confirmed": match.confirmed,
-                        "changed": match.changed, "label_source": match.label_source})
+        records.append(
+            {
+                "episode": match.key.label,
+                "video": str(match.video.path),
+                "ad": str(match.ad.path),
+                "coverage": round(match.coverage, 4),
+                "confirmed": match.confirmed,
+                "changed": match.changed,
+                "label_source": match.label_source,
+            }
+        )
     confirmed = sum(match.confirmed and not match.changed for match in resolved.pairs)
     repaired = sum(match.changed for match in resolved.pairs)
-    echo(f"Content check: {confirmed} of {len(readable)} readable pair(s) confirmed by their audio, {repaired} re-paired.")
+    echo(
+        f"Content check: {confirmed} of {len(readable)} readable pair(s) confirmed by their audio, {repaired} re-paired."
+    )
     return sorted(corrected, key=lambda pair: pair.key), resolved.issues, notes + resolved.notes, records

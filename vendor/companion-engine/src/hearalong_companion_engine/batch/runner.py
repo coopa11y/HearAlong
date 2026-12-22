@@ -2,17 +2,11 @@
 
 from __future__ import annotations
 
-from collections import Counter, deque
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
 import ctypes
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -20,17 +14,30 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Event
 import time
-from typing import Callable, Iterable
 import uuid
+from collections import Counter, deque
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Event
 
 import psutil
 
 from hearalong_companion_engine import __version__
+from hearalong_companion_engine.batch.transaction import (
+    ALGORITHM_REVISION,
+    commit_matches,
+    commit_state,
+    content_signature,
+    read_record,
+    same_processing_identity,
+    signature_matches,
+)
 from hearalong_companion_engine.config import SyncConfig
-from hearalong_companion_engine.batch.transaction import (ALGORITHM_REVISION, commit_matches, commit_state, content_signature,
-                                      read_record, same_processing_identity, signature_matches)
 from hearalong_companion_engine.media.output import validate_output_path
 from hearalong_companion_engine.quality import QC_POLICY_REVISION
 
@@ -83,7 +90,7 @@ class _Job:
 
 
 def _timestamp() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _canonical(path: str | Path) -> str:
@@ -103,8 +110,9 @@ def atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as handle:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as handle:
             temporary = Path(handle.name)
             json.dump(value, handle, ensure_ascii=False, indent=2, allow_nan=False)
             handle.write("\n")
@@ -135,20 +143,21 @@ def _owner_has_exited(owner: dict) -> bool:
         started = datetime.fromisoformat(owner["started"]).timestamp()
         worker = owner.get("worker_pid")
         worker_created = owner.get("worker_created")
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return False
     # Lock timestamps have one-second resolution.
     if not _process_gone(pid, lambda created: created > started + 1):
         return False
     # A worker can outlive its parent; without its creation time a live PID must be assumed to be it.
     return worker is None or _process_gone(
-        int(worker), lambda created: worker_created is not None and abs(created - worker_created) > 0.01)
+        int(worker), lambda created: worker_created is not None and abs(created - worker_created) > 0.01
+    )
 
 
 def _reclaim_if_abandoned(path: Path) -> bool:
     try:
         owner = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
     if not isinstance(owner, dict) or not _owner_has_exited(owner):
         return False
@@ -159,7 +168,7 @@ def _reclaim_if_abandoned(path: Path) -> bool:
         return False
     try:
         claimed = json.loads(abandoned.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         claimed = {}
     if claimed.get("token") != owner.get("token"):
         # Another run reclaimed it first and wrote a live lock; put that lock back untouched.
@@ -177,14 +186,30 @@ class _ExtendedLimits(ctypes.Structure):
     """JOBOBJECT_EXTENDED_LIMIT_INFORMATION, flattened."""
 
     _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
-        ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32),
-        *[(name, ctypes.c_uint64) for name in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-                                                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")],
-        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+        *[
+            (name, ctypes.c_uint64)
+            for name in (
+                "ReadOperationCount",
+                "WriteOperationCount",
+                "OtherOperationCount",
+                "ReadTransferCount",
+                "WriteTransferCount",
+                "OtherTransferCount",
+            )
+        ],
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
     ]
 
 
@@ -207,7 +232,8 @@ def _kill_with_parent(proc: subprocess.Popen) -> None:
         job = kernel32.CreateJobObjectW(None, None)
         limits = _ExtendedLimits(LimitFlags=_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
         if not job or not kernel32.SetInformationJobObject(
-                job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)):
+            job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
             log.warning("Could not tie season workers to this run (error %d)", ctypes.get_last_error())
             return
         _worker_job = job
@@ -236,8 +262,13 @@ def _exclusive_lock(path: Path, description: str):
             "If a previous run crashed, confirm its parent and worker processes have stopped before removing this lock."
         ) from exc
     try:
-        owner = {"token": token, "pid": os.getpid(), "host": socket.gethostname(),
-                 "started": _timestamp(), "description": description}
+        owner = {
+            "token": token,
+            "pid": os.getpid(),
+            "host": socket.gethostname(),
+            "started": _timestamp(),
+            "description": description,
+        }
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(owner, handle)
             handle.flush()
@@ -247,7 +278,7 @@ def _exclusive_lock(path: Path, description: str):
         try:
             if json.loads(path.read_text(encoding="utf-8")).get("token") == token:
                 path.unlink()
-        except (OSError, ValueError):
+        except OSError, ValueError:
             log.warning("Could not release run lock: %s", path)
 
 
@@ -266,8 +297,10 @@ def _stop_process_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW, check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
         )
     else:
         try:
@@ -291,13 +324,22 @@ def _episode_workspace(job: _Job, progress: dict) -> tuple[Path, Path]:
     """Only resume an episode directory directly beneath the configured work root."""
     local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
     configured_root = os.environ.get("HEARALONG_PREPARATION_WORK_DIR")
-    work_root = (Path(os.path.expandvars(configured_root)).expanduser() if configured_root else
-                 (Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine") / "episodes")
+    work_root = (
+        Path(os.path.expandvars(configured_root)).expanduser()
+        if configured_root
+        else (Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine")
+        / "episodes"
+    )
     work_root = work_root.resolve()
     work_root.mkdir(parents=True, exist_ok=True)
     previous_work = Path(progress.get("work_path", "")).resolve()
-    if (job.resume and same_processing_identity(progress.get("fingerprint"), job.fingerprint) and previous_work.parent == work_root
-            and previous_work.name.startswith("episode-") and previous_work.is_dir()):
+    if (
+        job.resume
+        and same_processing_identity(progress.get("fingerprint"), job.fingerprint)
+        and previous_work.parent == work_root
+        and previous_work.name.startswith("episode-")
+        and previous_work.is_dir()
+    ):
         work_path = previous_work
     else:
         work_path = Path(tempfile.mkdtemp(prefix="episode-", dir=work_root))
@@ -309,8 +351,14 @@ def _worker_environment(work_path: Path, threads: int) -> dict[str, str]:
     for name in ("TEMP", "TMP", "TMPDIR"):
         env[name] = str(work_path)
     env["HEARALONG_PREPARATION_STAGING_DIR"] = str(work_path / "publication")
-    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-                 "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
+    for name in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "BLIS_NUM_THREADS",
+    ):
         env[name] = str(max(1, threads // 2))
     env["HEARALONG_PREPARATION_THREADS"] = str(threads)
     source_root = str(Path(__file__).resolve().parents[2])
@@ -346,7 +394,31 @@ def _record_worker_result(job: _Job, returncode: int) -> None:
         result.error = f"Worker exited with code {returncode} without a valid result: {exc}. See {result.log_path}"
 
 
-def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepare: bool, canceled: Event) -> EpisodeResult:
+def _retain_or_clean_workspace(job: _Job, work_root: Path, work_path: Path) -> None:
+    result = job.result
+    # Only the fresh child directory allocated above is disposable.
+    resolved = work_path.resolve()
+    if result.status != "completed" and not result.retained_local_path:
+        progress = read_record(job.progress_path)
+        candidate = Path(progress.get("local_path", "")).resolve()
+        if (
+            progress.get("fingerprint") == job.fingerprint
+            and candidate.is_relative_to(resolved)
+            and candidate.is_file()
+        ):
+            result.retained_local_path = str(candidate)
+            result.phase = progress.get("phase", "pending")
+    retained = Path(result.retained_local_path).resolve() if result.retained_local_path else None
+    preserve = retained is not None and retained.is_relative_to(resolved) and retained.is_file()
+    if preserve:
+        log.warning("[%s] Unpublished render retained at: %s", result.label, retained)
+    elif resolved.parent == work_root.resolve() and resolved.name.startswith("episode-"):
+        shutil.rmtree(resolved, ignore_errors=True)
+
+
+def _run_worker(
+    job: _Job, *, config: dict, threads: int, overwrite: bool, prepare: bool, canceled: Event
+) -> EpisodeResult:
     result = job.result
     started = time.monotonic()
     work_path = None
@@ -359,31 +431,52 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
             # Check after acquiring the reservation, closing the race between
             # independent state directories scheduling the same destination.
             progress = read_record(job.progress_path)
-            recoverable = (job.resume and same_processing_identity(progress.get("fingerprint"), job.fingerprint)
-                           and progress.get("phase") in {"locally_verified", "published"})
+            recoverable = (
+                job.resume
+                and same_processing_identity(progress.get("fingerprint"), job.fingerprint)
+                and progress.get("phase") in {"locally_verified", "published"}
+            )
             if Path(result.output_path).exists() and not overwrite and not recoverable:
                 result.status = "conflict"
-                result.error = "Output already exists without a matching completion receipt; use --overwrite to replace it."
+                result.error = (
+                    "Output already exists without a matching completion receipt; use --overwrite to replace it."
+                )
                 return result
             work_root, work_path = _episode_workspace(job, progress)
             spec = {
-                "attempt_id": job.attempt_id, "label": result.label,
-                "video_path": result.video_path, "ad_path": result.ad_path,
-                "output_path": result.output_path, "report_path": result.report_path,
-                "result_path": str(job.result_path), "config": config, "threads": threads,
-                "prepare": prepare, "work_path": str(work_path),
-                "fingerprint": job.fingerprint, "progress_path": str(job.progress_path),
-                "qc_path": result.qc_path, "commit_path": result.commit_path, "overwrite": overwrite,
+                "attempt_id": job.attempt_id,
+                "label": result.label,
+                "video_path": result.video_path,
+                "ad_path": result.ad_path,
+                "output_path": result.output_path,
+                "report_path": result.report_path,
+                "result_path": str(job.result_path),
+                "config": config,
+                "threads": threads,
+                "prepare": prepare,
+                "work_path": str(work_path),
+                "fingerprint": job.fingerprint,
+                "progress_path": str(job.progress_path),
+                "qc_path": result.qc_path,
+                "commit_path": result.commit_path,
+                "overwrite": overwrite,
                 "resume": job.resume,
             }
             atomic_json(job.spec_path, spec)
             env = _worker_environment(work_path, threads)
-            options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+            options = (
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+                if os.name == "nt"
+                else {"start_new_session": True}
+            )
             with Path(result.log_path).open("wb") as log_file:
                 proc = subprocess.Popen(
                     [sys.executable, "-m", "hearalong_companion_engine.batch.worker", str(job.spec_path)],
-                    stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
-                    env=env, **options,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    **options,
                 )
                 try:
                     _kill_with_parent(proc)
@@ -409,25 +502,12 @@ def _run_worker(job: _Job, *, config: dict, threads: int, overwrite: bool, prepa
     except BatchStateError as exc:
         result.status, result.error = "conflict", str(exc)
     except Exception as exc:
+        log.debug("[%s] Episode worker failed", result.label, exc_info=True)
         result.status, result.error = "failed", f"{type(exc).__name__}: {exc}"
     finally:
         result.elapsed_sec = time.monotonic() - started
         if work_path is not None:
-            # Only the fresh child directory allocated above is disposable.
-            resolved = work_path.resolve()
-            if result.status != "completed" and not result.retained_local_path:
-                progress = read_record(job.progress_path)
-                candidate = Path(progress.get("local_path", "")).resolve()
-                if (progress.get("fingerprint") == job.fingerprint and candidate.is_relative_to(resolved)
-                        and candidate.is_file()):
-                    result.retained_local_path = str(candidate)
-                    result.phase = progress.get("phase", "pending")
-            retained = Path(result.retained_local_path).resolve() if result.retained_local_path else None
-            preserve = retained is not None and retained.is_relative_to(resolved) and retained.is_file()
-            if preserve:
-                log.warning("[%s] Unpublished render retained at: %s", result.label, retained)
-            elif resolved.parent == work_root.resolve() and resolved.name.startswith("episode-"):
-                shutil.rmtree(resolved, ignore_errors=True)
+            _retain_or_clean_workspace(job, work_root, work_path)
     return result
 
 
@@ -435,7 +515,9 @@ def _validate_season_paths(pairs: list, state_dir: Path, state_path: Path) -> li
     protected = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path, pair.output_path)]
     input_paths = [Path(p) for pair in pairs for p in (pair.video_path, pair.ad_path)]
     labels = [pair.key.label for pair in pairs]
-    if len(set(labels)) != len(labels) or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or label in {".", ".."} for label in labels):
+    if len(set(labels)) != len(labels) or any(
+        not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or label in {".", ".."} for label in labels
+    ):
         raise ValueError("Episode labels must be unique and safe filenames")
     outputs = [_canonical(pair.output_path) for pair in pairs]
     if len(set(outputs)) != len(outputs):
@@ -444,7 +526,15 @@ def _validate_season_paths(pairs: list, state_dir: Path, state_path: Path) -> li
         validate_output_path(target, protected)
     for pair in pairs:
         validate_output_path(pair.output_path, input_paths)
-        for suffix in (".job.json", ".result.json", ".report.json", ".qc.json", ".commit.json", ".progress.json", ".log"):
+        for suffix in (
+            ".job.json",
+            ".result.json",
+            ".report.json",
+            ".qc.json",
+            ".commit.json",
+            ".progress.json",
+            ".log",
+        ):
             validate_output_path(state_dir / "episodes" / f"{pair.key.label}{suffix}", protected)
     return labels
 
@@ -463,8 +553,17 @@ def _load_or_create_state(state_path: Path) -> dict:
     return state
 
 
-def _run_queue(scheduled_jobs: dict[str, _Job], *, jobs: int, worker_config: dict, threads_per_job: int,
-               overwrite: bool, prepare: bool, checkpoint: Callable, emit: Callable) -> bool:
+def _run_queue(
+    scheduled_jobs: dict[str, _Job],
+    *,
+    jobs: int,
+    worker_config: dict,
+    threads_per_job: int,
+    overwrite: bool,
+    prepare: bool,
+    checkpoint: Callable,
+    emit: Callable,
+) -> bool:
     """Run in discovery order. Keep all jobs available for interrupted checkpoint repair."""
     pending = deque(scheduled_jobs.values())
     canceled = Event()
@@ -478,8 +577,15 @@ def _run_queue(scheduled_jobs: dict[str, _Job], *, jobs: int, worker_config: dic
                     job.result.status = "running"
                     checkpoint(job, job.result)
                     emit("start", job.result)
-                    future = pool.submit(_run_worker, job, config=worker_config, threads=threads_per_job,
-                                         overwrite=overwrite, prepare=prepare, canceled=canceled)
+                    future = pool.submit(
+                        _run_worker,
+                        job,
+                        config=worker_config,
+                        threads=threads_per_job,
+                        overwrite=overwrite,
+                        prepare=prepare,
+                        canceled=canceled,
+                    )
                     active[future] = job
                 done, _ = wait(active, timeout=0.2, return_when=FIRST_COMPLETED)
                 for future in done:
@@ -494,7 +600,7 @@ def _run_queue(scheduled_jobs: dict[str, _Job], *, jobs: int, worker_config: dic
                 try:
                     future.result()
                 except Exception:
-                    pass
+                    log.debug("[%s] Worker failed during cancellation", job.result.label, exc_info=True)
                 if job.result.status not in _SUCCESS:
                     job.result.status = "canceled"
                 checkpoint(job, job.result)
@@ -509,6 +615,31 @@ def _run_queue(scheduled_jobs: dict[str, _Job], *, jobs: int, worker_config: dic
             if not interrupted:
                 raise
     return interrupted
+
+
+def _episode_job(pair, state_dir: Path, resume: bool) -> _Job:
+    label = pair.key.label
+    episode_dir = state_dir / "episodes"
+    episode_dir.mkdir(parents=True, exist_ok=True)
+    result = EpisodeResult(
+        label,
+        "pending",
+        str(Path(pair.video_path).resolve()),
+        str(Path(pair.ad_path).resolve()),
+        str(Path(pair.output_path).resolve()),
+        str(episode_dir / f"{label}.report.json"),
+        str(episode_dir / f"{label}.log"),
+        qc_path=str(episode_dir / f"{label}.qc.json"),
+        commit_path=str(episode_dir / f"{label}.commit.json"),
+    )
+    return _Job(
+        result,
+        {},
+        episode_dir / f"{label}.job.json",
+        episode_dir / f"{label}.result.json",
+        episode_dir / f"{label}.progress.json",
+        resume=resume,
+    )
 
 
 def run_season(
@@ -541,8 +672,13 @@ def run_season(
         message = f"[{result.label}] {event}: {result.status}"
         if result.error:
             message += f" ({result.error})"
-        payload = {"event": event, "label": result.label, "status": result.status,
-                   "message": message, "timestamp": _timestamp()}
+        payload = {
+            "event": event,
+            "label": result.label,
+            "status": result.status,
+            "message": message,
+            "timestamp": _timestamp(),
+        }
         if on_event:
             try:
                 on_event(payload)
@@ -558,23 +694,34 @@ def run_season(
             worker_config["threads"] = threads_per_job
         worker_config["prepare_audio"] = prepare
         # Settings added after receipts existed join the fingerprint only once set, so old receipts stay valid.
-        content_config = {k: v for k, v in worker_config.items()
-                          if k not in {"threads", "device"} and not (k in _LATER_SETTINGS and v is None)}
+        content_config = {
+            k: v
+            for k, v in worker_config.items()
+            if k not in {"threads", "device"} and not (k in _LATER_SETTINGS and v is None)
+        }
         results: dict[str, EpisodeResult] = {}
         scheduled_jobs: dict[str, _Job] = {}
 
         def checkpoint(job: _Job, result: EpisodeResult) -> None:
             previous = state["episodes"].get(result.label, {})
             receipt = previous.get("receipt")
-            entry = {**asdict(result), "fingerprint": job.fingerprint, "config": worker_config,
-                     "prepare": prepare, "updated": _timestamp()}
+            entry = {
+                **asdict(result),
+                "fingerprint": job.fingerprint,
+                "config": worker_config,
+                "prepare": prepare,
+                "updated": _timestamp(),
+            }
             if result.status in _SUCCESS:
                 try:
                     if result.status == "completed":
                         commit = read_record(result.commit_path)
                         if not commit_matches(result.commit_path, job.fingerprint, verify_hash=False):
                             raise ValueError("Publication commit is missing or changed")
-                        entry["output_signature"] = {**_signature(result.output_path), "sha256": commit["output_signature"]["sha256"]}
+                        entry["output_signature"] = {
+                            **_signature(result.output_path),
+                            "sha256": commit["output_signature"]["sha256"],
+                        }
                         entry["report_signature"] = commit["report_signature"]
                         entry["qc_signature"] = commit["qc_signature"]
                     else:
@@ -594,25 +741,21 @@ def run_season(
             atomic_json(state_path, state)
 
         for pair in pairs:
-            label = pair.key.label
-            episode_dir = state_dir / "episodes"
-            episode_dir.mkdir(parents=True, exist_ok=True)
-            result = EpisodeResult(
-                label, "pending", str(Path(pair.video_path).resolve()), str(Path(pair.ad_path).resolve()),
-                str(Path(pair.output_path).resolve()), str(episode_dir / f"{label}.report.json"),
-                str(episode_dir / f"{label}.log"),
-                qc_path=str(episode_dir / f"{label}.qc.json"),
-                commit_path=str(episode_dir / f"{label}.commit.json"),
-            )
+            job = _episode_job(pair, state_dir, resume)
+            result = job.result
+            label = result.label
             results[label] = result
-            job = _Job(result, {}, episode_dir / f"{label}.job.json", episode_dir / f"{label}.result.json",
-                       episode_dir / f"{label}.progress.json", resume=resume)
             try:
-                job.fingerprint = {"video": content_signature(pair.video_path), "ad": content_signature(pair.ad_path),
-                                   "config": content_config, "prepare": prepare,
-                                   "version": __version__, "algorithm_revision": ALGORITHM_REVISION,
-                                   "qc_revision": QC_POLICY_REVISION,
-                                   "output_path": _canonical(pair.output_path)}
+                job.fingerprint = {
+                    "video": content_signature(pair.video_path),
+                    "ad": content_signature(pair.ad_path),
+                    "config": content_config,
+                    "prepare": prepare,
+                    "version": __version__,
+                    "algorithm_revision": ALGORITHM_REVISION,
+                    "qc_revision": QC_POLICY_REVISION,
+                    "output_path": _canonical(pair.output_path),
+                }
                 saved = state["episodes"].get(label, {})
                 receipt = saved.get("receipt", saved)
                 # The worker's final commit is authoritative even if the parent
@@ -625,10 +768,12 @@ def run_season(
                     emit("skip", result)
                     continue
                 completed = committed == "match"
-                review = (receipt.get("status") == "needs_review"
-                          and signature_matches(receipt.get("retained_local_path", ""), receipt.get("local_signature"))
-                          and signature_matches(result.report_path, receipt.get("report_signature"))
-                          and signature_matches(result.qc_path, receipt.get("qc_signature")))
+                review = (
+                    receipt.get("status") == "needs_review"
+                    and signature_matches(receipt.get("retained_local_path", ""), receipt.get("local_signature"))
+                    and signature_matches(result.report_path, receipt.get("report_signature"))
+                    and signature_matches(result.qc_path, receipt.get("qc_signature"))
+                )
                 if completed or (resume and receipt.get("fingerprint") == job.fingerprint and review):
                     if completed:
                         result.status = "completed"
@@ -650,7 +795,14 @@ def run_season(
             scheduled_jobs[label] = job
             checkpoint(job, result)
 
-        interrupted = _run_queue(scheduled_jobs, jobs=jobs, worker_config=worker_config,
-                                 threads_per_job=threads_per_job, overwrite=overwrite, prepare=prepare,
-                                 checkpoint=checkpoint, emit=emit)
+        interrupted = _run_queue(
+            scheduled_jobs,
+            jobs=jobs,
+            worker_config=worker_config,
+            threads_per_job=threads_per_job,
+            overwrite=overwrite,
+            prepare=prepare,
+            checkpoint=checkpoint,
+            emit=emit,
+        )
         return BatchReport([results[label] for label in labels], str(state_path), interrupted)

@@ -84,6 +84,7 @@ def run_pipeline(
         _save_report(report, report_path, publication_error)
         if plots:
             from hearalong_companion_engine.report.plots import plot_anchors, plot_features
+
             plot_features(*plots, workdir.subdir("plots"))
             plot_anchors(plan.anchors, plan.segments, workdir.subdir("plots"))
         print_summary(report, threshold=config.confidence_threshold)
@@ -102,16 +103,30 @@ def _preflight(video_path, ad_path, output_path, report_path, debug_dir, mux) ->
     if debug_dir is not None:
         protected = [p for p in (video_path, ad_path, output_path, report_path) if p is not None]
         for name in (
-            "video_audio.wav", "ad_audio.wav", "ad_audio_hq.wav", "synced_ad.wav",
-            "video_rms.csv", "video_onset.csv", "ad_rms.csv", "ad_onset.csv",
-            "plots/rms_comparison.png", "plots/onset_comparison.png",
-            "plots/anchors.png", "plots/segments.png",
+            "video_audio.wav",
+            "ad_audio.wav",
+            "ad_audio_hq.wav",
+            "synced_ad.wav",
+            "video_rms.csv",
+            "video_onset.csv",
+            "ad_rms.csv",
+            "ad_onset.csv",
+            "plots/rms_comparison.png",
+            "plots/onset_comparison.png",
+            "plots/anchors.png",
+            "plots/segments.png",
         ):
             validate_output_path(debug_dir / name, protected)
 
 
-def _render(sources: Sources, plan: TimingPlan, config: SyncConfig, threads: int,
-            debug: WorkDir | None, output_path: Path | None) -> str | None:
+def _render(
+    sources: Sources,
+    plan: TimingPlan,
+    config: SyncConfig,
+    threads: int,
+    debug: WorkDir | None,
+    output_path: Path | None,
+) -> str | None:
     from hearalong_companion_engine.media.extract import decode_audio
     from hearalong_companion_engine.media.mux import mux_ad_track
     from hearalong_companion_engine.rebuild.export import export_wav
@@ -120,21 +135,35 @@ def _render(sources: Sources, plan: TimingPlan, config: SyncConfig, threads: int
     hq_sr = sources.sample_rate
     log.info("Step 9/12: Rebuilding synced AD track (HQ)")
     y_ad_hq = decode_audio(
-        sources.companion.info, stream_index=sources.companion.index, sr=hq_sr, mono=False,
-        speed_ratio=plan.evidence.speed_stretch, sample_fmt="f32", threads=threads,
+        sources.companion.info,
+        stream_index=sources.companion.index,
+        sr=hq_sr,
+        mono=False,
+        speed_ratio=plan.evidence.speed_stretch,
+        sample_fmt="f32",
+        threads=threads,
     )
     if debug:
         export_wav(y_ad_hq, hq_sr, debug.child("ad_audio_hq.wav"), subtype="FLOAT")
 
     if plan.mode == "warp" and plan.warp_fns is not None:
         from hearalong_companion_engine.rebuild.warp_render import render_from_warp
+
         synced_y = render_from_warp(
-            y_ad_hq, hq_sr, plan.warp_fns, plan.warp_segment_ranges,
-            plan.video_duration, crossfade_ms=config.crossfade_ms,
+            y_ad_hq,
+            hq_sr,
+            plan.warp_fns,
+            plan.warp_segment_ranges,
+            plan.video_duration,
+            crossfade_ms=config.crossfade_ms,
         )
     else:
         synced_y = stitch_segments(
-            y_ad_hq, hq_sr, plan.segments, plan.video_duration, crossfade_ms=config.crossfade_ms,
+            y_ad_hq,
+            hq_sr,
+            plan.segments,
+            plan.video_duration,
+            crossfade_ms=config.crossfade_ms,
         )
     del y_ad_hq
 
@@ -145,10 +174,14 @@ def _render(sources: Sources, plan: TimingPlan, config: SyncConfig, threads: int
         return None
     log.info("Step 10–11/12: Encoding & muxing final MKV")
     mux_ad_track(
-        sources.video.path, synced_y, hq_sr, output_path,
+        sources.video.path,
+        synced_y,
+        hq_sr,
+        output_path,
         codec=config.output_codec,
         bitrate=config.output_bitrate,
-        language=config.ad_language, title=config.ad_title,
+        language=config.ad_language,
+        title=config.ad_title,
         n_existing_audio=len(sources.video.info.audio_streams),
         original_audio=sources.original_audio,
         threads=threads,
@@ -156,8 +189,9 @@ def _render(sources: Sources, plan: TimingPlan, config: SyncConfig, threads: int
     return str(output_path)
 
 
-def _report(plan: TimingPlan, assessment: Assessment, compute: CorrelationBackend,
-            config: SyncConfig, final_output: str | None) -> SyncReport:
+def _report(
+    plan: TimingPlan, assessment: Assessment, compute: CorrelationBackend, config: SyncConfig, final_output: str | None
+) -> SyncReport:
     log.info("Step 12/12: Generating report")
     fp = plan.evidence.fp
     return SyncReport(
@@ -179,8 +213,10 @@ def _report(plan: TimingPlan, assessment: Assessment, compute: CorrelationBacken
         warp_path=plan.warp_path,
         fingerprint_spans=[
             FingerprintSpan(
-                ad_start=s.ad_start, ad_end=s.ad_end,
-                offset=s.offset, matches=s.matches,
+                ad_start=s.ad_start,
+                ad_end=s.ad_end,
+                offset=s.offset,
+                matches=s.matches,
             )
             for s in (fp.spans if fp is not None else [])
         ],
@@ -194,8 +230,9 @@ def _report(plan: TimingPlan, assessment: Assessment, compute: CorrelationBacken
     )
 
 
-def _save_report(report: SyncReport, report_path: Path | None,
-                 publication_error: OutputPublicationError | None) -> None:
+def _save_report(
+    report: SyncReport, report_path: Path | None, publication_error: OutputPublicationError | None
+) -> None:
     """Keep publication failure primary if the requested report path also fails."""
     from hearalong_companion_engine.report.json_report import write_report
 
@@ -205,7 +242,9 @@ def _save_report(report: SyncReport, report_path: Path | None,
             write_report(report, recovery_report)
             log.warning("Recovery report saved to %s", recovery_report)
         except OSError as exc:
-            log.warning("Could not save recovery report: %s. Completed media remains at %s", exc, publication_error.local_path)
+            log.warning(
+                "Could not save recovery report: %s. Completed media remains at %s", exc, publication_error.local_path
+            )
     if report_path:
         try:
             write_report(report, report_path)

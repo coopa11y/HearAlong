@@ -7,10 +7,8 @@ import time
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.batch.runner import EpisodeResult
 from hearalong_companion_engine.cache import ArtifactCache
-from test_season_runner import season
 
 REVIEW_REASON = "Local quality checks require review; output has not been published."
 
@@ -18,13 +16,23 @@ REVIEW_REASON = "Local quality checks require review; output has not been publis
 def test_review_outcome_names_the_episode_its_reason_and_the_unpublished_render():
     from hearalong_companion_engine.batch.cli import _print_outcomes
 
-    result = EpisodeResult(label="S01E04", status="skipped_needs_review", video_path="v", ad_path="a",
-                           output_path="o", report_path="r", log_path="l", error=REVIEW_REASON,
-                           retained_local_path=r"C:\work\S01E04.AD.mkv")
+    result = EpisodeResult(
+        label="S01E04",
+        status="skipped_needs_review",
+        video_path="v",
+        ad_path="a",
+        output_path="o",
+        report_path="r",
+        log_path="l",
+        error=REVIEW_REASON,
+        retained_local_path=r"C:\work\S01E04.AD.mkv",
+    )
     lines = []
     _print_outcomes([result], lines.append)
-    assert lines == [f"S01E04: needs review ({REVIEW_REASON})",
-                     r"  Unpublished render for review: C:\work\S01E04.AD.mkv"]
+    assert lines == [
+        f"S01E04: needs review ({REVIEW_REASON})",
+        r"  Unpublished render for review: C:\work\S01E04.AD.mkv",
+    ]
 
 
 def test_resumed_review_keeps_its_reason(season):
@@ -49,8 +57,10 @@ def test_ctrl_c_during_the_content_check_stops_queued_decodes(monkeypatch, tmp_p
 
     monkeypatch.setattr(content_pairing, "load_recording_features", slow_read)
     monkeypatch.setattr(content_pairing, "_parallel_reads", lambda files: 2)
-    pairs = [EpisodePair(EpisodeKey(1, n), tmp_path / f"v{n}.mkv", tmp_path / f"a{n}.mp3", tmp_path / f"o{n}.mkv")
-             for n in range(1, 21)]
+    pairs = [
+        EpisodePair(EpisodeKey(1, n), tmp_path / f"v{n}.mkv", tmp_path / f"a{n}.mp3", tmp_path / f"o{n}.mkv")
+        for n in range(1, 21)
+    ]
     threading.Timer(0.3, _thread.interrupt_main).start()
     started = time.monotonic()
     with pytest.raises(KeyboardInterrupt):

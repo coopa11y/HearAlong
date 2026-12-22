@@ -10,23 +10,43 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _VIDEO_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".mpg", ".mpeg", ".wmv"}
-_AD_EXTENSIONS = _VIDEO_EXTENSIONS | {".m4a", ".mka", ".mp3", ".wav", ".flac", ".opus", ".ac3", ".eac3", ".aac", ".ogg", ".oga", ".aiff", ".aif", ".wma", ".dts", ".mp2"}
+_AD_EXTENSIONS = _VIDEO_EXTENSIONS | {
+    ".m4a",
+    ".mka",
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".opus",
+    ".ac3",
+    ".eac3",
+    ".aac",
+    ".ogg",
+    ".oga",
+    ".aiff",
+    ".aif",
+    ".wma",
+    ".dts",
+    ".mp2",
+}
 _TAG = re.compile(
     r"(?<![a-z0-9])(?:s(?P<s>\d{1,3})[ ._-]*e(?P<e>\d{1,3})"
-    r"|(?P<xs>\d{1,2})x(?P<xe>\d{2,3}))(?=$|[^a-z0-9]|[ex]\d)", re.I,
+    r"|(?P<xs>\d{1,2})x(?P<xe>\d{2,3}))(?=$|[^a-z0-9]|[ex]\d)",
+    re.IGNORECASE,
 )
-_DOTTED_TAG = re.compile(r"^(\d{1,2})\.(\d{2})[ \t]+(?:-[ \t]+)?[^\W\d_]", re.I)
+_DOTTED_TAG = re.compile(r"^(\d{1,2})\.(\d{2})[ \t]+(?:-[ \t]+)?[^\W\d_]", re.IGNORECASE)
 # Further episodes need an E marker or attached dash ("E02", "-E02", "E01-02"); " - 316" and ".x264" are not.
 _CONTINUATION = re.compile(
     r"^(?:(?P<sep>[ ._]*[-+&]?[ ._]*)e(?P<label>\d{1,3})|(?P<range>-)(?P<bare>\d{1,3}))"
-    r"(?=$|[^a-z0-9]|e\d)", re.I,
+    r"(?=$|[^a-z0-9]|e\d)",
+    re.IGNORECASE,
 )
 _EPISODE = re.compile(
-    r"(?<![a-z0-9])(?:episode|ep|ad|e)[ ._-]*(\d{1,3})(?=$|[^a-z0-9]|e\d)", re.I,
+    r"(?<![a-z0-9])(?:episode|ep|ad|e)[ ._-]*(\d{1,3})(?=$|[^a-z0-9]|e\d)",
+    re.IGNORECASE,
 )
-_FOLDER_SEASON = re.compile(r"(?<![a-z0-9])(?:season[ ._-]*|s)(\d{1,3})(?![a-z0-9])", re.I)
-_INTEGER = re.compile(r"(?<![a-z0-9])\d+(?![a-z0-9])", re.I)
-_VERSION = re.compile(r"(?:^|[ ._-])(?:v|ver|version)[ ._-]*\d+", re.I)
+_FOLDER_SEASON = re.compile(r"(?<![a-z0-9])(?:season[ ._-]*|s)(\d{1,3})(?![a-z0-9])", re.IGNORECASE)
+_INTEGER = re.compile(r"(?<![a-z0-9])\d+(?![a-z0-9])", re.IGNORECASE)
+_VERSION = re.compile(r"(?:^|[ ._-])(?:v|ver|version)[ ._-]*\d+", re.IGNORECASE)
 
 
 @dataclass(frozen=True, order=True)
@@ -82,24 +102,37 @@ def _absolute(path: str | Path) -> Path:
     return Path(os.path.expandvars(path)).expanduser().resolve()
 
 
-def _scan(root: Path, extensions: set[str], exclusions: tuple[Path, ...], issues: list[DiscoveryIssue], *, skip_ad_outputs: bool) -> list[Path]:
+def _scan(
+    root: Path,
+    extensions: set[str],
+    exclusions: tuple[Path, ...],
+    issues: list[DiscoveryIssue],
+    *,
+    skip_ad_outputs: bool,
+) -> list[Path]:
     found: list[Path] = []
 
     def excluded(path: Path) -> bool:
         return any(path.is_relative_to(folder) for folder in exclusions)
 
     def unreadable(exc: OSError) -> None:
-        issues.append(DiscoveryIssue(None, f"Cannot read directory: {exc}", (Path(exc.filename) if exc.filename else root,)))
+        issues.append(
+            DiscoveryIssue(None, f"Cannot read directory: {exc}", (Path(exc.filename) if exc.filename else root,))
+        )
 
     if excluded(root):
         return found
     for current, directories, filenames in os.walk(root, topdown=True, followlinks=False, onerror=unreadable):
         folder = Path(current)
         directories[:] = sorted(
-            (name for name in directories
-             if not (folder / name).is_symlink()
-             and not getattr(folder / name, "is_junction", lambda: False)()
-             and not excluded(folder / name)), key=str.casefold,
+            (
+                name
+                for name in directories
+                if not (folder / name).is_symlink()
+                and not getattr(folder / name, "is_junction", lambda: False)()
+                and not excluded(folder / name)
+            ),
+            key=str.casefold,
         )
         for name in sorted(filenames, key=str.casefold):
             path = folder / name
@@ -151,7 +184,7 @@ def _numeric(stem: str) -> tuple[set[int], str | None]:
         if len(integers) > 1 and len(numbers) == 1:
             return set(), None
         return numbers, "numbered"
-    trailing = re.fullmatch(r"([a-z][a-z ._-]*?)[ ._-]*(\d{1,2})", stem, re.I)
+    trailing = re.fullmatch(r"([a-z][a-z ._-]*?)[ ._-]*(\d{1,2})", stem, re.IGNORECASE)
     if trailing:
         prefix = re.sub(r"[ ._-]+", " ", trailing.group(1)).strip().casefold()
         if prefix in {"h", "x", "v", "ver", "version"}:
@@ -226,12 +259,14 @@ def _can_infer_season(video: list[_Evidence], audio: list[_Evidence]) -> bool:
 
 
 def _known_season_hints(
-    video: list[_Evidence], audio: list[_Evidence], selected: set[int],
+    video: list[_Evidence],
+    audio: list[_Evidence],
+    selected: set[int],
 ) -> tuple[int | None, int | None]:
     """Transfer one evidenced season only across two unambiguous number matches."""
+
     def relevant(items: list[_Evidence]) -> list[_Evidence]:
-        return [item for item in items
-                if not selected or not item.season_tags or item.season_tags & selected]
+        return [item for item in items if not selected or not item.season_tags or item.season_tags & selected]
 
     video, audio = relevant(video), relevant(audio)
     known = {season for item in video + audio for season in item.season_tags}
@@ -240,27 +275,37 @@ def _known_season_hints(
     season = next(iter(known))
 
     def hint_for(unseasoned: list[_Evidence], counterpart: list[_Evidence]) -> int | None:
-        candidates = [item for item in unseasoned
-                      if not item.season_tags and not item.keys and not item.reason
-                      and len(item.numbers) == 1 and item.pattern]
+        candidates = [
+            item
+            for item in unseasoned
+            if not item.season_tags and not item.keys and not item.reason and len(item.numbers) == 1 and item.pattern
+        ]
         if len({item.pattern for item in candidates}) != 1:
             return None
         candidate_counts = Counter(number for item in candidates for number in item.numbers)
         tagged_counts = Counter(
-            key.episode for item in counterpart if not item.reason and len(item.keys) == 1
-            for key in item.keys if key.season == season
+            key.episode
+            for item in counterpart
+            if not item.reason and len(item.keys) == 1
+            for key in item.keys
+            if key.season == season
         )
-        blocked_numbers = {key.episode for item in counterpart if item.reason
-                           for key in item.keys if key.season == season}
-        matching = {number for number, count in candidate_counts.items()
-                    if count == 1 and tagged_counts[number] == 1 and number not in blocked_numbers}
+        blocked_numbers = {
+            key.episode for item in counterpart if item.reason for key in item.keys if key.season == season
+        }
+        matching = {
+            number
+            for number, count in candidate_counts.items()
+            if count == 1 and tagged_counts[number] == 1 and number not in blocked_numbers
+        }
         return season if len(matching) >= 2 else None
 
     return hint_for(video, audio), hint_for(audio, video)
 
 
-def _match_episodes(videos: list[_Evidence], audio: list[_Evidence], selected: set[int],
-                    output_dir: Path, result: DiscoveryResult) -> None:
+def _match_episodes(
+    videos: list[_Evidence], audio: list[_Evidence], selected: set[int], output_dir: Path, result: DiscoveryResult
+) -> None:
     """Reject ambiguous claims on either side before proposing output paths."""
     blocked: set[EpisodeKey] = set()
 
@@ -285,8 +330,9 @@ def _match_episodes(videos: list[_Evidence], audio: list[_Evidence], selected: s
     for key in sorted(by_video.keys() | by_audio.keys()):
         if key in blocked:
             others = tuple(sorted(by_video.get(key, []) + by_audio.get(key, []), key=_sort_path))
-            result.issues.append(DiscoveryIssue(
-                key, "Episode skipped: a multi-episode or conflicting file also claims it", others))
+            result.issues.append(
+                DiscoveryIssue(key, "Episode skipped: a multi-episode or conflicting file also claims it", others)
+            )
             continue
         video_matches, ad_matches = by_video.get(key, []), by_audio.get(key, [])
         paths = tuple(sorted(video_matches + ad_matches, key=_sort_path))
@@ -306,7 +352,9 @@ def _match_episodes(videos: list[_Evidence], audio: list[_Evidence], selected: s
         if video.samefile(ad):
             result.issues.append(DiscoveryIssue(key, "Video and AD input are the same file", paths))
             continue
-        result.pairs.append(EpisodePair(key, video, ad, output_dir / f"Season {key.season:02d}" / f"{video.stem}.AD.mkv"))
+        result.pairs.append(
+            EpisodePair(key, video, ad, output_dir / f"Season {key.season:02d}" / f"{video.stem}.AD.mkv")
+        )
 
 
 def discover_season(
@@ -372,8 +420,12 @@ def discover_season(
             )
 
     _match_episodes(videos, audio, selected, output_dir, result)
-    result.issues.sort(key=lambda issue: (
-        issue.key is None, issue.key or EpisodeKey(0, 0),
-        tuple(_sort_path(path) for path in issue.paths), issue.reason,
-    ))
+    result.issues.sort(
+        key=lambda issue: (
+            issue.key is None,
+            issue.key or EpisodeKey(0, 0),
+            tuple(_sort_path(path) for path in issue.paths),
+            issue.reason,
+        )
+    )
     return result

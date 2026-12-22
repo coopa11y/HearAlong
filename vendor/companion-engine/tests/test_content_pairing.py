@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.batch.discovery import EpisodeKey
 
 SR = 8000
@@ -30,7 +29,7 @@ def _body(episode: int) -> np.ndarray:
 def _episode(episode: int, *, recaps: bool = False, late_titles: bool = False) -> np.ndarray:
     """Recap montage (or cold open), shared titles, unique story, shared credits."""
     if recaps and episode > 1:
-        opening = np.concatenate([_body(episode - 1)[int(SR * lo):int(SR * hi)] for lo, hi in RECAP_CLIPS])
+        opening = np.concatenate([_body(episode - 1)[int(SR * lo) : int(SR * hi)] for lo, hi in RECAP_CLIPS])
     else:
         opening = _noise(500 + episode, sum(hi - lo for lo, hi in RECAP_CLIPS))
     body = _body(episode)
@@ -52,15 +51,23 @@ def _recording(name: str, key: EpisodeKey, audio: np.ndarray):
     return Recording(Path(name), key, fingerprint_features(audio, SR))
 
 
-def _season(video_content: dict[int, int], ad_content: dict[int, int], *, recaps: bool = False,
-            late_titles: tuple[int, ...] = ()):
+def _season(
+    video_content: dict[int, int],
+    ad_content: dict[int, int],
+    *,
+    recaps: bool = False,
+    late_titles: tuple[int, ...] = (),
+):
     """Name pairs for episode labels; values say which episode each file really holds."""
+
     def audio(episode):
         return _episode(episode, recaps=recaps, late_titles=episode in late_titles)
 
     return [
-        (_recording(f"Show.S01E{n:02d}.mkv", EpisodeKey(1, n), audio(video_content[n])),
-         _recording(f"Show.S01E{n:02d}.mp3", EpisodeKey(1, n), _described(audio(ad_content[n]))))
+        (
+            _recording(f"Show.S01E{n:02d}.mkv", EpisodeKey(1, n), audio(video_content[n])),
+            _recording(f"Show.S01E{n:02d}.mp3", EpisodeKey(1, n), _described(audio(ad_content[n]))),
+        )
         for n in sorted(video_content)
     ]
 
@@ -73,9 +80,11 @@ def test_pairs_whose_audio_agrees_with_their_names_are_kept():
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 1, 2: 2, 3: 3}, {1: 1, 2: 2, 3: 3}))
-    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
-                                (2, "Show.S01E02.mkv", "Show.S01E02.mp3"),
-                                (3, "Show.S01E03.mkv", "Show.S01E03.mp3")]
+    assert _summary(result) == [
+        (1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
+        (2, "Show.S01E02.mkv", "Show.S01E02.mp3"),
+        (3, "Show.S01E03.mkv", "Show.S01E03.mp3"),
+    ]
     assert all(m.confirmed and not m.changed for m in result.pairs)
     assert not result.issues
 
@@ -84,9 +93,11 @@ def test_swapped_video_files_are_repaired_and_keep_video_numbering_without_story
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 2, 2: 1, 3: 3}, {1: 1, 2: 2, 3: 3}))
-    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E02.mp3"),
-                                (2, "Show.S01E02.mkv", "Show.S01E01.mp3"),
-                                (3, "Show.S01E03.mkv", "Show.S01E03.mp3")]
+    assert _summary(result) == [
+        (1, "Show.S01E01.mkv", "Show.S01E02.mp3"),
+        (2, "Show.S01E02.mkv", "Show.S01E01.mp3"),
+        (3, "Show.S01E03.mkv", "Show.S01E03.mp3"),
+    ]
     assert [m.changed for m in result.pairs] == [True, True, False]
     assert [m.label_source for m in result.pairs[:2]] == ["video", "video"]
     assert all(m.confirmed for m in result.pairs)
@@ -98,9 +109,11 @@ def test_label_from_ad_names_repaired_pairs_by_the_ad_numbering():
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 2, 2: 1, 3: 3}, {1: 1, 2: 2, 3: 3}), label_from="ad")
-    assert _summary(result) == [(1, "Show.S01E02.mkv", "Show.S01E01.mp3"),
-                                (2, "Show.S01E01.mkv", "Show.S01E02.mp3"),
-                                (3, "Show.S01E03.mkv", "Show.S01E03.mp3")]
+    assert _summary(result) == [
+        (1, "Show.S01E02.mkv", "Show.S01E01.mp3"),
+        (2, "Show.S01E01.mkv", "Show.S01E02.mp3"),
+        (3, "Show.S01E03.mkv", "Show.S01E03.mp3"),
+    ]
     assert [m.label_source for m in result.pairs[:2]] == ["ad", "ad"]
 
 
@@ -108,8 +121,7 @@ def test_shared_titles_and_credits_alone_never_count_as_a_match():
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 1, 2: 2}, {1: 9, 2: 2}))
-    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
-                                (2, "Show.S01E02.mkv", "Show.S01E02.mp3")]
+    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E01.mp3"), (2, "Show.S01E02.mkv", "Show.S01E02.mp3")]
     assert [m.confirmed for m in result.pairs] == [False, True]
     assert not any(m.changed for m in result.pairs)
 
@@ -140,10 +152,12 @@ def test_recaps_show_the_video_numbering_is_wrong_so_ad_numbering_is_used():
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 1, 2: 3, 3: 2, 4: 4}, {1: 1, 2: 2, 3: 3, 4: 4}, recaps=True))
-    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
-                                (2, "Show.S01E03.mkv", "Show.S01E02.mp3"),
-                                (3, "Show.S01E02.mkv", "Show.S01E03.mp3"),
-                                (4, "Show.S01E04.mkv", "Show.S01E04.mp3")]
+    assert _summary(result) == [
+        (1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
+        (2, "Show.S01E03.mkv", "Show.S01E02.mp3"),
+        (3, "Show.S01E02.mkv", "Show.S01E03.mp3"),
+        (4, "Show.S01E04.mkv", "Show.S01E04.mp3"),
+    ]
     assert [m.label_source for m in result.pairs if m.changed] == ["ad", "ad"]
     assert any("recap" in note.lower() for note in result.notes)
 
@@ -152,10 +166,12 @@ def test_recaps_show_the_ad_numbering_is_wrong_so_video_numbering_is_kept():
     from hearalong_companion_engine.batch.content_pairing import resolve_content_pairs
 
     result = resolve_content_pairs(_season({1: 1, 2: 2, 3: 3, 4: 4}, {1: 1, 2: 3, 3: 2, 4: 4}, recaps=True))
-    assert _summary(result) == [(1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
-                                (2, "Show.S01E02.mkv", "Show.S01E03.mp3"),
-                                (3, "Show.S01E03.mkv", "Show.S01E02.mp3"),
-                                (4, "Show.S01E04.mkv", "Show.S01E04.mp3")]
+    assert _summary(result) == [
+        (1, "Show.S01E01.mkv", "Show.S01E01.mp3"),
+        (2, "Show.S01E02.mkv", "Show.S01E03.mp3"),
+        (3, "Show.S01E03.mkv", "Show.S01E02.mp3"),
+        (4, "Show.S01E04.mkv", "Show.S01E04.mp3"),
+    ]
     assert [m.label_source for m in result.pairs if m.changed] == ["video", "video"]
 
 
@@ -164,18 +180,24 @@ def test_a_title_sequence_placed_late_is_not_mistaken_for_a_recap():
 
     # Episode 2 runs its titles after the opening window, so episode 1's early
     # titles match "story" audio in episode 2; one continuous run is not a montage.
-    result = resolve_content_pairs(_season({1: 2, 2: 1, 3: 3, 4: 4}, {1: 1, 2: 2, 3: 3, 4: 4},
-                                           recaps=True, late_titles=(2,)))
-    assert _summary(result)[:2] == [(1, "Show.S01E02.mkv", "Show.S01E01.mp3"),
-                                    (2, "Show.S01E01.mkv", "Show.S01E02.mp3")]
+    result = resolve_content_pairs(
+        _season({1: 2, 2: 1, 3: 3, 4: 4}, {1: 1, 2: 2, 3: 3, 4: 4}, recaps=True, late_titles=(2,))
+    )
+    assert _summary(result)[:2] == [
+        (1, "Show.S01E02.mkv", "Show.S01E01.mp3"),
+        (2, "Show.S01E01.mkv", "Show.S01E02.mp3"),
+    ]
     assert [m.label_source for m in result.pairs if m.changed] == ["ad", "ad"]
 
 
-@pytest.mark.parametrize(("stem", "expected"), [
-    ("Dexter.S02E07.1080p.English", "Dexter.S02E05.1080p.English"),
-    ("Show 2x07 Title", "Show S02E05 Title"),
-    ("Pilot", "S02E05 - Pilot"),
-])
+@pytest.mark.parametrize(
+    ("stem", "expected"),
+    [
+        ("Dexter.S02E07.1080p.English", "Dexter.S02E05.1080p.English"),
+        ("Show 2x07 Title", "Show S02E05 Title"),
+        ("Pilot", "S02E05 - Pilot"),
+    ],
+)
 def test_relabeled_output_name_changes_only_the_episode_tag(stem, expected):
     from hearalong_companion_engine.batch.content_pairing import relabel_stem
 

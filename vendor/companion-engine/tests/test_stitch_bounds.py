@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.models import SegmentMap
 from hearalong_companion_engine.rebuild.stitch import stitch_segments
-
 
 SR = 1000
 
@@ -19,9 +17,13 @@ def _signal(seconds=10, channels=1):
 
 def _segment(start, duration, src_start=0.0):
     return SegmentMap(
-        src_start=src_start, src_end=src_start + duration,
-        dst_start=start, dst_end=start + duration,
-        offset=start - src_start, stretch=1.0, confidence=0.9,
+        src_start=src_start,
+        src_end=src_start + duration,
+        dst_start=start,
+        dst_end=start + duration,
+        offset=start - src_start,
+        stretch=1.0,
+        confidence=0.9,
     )
 
 
@@ -48,18 +50,21 @@ def test_negative_destination_crops_source_and_preserves_input(channels):
     original = y.copy()
     out = stitch_segments(y, SR, [_segment(-2.0, 5.0)], 10.0)
     kept = 3 * SR - 10  # the last 10 ms fade into the silence that follows
-    np.testing.assert_array_equal(out[..., :kept], original[..., 2 * SR:2 * SR + kept])
-    assert np.count_nonzero(out[..., 3 * SR:]) == 0
+    np.testing.assert_array_equal(out[..., :kept], original[..., 2 * SR : 2 * SR + kept])
+    assert np.count_nonzero(out[..., 3 * SR :]) == 0
     np.testing.assert_array_equal(y, original)
 
 
 def test_nested_overlaps_do_not_reintroduce_doubled_audio():
     y = _signal(10)
     out = stitch_segments(
-        y, SR, [_segment(0.0, 10.0), _segment(3.0, 2.0), _segment(7.0, 3.0)],
-        10.0, crossfade_ms=80,
+        y,
+        SR,
+        [_segment(0.0, 10.0), _segment(3.0, 2.0), _segment(7.0, 3.0)],
+        10.0,
+        crossfade_ms=80,
     )
-    np.testing.assert_allclose(out[8 * SR:9 * SR], y[8 * SR:9 * SR], atol=1e-7)
+    np.testing.assert_allclose(out[8 * SR : 9 * SR], y[8 * SR : 9 * SR], atol=1e-7)
 
 
 def test_zero_duration_output_is_empty():

@@ -31,19 +31,19 @@ from numpy.typing import NDArray
 from scipy.ndimage import maximum_filter
 from scipy.signal import butter, correlate, sosfiltfilt
 
-from hearalong_companion_engine.hardware import effective_thread_count, worker_initializer
 from hearalong_companion_engine.align.landmark_workspace import scan_peaks
+from hearalong_companion_engine.hardware import effective_thread_count, worker_initializer
 
 log = logging.getLogger("hearalong_companion_engine")
 
 # ── Spectrogram / peak parameters ────────────────────────────────────────────
-_N_FFT = 1024          # 64 ms window at 16 kHz → 15.6 Hz bins
-_HOP = 256             # 16 ms hop → landmark time resolution
-_FMIN_HZ = 100.0       # bed content below narration sibilance
+_N_FFT = 1024  # 64 ms window at 16 kHz → 15.6 Hz bins
+_HOP = 256  # 16 ms hop → landmark time resolution
+_FMIN_HZ = 100.0  # bed content below narration sibilance
 _FMAX_HZ = 5000.0
-_PEAK_NEIGHBORHOOD = (12, 9)   # (freq bins ~190 Hz, time frames ~144 ms)
-_PEAKS_PER_SEC = 35            # density cap, magnitude-ranked per second
-_FLOOR_PERCENTILE = 70.0       # peaks must clear this global dB percentile
+_PEAK_NEIGHBORHOOD = (12, 9)  # (freq bins ~190 Hz, time frames ~144 ms)
+_PEAKS_PER_SEC = 35  # density cap, magnitude-ranked per second
+_FLOOR_PERCENTILE = 70.0  # peaks must clear this global dB percentile
 _LANDMARK_BLOCK_FRAMES = 4096
 _LANDMARK_WORKSPACE_LOCK = Lock()
 
@@ -51,30 +51,32 @@ _LANDMARK_WORKSPACE_LOCK = Lock()
 class LandmarkExtractionError(OSError):
     """Landmark workspace failed; an unattended job must not accept a partial report."""
 
+
 # ── Landmark pairing ─────────────────────────────────────────────────────────
-_PAIR_DT_MIN = 3       # frames (48 ms)
-_PAIR_DT_MAX = 48      # frames (768 ms)
-_PAIR_DF_MAX = 63      # bins (~980 Hz)
-_PAIR_SHIFTS = 24      # successor candidates considered per anchor peak
+_PAIR_DT_MIN = 3  # frames (48 ms)
+_PAIR_DT_MAX = 48  # frames (768 ms)
+_PAIR_DF_MAX = 63  # bins (~980 Hz)
+_PAIR_SHIFTS = 24  # successor candidates considered per anchor peak
 
 # ── Matching / span extraction ───────────────────────────────────────────────
-_MAX_HASH_OCCURRENCE = 100     # drop hashes this common in the video (hum, drones)
-_BUCKET_SEC = 10.0             # AD-time bucket for offset localization
-_OFFSET_RES = 0.05             # offset histogram resolution (seconds)
-_MIN_BUCKET_MATCHES = 4        # dominant-offset support needed per bucket
-_SPAN_MERGE_TOL = 0.25         # adjacent buckets merge if offsets agree this closely
-_MIN_SPAN_SEC = 20.0           # ignore spans shorter than this
-_MIN_SPAN_DENSITY = 0.8        # matches/sec for a span to count as "strong"
-_INLIER_TOL = 0.75             # match kept as anchor evidence if this close to its bucket offset
-_CHAIN_TOL = 0.5               # video-time regression allowed between chained buckets
+_MAX_HASH_OCCURRENCE = 100  # drop hashes this common in the video (hum, drones)
+_BUCKET_SEC = 10.0  # AD-time bucket for offset localization
+_OFFSET_RES = 0.05  # offset histogram resolution (seconds)
+_MIN_BUCKET_MATCHES = 4  # dominant-offset support needed per bucket
+_SPAN_MERGE_TOL = 0.25  # adjacent buckets merge if offsets agree this closely
+_MIN_SPAN_SEC = 20.0  # ignore spans shorter than this
+_MIN_SPAN_DENSITY = 0.8  # matches/sec for a span to count as "strong"
+_INLIER_TOL = 0.75  # match kept as anchor evidence if this close to its bucket offset
+_CHAIN_TOL = 0.5  # video-time regression allowed between chained buckets
 
 
 @dataclass
 class FingerprintSpan:
     """A stretch of the AD that sits at one offset in the video."""
+
     ad_start: float
     ad_end: float
-    offset: float          # video_time − ad_time, positive = AD shifts later
+    offset: float  # video_time − ad_time, positive = AD shifts later
     matches: int
 
     @property
@@ -86,6 +88,7 @@ class FingerprintSpan:
 @dataclass
 class TerminalSupport:
     """Measured body/tail bracket, accepted by landmarks and waveform audio."""
+
     boundary: float
     body_time: float
     body_offset: float
@@ -170,12 +173,13 @@ def fingerprint_align(
 
     if result.spans:
         summary = "; ".join(
-            f"[{s.ad_start:.0f}–{s.ad_end:.0f}s]→{s.offset:+.2f}s ({s.matches} matches)"
-            for s in result.spans[:6]
+            f"[{s.ad_start:.0f}–{s.ad_end:.0f}s]→{s.offset:+.2f}s ({s.matches} matches)" for s in result.spans[:6]
         )
         log.info(
             "Fingerprint: %d matches, %d span(s): %s%s",
-            result.n_matches, len(result.spans), summary,
+            result.n_matches,
+            len(result.spans),
+            summary,
             " …" if len(result.spans) > 6 else "",
         )
     else:
@@ -197,8 +201,10 @@ def _terminal_waveform_support(y_vid, y_ad, sr, first, last, offset) -> float | 
         return None
     width = min(2.0, duration / 2)
     scores, measured = [], []
-    relative_rms = max(float(np.sqrt(np.mean(np.square(y_ad[::max(1, sr // 20)], dtype=np.float64)))),
-                       float(np.sqrt(np.mean(np.square(y_vid[::max(1, sr // 20)], dtype=np.float64)))))
+    relative_rms = max(
+        float(np.sqrt(np.mean(np.square(y_ad[:: max(1, sr // 20)], dtype=np.float64)))),
+        float(np.sqrt(np.mean(np.square(y_vid[:: max(1, sr // 20)], dtype=np.float64)))),
+    )
     floor = max(1e-6, relative_rms * 1e-3)
     radius = round(0.10 * sr)
     for start in (first, last - width):
@@ -206,12 +212,12 @@ def _terminal_waveform_support(y_vid, y_ad, sr, first, last, offset) -> float | 
         v0 = round((start + offset) * sr) - radius
         if a0 < 0 or a0 + length > len(y_ad) or v0 < 0 or v0 + length + 2 * radius > len(y_vid):
             return None
-        template = np.asarray(y_ad[a0:a0 + length], dtype=np.float64)
-        region = np.asarray(y_vid[v0:v0 + length + 2 * radius], dtype=np.float64)
-        if np.sqrt(np.mean(template ** 2)) < floor or np.sqrt(np.mean(region ** 2)) < floor:
+        template = np.asarray(y_ad[a0 : a0 + length], dtype=np.float64)
+        region = np.asarray(y_vid[v0 : v0 + length + 2 * radius], dtype=np.float64)
+        if np.sqrt(np.mean(template**2)) < floor or np.sqrt(np.mean(region**2)) < floor:
             return None
         best_score, best_shift = 0.0, None
-        for low, high in ((100, 400), (1200, min(5000, sr * .45))):
+        for low, high in ((100, 400), (1200, min(5000, sr * 0.45))):
             if high <= low:
                 continue
             sos = butter(3, [low, high], btype="bandpass", fs=sr, output="sos")
@@ -223,24 +229,24 @@ def _terminal_waveform_support(y_vid, y_ad, sr, first, last, offset) -> float | 
             if ea < length * floor * floor:
                 continue
             numerator = correlate(v, a, mode="valid", method="fft")
-            cumulative = np.r_[0., np.cumsum(v * v, dtype=np.float64)]
+            cumulative = np.r_[0.0, np.cumsum(v * v, dtype=np.float64)]
             energy = cumulative[length:] - cumulative[:-length]
             valid = energy >= max(length * floor * floor, float(np.max(energy)) * 1e-6)
-            normalized = np.full(len(numerator), -1.)
+            normalized = np.full(len(numerator), -1.0)
             normalized[valid] = numerator[valid] / np.sqrt(ea * energy[valid])
             k = int(np.argmax(normalized))
             # Recompute the winning dot products directly. A cumsum rounding
             # artifact cannot pass this independent local normalization.
-            candidate = v[k:k + length]
+            candidate = v[k : k + length]
             denom = np.sqrt(ea * float(np.dot(candidate, candidate)))
             score = float(np.dot(candidate, a)) / denom if denom > 0 else 0.0
             if score > best_score:
                 best_score, best_shift = score, (k - radius) / sr
-        if best_score < .45 or best_shift is None or abs(best_shift) > .08:
+        if best_score < 0.45 or best_shift is None or abs(best_shift) > 0.08:
             return None
         scores.append(best_score)
         measured.append(best_shift)
-    if abs(measured[0] - measured[1]) > .04:
+    if abs(measured[0] - measured[1]) > 0.04:
         return None
     return min(scores)
 
@@ -251,8 +257,7 @@ def _recover_terminal_support(result, t_ad, t_vid, y_vid, y_ad, sr) -> None:
         return
     offsets = t_vid.astype(np.float64) - t_ad
     for span in result.short_terminal_spans:
-        mask = ((t_ad >= span.ad_start) & (t_ad < span.ad_end)
-                & (np.abs(offsets - span.offset) <= .10))
+        mask = (t_ad >= span.ad_start) & (t_ad < span.ad_end) & (np.abs(offsets - span.offset) <= 0.10)
         times = t_ad[mask]
         if len(times) < 30:
             continue
@@ -262,23 +267,33 @@ def _recover_terminal_support(result, t_ad, t_vid, y_vid, y_ad, sr) -> None:
             continue
         body = preceding[-1]
         old_offsets = result.match_t_vid - result.match_t_ad
-        body_mask = ((result.match_t_ad < first) & (result.match_t_ad >= first - 30)
-                     & (np.abs(old_offsets - body.offset) <= .10))
+        body_mask = (
+            (result.match_t_ad < first)
+            & (result.match_t_ad >= first - 30)
+            & (np.abs(old_offsets - body.offset) <= 0.10)
+        )
         if np.count_nonzero(body_mask) < 12:
             continue
         body_time = float(np.max(result.match_t_ad[body_mask]))
         # Evidence must advance in video within the two measured pieces;
         # a real negative edit may still overlap their extrapolated ranges.
-        if first + span.offset < body_time + body.offset - .5:
+        if first + span.offset < body_time + body.offset - 0.5:
             continue
         score = _terminal_waveform_support(y_vid, y_ad, sr, first, last, span.offset)
         if score is None:
             continue
-        result.terminal_support.append(TerminalSupport(
-            boundary=(body_time + first) / 2, body_time=body_time,
-            body_offset=body.offset, first_time=first, last_time=last,
-            offset=float(np.median(offsets[mask])), matches=int(mask.sum()), waveform_score=score,
-        ))
+        result.terminal_support.append(
+            TerminalSupport(
+                boundary=(body_time + first) / 2,
+                body_time=body_time,
+                body_offset=body.offset,
+                first_time=first,
+                last_time=last,
+                offset=float(np.median(offsets[mask])),
+                matches=int(mask.sum()),
+                waveform_score=score,
+            )
+        )
         result.spans.append(span)
         a = np.r_[result.match_t_ad, t_ad[mask]].astype(np.float32)
         v = np.r_[result.match_t_vid, t_vid[mask]].astype(np.float32)
@@ -294,8 +309,9 @@ def _recover_terminal_support(result, t_ad, t_vid, y_vid, y_ad, sr) -> None:
                 if hi > span.ad_end:
                     unmatched.append((span.ad_end, hi))
         result.unmatched = unmatched
-        log.info("Independent terminal support: %.2f–%.2f s at %+.3f s (waveform %.3f)",
-                 first, last, span.offset, score)
+        log.info(
+            "Independent terminal support: %.2f–%.2f s at %+.3f s (waveform %.3f)", first, last, span.offset, score
+        )
 
 
 # ── Internals ────────────────────────────────────────────────────────────────
@@ -321,8 +337,18 @@ def _landmarks(
         return np.empty(0, np.uint32), np.empty(0, np.float32)
     with _LANDMARK_WORKSPACE_LOCK:
         try:
-            peaks = scan_peaks(y, _N_FFT, _HOP, frames, low, high, _PEAK_NEIGHBORHOOD,
-                               _FLOOR_PERCENTILE, _LANDMARK_BLOCK_FRAMES, os.environ.get("HEARALONG_PREPARATION_SCRATCH_DIR"))
+            peaks = scan_peaks(
+                y,
+                _N_FFT,
+                _HOP,
+                frames,
+                low,
+                high,
+                _PEAK_NEIGHBORHOOD,
+                _FLOOR_PERCENTILE,
+                _LANDMARK_BLOCK_FRAMES,
+                os.environ.get("HEARALONG_PREPARATION_SCRATCH_DIR"),
+            )
             if peaks is None:
                 return np.empty(0, np.uint32), np.empty(0, np.float32)
             return _pair_landmark_peaks(*peaks, sr)
@@ -340,8 +366,7 @@ def _landmarks_in_memory(y: NDArray[np.floating], sr: int):
     hi_bin = min(S_db.shape[0], int(_FMAX_HZ / bin_hz))
     S_db = S_db[lo_bin:hi_bin]
 
-    local_max = S_db == maximum_filter(S_db, size=(2 * _PEAK_NEIGHBORHOOD[0] + 1,
-                                                   2 * _PEAK_NEIGHBORHOOD[1] + 1))
+    local_max = S_db == maximum_filter(S_db, size=(2 * _PEAK_NEIGHBORHOOD[0] + 1, 2 * _PEAK_NEIGHBORHOOD[1] + 1))
     floor = np.percentile(S_db, _FLOOR_PERCENTILE)
     freq_idx, time_idx = np.nonzero(local_max & (S_db > floor))
     if len(time_idx) == 0:
@@ -474,19 +499,17 @@ def _drop_nonmonotone_buckets(
         else:
             ranges.append((int(b), int(b), float(bucket_offset[b])))
     summary = "; ".join(
-        f"[{lo * _BUCKET_SEC:.0f}–{(hi + 1) * _BUCKET_SEC:.0f}s]→{off:+.2f}s"
-        for lo, hi, off in ranges[:6]
+        f"[{lo * _BUCKET_SEC:.0f}–{(hi + 1) * _BUCKET_SEC:.0f}s]→{off:+.2f}s" for lo, hi, off in ranges[:6]
     )
     log.info(
-        "Fingerprint: dropped %d bucket(s) voting against monotone playback "
-        "(repeated content): %s%s",
-        len(dropped), summary, " …" if len(ranges) > 6 else "",
+        "Fingerprint: dropped %d bucket(s) voting against monotone playback (repeated content): %s%s",
+        len(dropped),
+        summary,
+        " …" if len(ranges) > 6 else "",
     )
     bucket_offset[dropped] = np.nan
     bucket_matches[dropped] = 0
-    return [
-        (lo * _BUCKET_SEC, (hi + 1) * _BUCKET_SEC, off) for lo, hi, off in ranges
-    ]
+    return [(lo * _BUCKET_SEC, (hi + 1) * _BUCKET_SEC, off) for lo, hi, off in ranges]
 
 
 def _offset_spans(
@@ -495,9 +518,11 @@ def _offset_spans(
     ad_duration: float,
 ) -> FingerprintResult:
     """Histogram matches into per-bucket dominant offsets, merge into spans."""
-    result = FingerprintResult(n_matches=len(t_ad),
-                               raw_match_t_ad=t_ad.astype(np.float32, copy=True),
-                               raw_match_t_vid=t_vid.astype(np.float32, copy=True))
+    result = FingerprintResult(
+        n_matches=len(t_ad),
+        raw_match_t_ad=t_ad.astype(np.float32, copy=True),
+        raw_match_t_vid=t_vid.astype(np.float32, copy=True),
+    )
     n_buckets = max(1, int(np.ceil(ad_duration / _BUCKET_SEC)))
     if len(t_ad) == 0:
         result.unmatched = [(0.0, ad_duration)]
@@ -511,13 +536,10 @@ def _offset_spans(
     # matches vote together.  Offset bins are biased non-negative before
     # packing so negative offsets can't underflow into a neighbouring
     # bucket's key space.
-    _BIAS = 1 << 21          # ±~29 h at 50 ms resolution
+    _BIAS = 1 << 21  # ±~29 h at 50 ms resolution
     _OBIN_SPACE = 1 << 22
     obins_b = np.clip(obins + _BIAS, 0, _OBIN_SPACE - 1)
-    keys = np.concatenate([
-        buckets * _OBIN_SPACE + np.clip(obins_b + d, 0, _OBIN_SPACE - 1)
-        for d in (-1, 0, 1)
-    ])
+    keys = np.concatenate([buckets * _OBIN_SPACE + np.clip(obins_b + d, 0, _OBIN_SPACE - 1) for d in (-1, 0, 1)])
     uniq, counts = np.unique(keys, return_counts=True)
     u_bucket = uniq // _OBIN_SPACE
     # Dominant offset bin per bucket
@@ -542,8 +564,7 @@ def _offset_spans(
             bucket_offset[b] = float(np.median(offsets[sel]))
 
     result.raw_bucket_support = [
-        {"ad_start": float(b * _BUCKET_SEC), "offset": float(bucket_offset[b]),
-         "matches": int(bucket_matches[b])}
+        {"ad_start": float(b * _BUCKET_SEC), "offset": float(bucket_offset[b]), "matches": int(bucket_matches[b])}
         for b in np.nonzero(~np.isnan(bucket_offset))[0]
     ]
 
@@ -567,15 +588,19 @@ def _offset_spans(
             cur.matches += int(bucket_matches[b])
             cur.offset = cur.offset + (bucket_offset[b] - cur.offset) * 0.25
         else:
-            cur = FingerprintSpan(ad_start=t0, ad_end=t1,
-                                  offset=float(bucket_offset[b]),
-                                  matches=int(bucket_matches[b]))
+            cur = FingerprintSpan(
+                ad_start=t0, ad_end=t1, offset=float(bucket_offset[b]), matches=int(bucket_matches[b])
+            )
             spans.append(cur)
 
     result.short_terminal_spans = [
-        s for s in spans if 5 <= s.ad_end - s.ad_start < _MIN_SPAN_SEC
-        and s.ad_start >= ad_duration - 30 and ad_duration - s.ad_end <= 15
-        and s.matches >= 30 and s.density >= _MIN_SPAN_DENSITY
+        s
+        for s in spans
+        if 5 <= s.ad_end - s.ad_start < _MIN_SPAN_SEC
+        and s.ad_start >= ad_duration - 30
+        and ad_duration - s.ad_end <= 15
+        and s.matches >= 30
+        and s.density >= _MIN_SPAN_DENSITY
     ]
     spans = [s for s in spans if s.ad_end - s.ad_start >= _MIN_SPAN_SEC]
     result.spans = spans
@@ -583,7 +608,7 @@ def _offset_spans(
     # Unmatched regions: runs of buckets not covered by any kept span
     covered = np.zeros(n_buckets, dtype=bool)
     for s in spans:
-        covered[int(s.ad_start / _BUCKET_SEC): int(np.ceil(s.ad_end / _BUCKET_SEC))] = True
+        covered[int(s.ad_start / _BUCKET_SEC) : int(np.ceil(s.ad_end / _BUCKET_SEC))] = True
 
     # Keep the inlier match pairs: matches inside a covered bucket that agree
     # with that bucket's refined offset.  These are the anchor-grade evidence

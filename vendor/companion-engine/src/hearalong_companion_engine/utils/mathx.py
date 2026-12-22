@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 
 def rms_normalize(y: NDArray[np.floating], target_db: float = -20.0) -> NDArray[np.floating]:
     """Normalize *y* so its RMS equals *target_db* dBFS."""
-    rms = np.sqrt(np.mean(y ** 2))
+    rms = np.sqrt(np.mean(y**2))
     if rms < 1e-10:
         return y
     target_linear = 10 ** (target_db / 20.0)
@@ -24,9 +24,9 @@ def crossfade(a: NDArray[np.floating], b: NDArray[np.floating], n_samples: int) 
     fade_in = np.linspace(0.0, 1.0, n_samples)
 
     result = np.empty(len(a) + len(b) - n_samples, dtype=a.dtype)
-    result[: len(a) - n_samples] = a[: -n_samples]
+    result[: len(a) - n_samples] = a[:-n_samples]
     result[len(a) - n_samples : len(a)] = a[-n_samples:] * fade_out + b[:n_samples] * fade_in
-    result[len(a):] = b[n_samples:]
+    result[len(a) :] = b[n_samples:]
     return result
 
 
@@ -40,9 +40,9 @@ def fade_edges(y: NDArray[np.float32], start: int, end: int, sr: int, *, head: b
         return
     ramp = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, n))).astype(np.float32)
     if head:
-        y[..., start:start + n] *= ramp
+        y[..., start : start + n] *= ramp
     if tail:
-        y[..., end - n:end] *= ramp[::-1]
+        y[..., end - n : end] *= ramp[::-1]
 
 
 def catmull_rom_interp(
@@ -70,10 +70,7 @@ def catmull_rom_interp(
     u2 = u * u
     u3 = u2 * u
     out[...] = 0.5 * (
-        2.0 * p1
-        + (p2 - p0) * u
-        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
-        + (3.0 * (p1 - p2) + (p3 - p0)) * u3
+        2.0 * p1 + (p2 - p0) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 + (3.0 * (p1 - p2) + (p3 - p0)) * u3
     )
     return out
 

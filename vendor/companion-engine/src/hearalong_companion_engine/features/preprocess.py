@@ -23,12 +23,15 @@ def _highpass_blocks(y: NDArray[np.floating], sos: NDArray[np.floating]) -> NDAr
 
 
 def _normalize_blocks(
-    y: NDArray[np.floating], target_db: float, *, owned: bool,
+    y: NDArray[np.floating],
+    target_db: float,
+    *,
+    owned: bool,
 ) -> NDArray[np.floating]:
     """Measure one RMS over the whole signal without a full-length square."""
     total = 0.0
     for start in range(0, y.shape[-1], _BLOCK_SAMPLES):
-        block = y[..., start:start + _BLOCK_SAMPLES]
+        block = y[..., start : start + _BLOCK_SAMPLES]
         total += float(np.sum(np.square(block), dtype=np.float64))
     rms = np.sqrt(np.asarray(total / y.size, dtype=y.dtype))
     if rms < 1e-10:
@@ -62,6 +65,7 @@ def preprocess(
     # trim leading/trailing digital silence
     if trim_silence:
         import librosa
+
         y_trimmed, _ = librosa.effects.trim(y, top_db=trim_top_db)
         if len(y_trimmed) > sr:  # only use trimmed if it keeps a reasonable length
             y = y_trimmed

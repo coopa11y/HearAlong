@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import threading
 from pathlib import Path
 
@@ -44,9 +43,16 @@ def mux_ad_track(
     output_path = Path(output_path)
     with staged_output(output_path, inputs=[video_path]) as local_path:
         _mux_ad_track(
-            video_path, synced_y, sr, local_path,
-            codec=codec, bitrate=bitrate, language=language, title=title,
-            n_existing_audio=n_existing_audio, threads=threads,
+            video_path,
+            synced_y,
+            sr,
+            local_path,
+            codec=codec,
+            bitrate=bitrate,
+            language=language,
+            title=title,
+            n_existing_audio=n_existing_audio,
+            threads=threads,
             original_audio=original_audio,
         )
     log.info("Muxed output → %s", output_path)
@@ -99,16 +105,30 @@ def _mux_ad_track(
 
     args = [
         *plan.inputs,
-        "-i", str(video_path),
-        "-f", "f32le", "-ar", str(sr), "-ac", str(n_channels), "-i", "pipe:0",
+        "-i",
+        str(video_path),
+        "-f",
+        "f32le",
+        "-ar",
+        str(sr),
+        "-ac",
+        str(n_channels),
+        "-i",
+        "pipe:0",
         *mapping,
-        "-map", "1:a:0",
-        "-c", "copy",
+        "-map",
+        "1:a:0",
+        "-c",
+        "copy",
         *main_audio_args,
-        f"-c:a:{n_audio}", codec,
-        f"-b:a:{n_audio}", bitrate,
-        f"-metadata:s:a:{n_audio}", f"language={language}",
-        f"-metadata:s:a:{n_audio}", f"title={title}",
+        f"-c:a:{n_audio}",
+        codec,
+        f"-b:a:{n_audio}",
+        bitrate,
+        f"-metadata:s:a:{n_audio}",
+        f"language={language}",
+        f"-metadata:s:a:{n_audio}",
+        f"title={title}",
         *plan.outputs,
         str(output_path),
     ]
@@ -117,28 +137,18 @@ def _mux_ad_track(
     assert proc.stdin is not None
 
     stderr_buf: list[bytes] = []
+
     def _drain_stderr() -> None:
         if proc.stderr:
             stderr_buf.append(proc.stderr.read())
+
     drain = threading.Thread(target=_drain_stderr, daemon=True)
     drain.start()
-
-    total_chunks = (total_samples + _CHUNK_SAMPLES - 1) // _CHUNK_SAMPLES
 
     stream_error: OSError | None = None
     try:
         try:
-            with Progress() as progress:
-                task = progress.add_task("Encoding AD track", total=total_chunks)
-                for start in range(0, total_samples, _CHUNK_SAMPLES):
-                    chunk = synced_y[..., start : start + _CHUNK_SAMPLES]
-                    # Float straight through to the encoder — no 16-bit quantization
-                    # stage. The renderers guarantee peak <= 0.99; clip is a belt.
-                    pcm = np.clip(chunk, -1.0, 1.0).astype(np.float32, copy=False)
-                    if pcm.ndim == 2:
-                        pcm = np.ascontiguousarray(pcm.T)
-                    proc.stdin.write(pcm.tobytes())
-                    progress.advance(task)
+            _write_pcm(proc.stdin, synced_y, total_samples)
         except OSError as exc:
             # The pipe error itself says nothing; surface FFmpeg's stderr.
             stream_error = exc
@@ -169,6 +179,21 @@ def _mux_ad_track(
     return output_path
 
 
+def _write_pcm(stream, synced_y: NDArray[np.floating], total_samples: int) -> None:
+    total_chunks = (total_samples + _CHUNK_SAMPLES - 1) // _CHUNK_SAMPLES
+    with Progress() as progress:
+        task = progress.add_task("Encoding AD track", total=total_chunks)
+        for start in range(0, total_samples, _CHUNK_SAMPLES):
+            chunk = synced_y[..., start : start + _CHUNK_SAMPLES]
+            # Float straight through to the encoder — no 16-bit quantization
+            # stage. The renderers guarantee peak <= 0.99; clip is a belt.
+            pcm = np.clip(chunk, -1.0, 1.0).astype(np.float32, copy=False)
+            if pcm.ndim == 2:
+                pcm = np.ascontiguousarray(pcm.T)
+            stream.write(pcm.tobytes())
+            progress.advance(task)
+
+
 def _prepared_main_audio_args(stream: StreamInfo, language: str) -> list[str]:
     """Use prep's exact matrix/limiter, scoped only to output main audio a:0."""
     from hearalong_companion_engine.media.prep import _LIMITER, build_downmix_pan
@@ -182,9 +207,16 @@ def _prepared_main_audio_args(stream: StreamInfo, language: str) -> list[str]:
         log.warning("Unknown channel layout %r; using FFmpeg's default stereo downmix", stream.channel_layout)
         args += ["-ac:a:0", "2"]
     args += [
-        "-filter:a:0", ",".join(filter(None, [pan, _LIMITER])),
-        "-c:a:0", "libopus", "-b:a:0", "192k", "-ar:a:0", "48000",
-        "-metadata:s:a:0", f"title={'English Stereo' if lang_tag.startswith('en') else 'Stereo Downmix'}",
+        "-filter:a:0",
+        ",".join(filter(None, [pan, _LIMITER])),
+        "-c:a:0",
+        "libopus",
+        "-b:a:0",
+        "192k",
+        "-ar:a:0",
+        "48000",
+        "-metadata:s:a:0",
+        f"title={'English Stereo' if lang_tag.startswith('en') else 'Stereo Downmix'}",
     ]
     return args
 
@@ -203,8 +235,13 @@ def mux_ad_file(
     output_path = Path(output_path)
     with staged_output(output_path, inputs=[video_path, ad_path]) as local_path:
         _mux_ad_file(
-            video_path, ad_path, local_path,
-            codec=codec, bitrate=bitrate, language=language, title=title,
+            video_path,
+            ad_path,
+            local_path,
+            codec=codec,
+            bitrate=bitrate,
+            language=language,
+            title=title,
         )
     log.info("Muxed output → %s", output_path)
     return output_path
@@ -238,16 +275,25 @@ def _mux_ad_file(
 
     args = [
         *plan.inputs,
-        "-i", str(video_path),
-        "-i", str(ad_path),
-        "-map", "0",
+        "-i",
+        str(video_path),
+        "-i",
+        str(ad_path),
+        "-map",
+        "0",
         *plan.mapping,
-        "-map", "1:a:0",
-        "-c", "copy",
-        f"-c:a:{n_audio}", codec,
-        f"-b:a:{n_audio}", bitrate,
-        f"-metadata:s:a:{n_audio}", f"language={language}",
-        f"-metadata:s:a:{n_audio}", f"title={title}",
+        "-map",
+        "1:a:0",
+        "-c",
+        "copy",
+        f"-c:a:{n_audio}",
+        codec,
+        f"-b:a:{n_audio}",
+        bitrate,
+        f"-metadata:s:a:{n_audio}",
+        f"language={language}",
+        f"-metadata:s:a:{n_audio}",
+        f"title={title}",
         *plan.outputs,
         str(output_path),
     ]
@@ -259,5 +305,6 @@ def _mux_ad_file(
 def _count_audio_streams(video_path: Path) -> int:
     """Quick helper to count audio streams in the original file."""
     from hearalong_companion_engine.media.probe import probe
+
     info = probe(video_path)
     return len(info.audio_streams)

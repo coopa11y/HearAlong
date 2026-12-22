@@ -1,4 +1,5 @@
 """Bound the spectral workspace while preserving exact peak selection."""
+
 from __future__ import annotations
 
 from tempfile import TemporaryFile
@@ -12,6 +13,7 @@ from hearalong_companion_engine.features.framing import centered_samples
 
 def scan_peaks(y, n_fft, hop, frames, low, high, neighborhood, percentile, block, scratch):
     """Return peak coordinates and magnitudes with a whole-track noise floor."""
+
     def magnitudes(first, stop):
         signal = centered_samples(y, n_fft, hop, first, stop)
         spectrum = librosa.stft(signal, n_fft=n_fft, hop_length=hop, center=False)
@@ -20,12 +22,11 @@ def scan_peaks(y, n_fft, hop, frames, low, high, neighborhood, percentile, block
     # An exact percentile needs all values, but they need not be a RAM array.
     with TemporaryFile(dir=scratch) as file:
         bins = high - low
-        values = np.memmap(file, mode="w+", dtype=np.result_type(y.dtype, np.float32),
-                           shape=(frames * bins,))
+        values = np.memmap(file, mode="w+", dtype=np.result_type(y.dtype, np.float32), shape=(frames * bins,))
         try:
             for first in range(0, frames, block):
                 stop = min(frames, first + block)
-                values[first * bins:stop * bins] = magnitudes(first, stop).ravel()
+                values[first * bins : stop * bins] = magnitudes(first, stop).ravel()
             floor = np.percentile(values, percentile, overwrite_input=True)
         finally:
             del values

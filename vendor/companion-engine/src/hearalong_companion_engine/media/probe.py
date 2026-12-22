@@ -46,8 +46,7 @@ def probe(path: str | Path) -> MediaInfo:
             sample_rate=_int_or_none(s.get("sample_rate")),
             language=tags.get("language"),
             title=tags.get("title"),
-            duration=(_float_or_none(s.get("duration")) or _tag_duration(tags)
-                      or _float_or_none(fmt.get("duration"))),
+            duration=(_float_or_none(s.get("duration")) or _tag_duration(tags) or _float_or_none(fmt.get("duration"))),
             start_time=_float_or_none(s.get("start_time")),
             visual_impaired=bool((s.get("disposition") or {}).get("visual_impaired")),
         )
@@ -88,12 +87,12 @@ def _tag_duration(tags: dict) -> float | None:
 def _int_or_none(v: object) -> int | None:
     try:
         return int(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
 def _float_or_none(v: object) -> float | None:
     try:
         return float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None

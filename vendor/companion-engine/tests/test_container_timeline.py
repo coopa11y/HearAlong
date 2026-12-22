@@ -4,7 +4,6 @@ import subprocess
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.media.extract import decode_audio
 from hearalong_companion_engine.media.probe import probe
 from hearalong_companion_engine.utils.subprocesses import _find_binary
@@ -17,7 +16,9 @@ PICTURE = "color=c=black:s=32x32:r=25:d=4"
 def _ffmpeg(*args):
     subprocess.run(
         [_find_binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
@@ -26,13 +27,50 @@ def media(tmp_path_factory):
     folder = tmp_path_factory.mktemp("timeline")
     delayed = folder / "delayed.mkv"
     # Audio starts 0.479 s after the picture, so its click plays at 1.479 s.
-    _ffmpeg("-f", "lavfi", "-i", PICTURE, "-itsoffset", "0.479", "-f", "lavfi", "-i", CLICK,
-            "-map", "0:v", "-map", "1:a", "-c:v", "ffv1", "-c:a", "flac", delayed)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        PICTURE,
+        "-itsoffset",
+        "0.479",
+        "-f",
+        "lavfi",
+        "-i",
+        CLICK,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        delayed,
+    )
     gapped = folder / "gapped.mkv"
     # Audio timestamps jump 1 s after 0.5 s (a broadcast dropout), so the click plays at 2 s.
-    _ffmpeg("-f", "lavfi", "-i", PICTURE, "-f", "lavfi", "-i", CLICK,
-            "-filter_complex", r"[1:a]asetpts=PTS+gte(T\,0.5)/TB[a]",
-            "-map", "0:v", "-map", "[a]", "-c:v", "ffv1", "-c:a", "flac", gapped)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        PICTURE,
+        "-f",
+        "lavfi",
+        "-i",
+        CLICK,
+        "-filter_complex",
+        r"[1:a]asetpts=PTS+gte(T\,0.5)/TB[a]",
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        gapped,
+    )
     return {"delayed": delayed, "gapped": gapped}
 
 

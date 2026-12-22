@@ -32,6 +32,7 @@ def plot_features(
 ) -> list[Path]:
     """Generate feature comparison plots."""
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
@@ -87,6 +88,7 @@ def plot_anchors(
 ) -> list[Path]:
     """Plot anchor positions and segment map."""
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
@@ -115,20 +117,28 @@ def plot_anchors(
         fig, ax = plt.subplots(figsize=(12, 5))
         for i, seg in enumerate(segments):
             ax.barh(
-                0, seg.src_end - seg.src_start,
-                left=seg.src_start, height=0.3,
-                color=f"C{i % 10}", alpha=0.7,
+                0,
+                seg.src_end - seg.src_start,
+                left=seg.src_start,
+                height=0.3,
+                color=f"C{i % 10}",
+                alpha=0.7,
             )
             ax.barh(
-                1, seg.dst_end - seg.dst_start,
-                left=seg.dst_start, height=0.3,
-                color=f"C{i % 10}", alpha=0.7,
+                1,
+                seg.dst_end - seg.dst_start,
+                left=seg.dst_start,
+                height=0.3,
+                color=f"C{i % 10}",
+                alpha=0.7,
             )
             # Draw connecting lines
             ax.plot(
                 [seg.src_start, seg.dst_start],
                 [0.15, 0.85],
-                "k-", alpha=0.2, linewidth=0.5,
+                "k-",
+                alpha=0.2,
+                linewidth=0.5,
             )
         ax.set_yticks([0, 1])
         ax.set_yticklabels(["AD (source)", "Video (dest)"])

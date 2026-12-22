@@ -17,7 +17,9 @@ from hearalong_companion_engine.quality import verify_media_sync, verify_video_p
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("media", type=Path)
-    parser.add_argument("--sync-report", type=Path, help="Saved pipeline report; targets edits and sparse fitted intervals")
+    parser.add_argument(
+        "--sync-report", type=Path, help="Saved pipeline report; targets edits and sparse fitted intervals"
+    )
     parser.add_argument("--report", type=Path, help="Destination for detailed QC JSON (default beside media)")
     parser.add_argument("--source-video", type=Path, help="Also compare every compressed video stream SHA256")
     parser.add_argument("--work-dir", type=Path)
@@ -33,8 +35,10 @@ def main(argv: list[str] | None = None) -> int:
     destination = args.report or args.media.with_suffix(".qc.json")
     atomic_json(destination, result)
     print(f"QC {result['status']}: {destination}")
-    print(f"{len(result['windows'])} local windows; {len(result['failures'])} timing failures; "
-          f"{len(result['review_reasons'])} unresolved checks")
+    print(
+        f"{len(result['windows'])} local windows; {len(result['failures'])} timing failures; "
+        f"{len(result['review_reasons'])} unresolved checks"
+    )
     return {"pass": 0, "review": 1, "fail": 2}[result["status"]]
 
 

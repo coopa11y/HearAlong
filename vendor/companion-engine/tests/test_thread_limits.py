@@ -1,18 +1,17 @@
 """Per-worker thread budgets reach numerical work and child FFmpeg processes."""
 
-from concurrent.futures import ThreadPoolExecutor
 import importlib
 import os
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from test_pipeline_regressions import pipeline_case
-
 
 def test_thread_budget_limits_native_libraries_and_restores_state(monkeypatch):
     from threadpoolctl import threadpool_info
+
     hardware = importlib.import_module("hearalong_companion_engine.hardware")
     monkeypatch.setenv("HEARALONG_PREPARATION_THREADS", "7")
     before_env = dict(os.environ)
@@ -28,6 +27,7 @@ def test_thread_budget_limits_native_libraries_and_restores_state(monkeypatch):
 
 def test_invalid_thread_environment_and_config_are_rejected(monkeypatch):
     from hearalong_companion_engine.config import SyncConfig
+
     hardware = importlib.import_module("hearalong_companion_engine.hardware")
     with pytest.raises(ValueError):
         SyncConfig(threads=0)
@@ -45,15 +45,18 @@ def test_explicit_thread_count_overrides_environment(monkeypatch):
 def test_worker_initializer_propagates_run_budget_to_python_threads(monkeypatch):
     hardware = importlib.import_module("hearalong_companion_engine.hardware")
     monkeypatch.setenv("HEARALONG_PREPARATION_THREADS", "8")
-    with hardware.thread_budget(2):
-        with ThreadPoolExecutor(max_workers=1, initializer=hardware.worker_initializer(2)) as pool:
-            assert pool.submit(hardware.effective_thread_count).result() == 2
+    with (
+        hardware.thread_budget(2),
+        ThreadPoolExecutor(max_workers=1, initializer=hardware.worker_initializer(2)) as pool,
+    ):
+        assert pool.submit(hardware.effective_thread_count).result() == 2
     assert hardware.effective_thread_count() == 8
 
 
 @pytest.mark.parametrize("entry", ["run_ffmpeg", "run_ffmpeg_streamed"])
 def test_ffmpeg_limits_apply_to_each_decoder_encoder_and_filters(monkeypatch, entry):
     from hearalong_companion_engine.utils import subprocesses
+
     captured = []
 
     def run(command, **kwargs):
@@ -69,7 +72,7 @@ def test_ffmpeg_limits_apply_to_each_decoder_encoder_and_filters(monkeypatch, en
     command = captured[0]
     for index, arg in enumerate(command):
         if arg == "-i":
-            assert command[index-2:index] == ["-threads", "2"]
+            assert command[index - 2 : index] == ["-threads", "2"]
     assert command[-3:] == ["-threads", "2", "output.mkv"]
     assert command[command.index("-filter_threads") + 1] == "2"
     assert command[command.index("-filter_complex_threads") + 1] == "2"
@@ -78,10 +81,15 @@ def test_ffmpeg_limits_apply_to_each_decoder_encoder_and_filters(monkeypatch, en
 
 def test_ffmpeg_environment_thread_budget_is_used_without_explicit_argument(monkeypatch):
     from hearalong_companion_engine.utils import subprocesses
+
     captured = []
     monkeypatch.setenv("HEARALONG_PREPARATION_THREADS", "3")
     monkeypatch.setattr(subprocesses, "_find_binary", lambda name: name)
-    monkeypatch.setattr(subprocesses, "run_tool", lambda cmd, **kw: (captured.append(cmd) or SimpleNamespace(returncode=0, stdout=b"", stderr=b"")))
+    monkeypatch.setattr(
+        subprocesses,
+        "run_tool",
+        lambda cmd, **kw: captured.append(cmd) or SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+    )
     subprocesses.run_ffmpeg(["-i", "a.wav", "b.wav"])
     assert captured[0][-3:] == ["-threads", "3", "b.wav"]
 
@@ -89,6 +97,7 @@ def test_ffmpeg_environment_thread_budget_is_used_without_explicit_argument(monk
 def test_lattice_obeys_explicit_worker_limit_without_changing_matches(monkeypatch):
     from hearalong_companion_engine.align import candidate_lattice
     from hearalong_companion_engine.models import FeatureBundle
+
     used = []
 
     class CountedPool(ThreadPoolExecutor):
@@ -98,20 +107,33 @@ def test_lattice_obeys_explicit_worker_limit_without_changing_matches(monkeypatc
 
     monkeypatch.setattr(candidate_lattice, "ThreadPoolExecutor", CountedPool)
     onset = np.random.default_rng(3).normal(size=4000)
-    features = FeatureBundle(sr=100, hop_length=1, duration=40., rms=np.ones(4000),
-                             onset=onset, mel=np.zeros((40, 4000)), mfcc=np.zeros((13, 4000)))
+    features = FeatureBundle(
+        sr=100,
+        hop_length=1,
+        duration=40.0,
+        rms=np.ones(4000),
+        onset=onset,
+        mel=np.zeros((40, 4000)),
+        mfcc=np.zeros((13, 4000)),
+    )
     lattice = candidate_lattice.build_candidate_lattice(
-        features, features, threads=2, window_sec=2., step_sec=1., search_radius_sec=1.,
+        features,
+        features,
+        threads=2,
+        window_sec=2.0,
+        step_sec=1.0,
+        search_radius_sec=1.0,
     )
     assert used == [2]
     assert len(lattice) == 38
     # The first window's true match is at a search boundary; the existing
     # peak picker excludes boundaries when interior peaks are present.
-    assert all(w.candidates and abs(w.candidates[0].offset_sec) < .001 for w in lattice[1:])
+    assert all(w.candidates and abs(w.candidates[0].offset_sec) < 0.001 for w in lattice[1:])
 
 
 def test_fingerprint_pool_honors_one_thread_worker_budget(monkeypatch):
     from hearalong_companion_engine.align import fingerprint
+
     used = []
 
     class CountedPool(ThreadPoolExecutor):
@@ -129,6 +151,7 @@ def test_fingerprint_pool_honors_one_thread_worker_budget(monkeypatch):
 
 def test_pipeline_splits_ffmpeg_budget_and_honors_one_worker_environment(pipeline_case, monkeypatch):
     import concurrent.futures
+
     used = []
 
     class CountedPool(ThreadPoolExecutor):
@@ -145,12 +168,15 @@ def test_pipeline_splits_ffmpeg_budget_and_honors_one_worker_environment(pipelin
 
 def test_explicit_pipeline_budget_reaches_ffmpeg_without_mutating_environment(pipeline_case, monkeypatch):
     from pathlib import Path
+
     from hearalong_companion_engine._pipeline import run_pipeline
     from hearalong_companion_engine.config import SyncConfig
 
     monkeypatch.setenv("HEARALONG_PREPARATION_THREADS", "8")
     run_pipeline(
-        video_path=Path("video.mkv"), ad_path=Path("ad.wav"), output_path=Path("out.mkv"),
+        video_path=Path("video.mkv"),
+        ad_path=Path("ad.wav"),
+        output_path=Path("out.mkv"),
         config=SyncConfig(device="cpu", threads=2, mode="offset", fingerprint=False, speed_detect=False),
     )
     budgets = [options.get("threads") for _, options in pipeline_case.extractions]

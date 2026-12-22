@@ -1,5 +1,4 @@
 import numpy as np
-
 from hearalong_companion_engine.align.fingerprint import _offset_spans
 
 

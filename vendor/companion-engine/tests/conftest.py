@@ -1,10 +1,14 @@
-"""Recorded speech shared by the fingerprint, window and track-level controls."""
+"""Shared rendering, batch and calibration fixtures."""
 
 from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
+from pipeline_fixture import pipeline_case
+from season_fixture import season
+
+__all__ = ["pipeline_case", "season"]
 
 
 @pytest.fixture(scope="session")

@@ -46,14 +46,21 @@ def estimate_global_offset(
 
     if y_vid is not None and y_ad is not None:
         offset_sec, best_score, window_offsets = _raw_audio_offset(
-            y_vid, y_ad, sr, max_offset_sec, compute=compute,
+            y_vid,
+            y_ad,
+            sr,
+            max_offset_sec,
+            compute=compute,
         )
         # Verify with onset features at the detected offset
         vid_onset = video_features.onset.astype(np.float64)
         ad_onset = ad_features.onset.astype(np.float64)
-        best_lag = int(round(offset_sec / sec_per_frame))
+        best_lag = round(offset_sec / sec_per_frame)
         region_scores = _verify_across_regions(
-            _znorm(vid_onset), _znorm(ad_onset), best_lag, n_regions=5,
+            _znorm(vid_onset),
+            _znorm(ad_onset),
+            best_lag,
+            n_regions=5,
         )
         mean_region = float(np.mean(region_scores)) if region_scores else 0.0
         confidence = 0.6 * best_score + 0.4 * mean_region
@@ -77,7 +84,10 @@ def estimate_global_offset(
 
     log.info(
         "Global offset: %.3f s  (peak=%.3f, regions=%.3f, conf=%.3f)",
-        offset_sec, best_score, mean_region, confidence,
+        offset_sec,
+        best_score,
+        mean_region,
+        confidence,
     )
     return offset_sec, confidence, window_offsets
 
@@ -112,9 +122,9 @@ def _raw_audio_offset(
     test_starts = np.linspace(win, usable - win, n_windows).astype(int)
 
     for v_start in test_starts:
-        v_seg = y_vid[v_start:v_start + win].astype(np.float64)
+        v_seg = y_vid[v_start : v_start + win].astype(np.float64)
         v_seg -= np.mean(v_seg)
-        v_energy = np.sqrt(np.sum(v_seg ** 2))
+        v_energy = np.sqrt(np.sum(v_seg**2))
         if v_energy < 1e-10:
             continue
 
@@ -131,7 +141,9 @@ def _raw_audio_offset(
 
         # FFT and per-position energy normalization share one device transfer.
         norm_corr = compute.normalized_correlation(
-            a_region, v_seg, template_energy=v_energy,
+            a_region,
+            v_seg,
+            template_energy=v_energy,
         )
         if len(norm_corr) == 0:
             continue
@@ -156,8 +168,7 @@ def _raw_audio_offset(
         local_offset = (v_start - ad_match_pos) / sr
         offsets.append(local_offset)
         scores_list.append(score)
-        log.debug("  Window at t=%.0fs: offset=%.4f s, score=%.4f",
-                  v_start / sr, local_offset, score)
+        log.debug("  Window at t=%.0fs: offset=%.4f s, score=%.4f", v_start / sr, local_offset, score)
 
     if not offsets:
         return 0.0, 0.0, []
@@ -188,7 +199,7 @@ def _raw_audio_offset(
 
         cluster_scores = scores_arr[best_cluster]
         cluster_offsets = offsets_arr[best_cluster]
-        w_cluster = cluster_scores ** 2
+        w_cluster = cluster_scores**2
         final_offset = float(np.average(cluster_offsets, weights=w_cluster))
         best_score = float(np.max(cluster_scores))
 
@@ -201,17 +212,19 @@ def _raw_audio_offset(
             "Offset scatter detected (std=%.2f s): windows disagree — "
             "likely a timing discontinuity. Using dominant cluster "
             "(%d/%d windows, offset=%.4f s). Confidence penalised to %.3f.",
-            offset_std, len(best_cluster), len(offsets_arr),
-            final_offset, best_score,
+            offset_std,
+            len(best_cluster),
+            len(offsets_arr),
+            final_offset,
+            best_score,
         )
     else:
         # Normal case: consistent windows
-        w = scores_arr ** 2
+        w = scores_arr**2
         final_offset = float(np.average(offsets_arr, weights=w))
         best_score = float(np.max(scores_arr))
 
-    log.debug("Raw audio offset: %.4f s (best_score=%.4f, %d windows)",
-              final_offset, best_score, len(offsets))
+    log.debug("Raw audio offset: %.4f s (best_score=%.4f, %d windows)", final_offset, best_score, len(offsets))
     return final_offset, best_score, offsets
 
 
@@ -224,7 +237,11 @@ def _znorm(x: NDArray) -> NDArray:
 
 
 def _norm_cross_correlation(
-    a: NDArray, b: NDArray, max_lag: int, *, compute: CorrelationBackend | None = None,
+    a: NDArray,
+    b: NDArray,
+    max_lag: int,
+    *,
+    compute: CorrelationBackend | None = None,
 ) -> NDArray:
     """Normalised cross-correlation over [-max_lag, +max_lag]."""
     n = min(len(a), len(b))
@@ -239,7 +256,7 @@ def _norm_cross_correlation(
     end = min(center + max_lag + 1, len(full_corr))
 
     segment = full_corr[start:end]
-    norm = np.sqrt(np.sum(a ** 2) * np.sum(b ** 2))
+    norm = np.sqrt(np.sum(a**2) * np.sum(b**2))
     if norm < 1e-10:
         return np.zeros(2 * max_lag + 1)
 
@@ -249,15 +266,13 @@ def _norm_cross_correlation(
     if len(result) < 2 * max_lag + 1:
         padded = np.zeros(2 * max_lag + 1)
         offset = (center - max_lag) - start
-        padded[max(0, -offset):max(0, -offset) + len(result)] = result
+        padded[max(0, -offset) : max(0, -offset) + len(result)] = result
         result = padded
 
     return result
 
 
-def _verify_across_regions(
-    vid: NDArray, ad: NDArray, lag: int, n_regions: int = 5
-) -> list[float]:
+def _verify_across_regions(vid: NDArray, ad: NDArray, lag: int, n_regions: int = 5) -> list[float]:
     """Check that the detected lag holds across *n_regions* evenly spaced sections."""
     n = min(len(vid), len(ad))
     region_len = n // (n_regions + 1)
@@ -279,7 +294,7 @@ def _verify_across_regions(
         if len(v_seg) != len(a_seg):
             continue
         dot = np.dot(v_seg, a_seg)
-        norm = np.sqrt(np.sum(v_seg ** 2) * np.sum(a_seg ** 2))
+        norm = np.sqrt(np.sum(v_seg**2) * np.sum(a_seg**2))
         if norm > 1e-10:
             scores.append(float(dot / norm))
     return scores

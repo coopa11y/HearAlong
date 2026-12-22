@@ -9,7 +9,8 @@ offset instead of chasing false local correlation peaks.
 from __future__ import annotations
 
 import logging
-from typing import Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -106,27 +107,28 @@ def decode_warp_path(
     if not any(sizes):
         log.warning("No candidates in any window — returning empty warp path")
         return [], 0.0
-    path_indices, total_cost = _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
-                                         drift_hint_ppm, offset_hint, offset_hint_fn)
+    path_indices, total_cost = _best_path(
+        prepared, sizes, lambda_jump, lambda_curve, lambda_speech, drift_hint_ppm, offset_hint, offset_hint_fn
+    )
     points = _warp_points(prepared, path_indices, terminal_support)
     mean_conf = float(np.mean([p.confidence for p in points])) if points else 0.0
     log.info(
         "Warp decoder: %d points, path cost=%.2f, mean conf=%.3f",
-        len(points), total_cost, mean_conf,
+        len(points),
+        total_cost,
+        mean_conf,
     )
     return points, total_cost
 
 
-def _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
-               drift_hint_ppm, offset_hint, offset_hint_fn):
+def _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech, drift_hint_ppm, offset_hint, offset_hint_fn):
     """Use candidate pairs as the state so curvature considers two transitions."""
     # Drift expectation: offset change per second
     drift_per_sec = (drift_hint_ppm or 0.0) * 1e-6
 
     # Per-window expected offsets from the fingerprint (None when absent)
     hint_at: list[float | None] = [
-        offset_hint_fn(w.source_center) if offset_hint_fn is not None else None
-        for w in prepared
+        offset_hint_fn(w.source_center) if offset_hint_fn is not None else None for w in prepared
     ]
 
     def _reward(t: int, cand) -> float:
@@ -134,6 +136,7 @@ def _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
         if hint_at[t] is not None:
             r += _HINT_WEIGHT * min(abs(cand.offset_sec - hint_at[t]), _HINT_CLAMP)
         return r
+
     offsets_by_t = [[c.offset_sec for c in w.candidates] for w in prepared]
 
     # t = 0: cost per single candidate
@@ -169,8 +172,7 @@ def _best_path(prepared, sizes, lambda_jump, lambda_curve, lambda_speech,
         expected = drift_per_sec * dt
         off_pp, off_p, off_c = offsets_by_t[t - 2], offsets_by_t[t - 1], offsets_by_t[t]
         rewards = [_reward(t, prepared[t].candidates[k]) for k in range(K_c)]
-        pair_cost, new_back = _advance(pair_cost, off_pp, off_p, off_c, expected,
-                                       rewards, lambda_jump, lambda_curve)
+        pair_cost, new_back = _advance(pair_cost, off_pp, off_p, off_c, expected, rewards, lambda_jump, lambda_curve)
         back2.append(new_back)
     return _backtrack(pair_cost, back2, len(prepared))
 
@@ -225,14 +227,12 @@ def _suppress_spurs(path_offsets: list[float]) -> list[bool]:
     spur = [False] * N
     t = 1
     while t < N - 1:
-        left_flank = float(np.median(path_offsets[max(0, t - _SPUR_FLANK):t]))
+        left_flank = float(np.median(path_offsets[max(0, t - _SPUR_FLANK) : t]))
         run_end = t
-        while (run_end < N and run_end - t < _MAX_SPUR_RUN
-               and abs(path_offsets[run_end] - left_flank) > 2.0):
+        while run_end < N and run_end - t < _MAX_SPUR_RUN and abs(path_offsets[run_end] - left_flank) > 2.0:
             run_end += 1
         if run_end > t and run_end < N:
-            right_flank = float(np.median(
-                path_offsets[run_end:min(N, run_end + _SPUR_FLANK)]))
+            right_flank = float(np.median(path_offsets[run_end : min(N, run_end + _SPUR_FLANK)]))
             if abs(right_flank - left_flank) <= 0.5:
                 fill = 0.5 * (left_flank + right_flank)
                 for i in range(t, run_end):
@@ -246,12 +246,11 @@ def _suppress_spurs(path_offsets: list[float]) -> list[bool]:
     return spur
 
 
-def _warp_points(prepared: list[CandidateWindow], path_indices: list[int],
-                 terminal_support: list[TerminalSupport] | None) -> list[WarpPoint]:
+def _warp_points(
+    prepared: list[CandidateWindow], path_indices: list[int], terminal_support: list[TerminalSupport] | None
+) -> list[WarpPoint]:
     N = len(prepared)
-    path_offsets = [
-        prepared[t].candidates[path_indices[t]].offset_sec for t in range(N)
-    ]
+    path_offsets = [prepared[t].candidates[path_indices[t]].offset_sec for t in range(N)]
     spur = _suppress_spurs(path_offsets)
     # ── Convert to WarpPoint list ─────────────────────────────────────
     points: list[WarpPoint] = []
@@ -264,11 +263,13 @@ def _warp_points(prepared: list[CandidateWindow], path_indices: list[int],
         target_time = source_time + path_offsets[t]
         confidence = 0.05 if spur[t] else cand.score * (0.5 + 0.5 * w.speech_score)
 
-        points.append(WarpPoint(
-            source_time=source_time,
-            target_time=target_time,
-            confidence=confidence,
-        ))
+        points.append(
+            WarpPoint(
+                source_time=source_time,
+                target_time=target_time,
+                confidence=confidence,
+            )
+        )
 
     # Waveform-confirmed terminal landmarks independently constrain these
     # pieces even when two closing windows cannot pay the DP jump penalty.
@@ -276,9 +277,10 @@ def _warp_points(prepared: list[CandidateWindow], path_indices: list[int],
     # one-second closing fragment entirely.
     for support in terminal_support or []:
         points = [p for p in points if p.source_time < support.boundary]
-        points.extend(WarpPoint(source_time=t, target_time=t + support.offset,
-                                confidence=0.8)
-                      for t in (support.first_time, support.last_time))
+        points.extend(
+            WarpPoint(source_time=t, target_time=t + support.offset, confidence=0.8)
+            for t in (support.first_time, support.last_time)
+        )
     points.sort(key=lambda p: p.source_time)
     return points
 
@@ -374,9 +376,7 @@ def _prepare_lattice(
                 # *both* sides is a spur candidate; a real edit's windows
                 # always agree with one side.
                 refs = _side_medians(i)
-                contradicted = bool(refs) and all(
-                    abs(o - r) > _HINT_CONTRA for o in strong_offs for r in refs
-                )
+                contradicted = bool(refs) and all(abs(o - r) > _HINT_CONTRA for o in strong_offs for r in refs)
         if strong and not contradicted:
             prepared.append(w)
             continue
@@ -398,11 +398,13 @@ def _prepare_lattice(
             )
             for o in unique
         ]
-        prepared.append(CandidateWindow(
-            source_center=w.source_center,
-            candidates=list(w.candidates) + synthetic,
-            speech_score=w.speech_score,
-            energy=w.energy,
-        ))
+        prepared.append(
+            CandidateWindow(
+                source_center=w.source_center,
+                candidates=list(w.candidates) + synthetic,
+                speech_score=w.speech_score,
+                energy=w.energy,
+            )
+        )
 
     return prepared

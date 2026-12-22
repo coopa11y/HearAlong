@@ -28,21 +28,26 @@ def _residuals(plan: TimingPlan) -> tuple[float | None, float | None]:
     # means, and it feeds the confidence score.
     fp_res_p50: float | None = None
     fp_res_p95: float | None = None
-    if (plan.warp_fns is not None and fp is not None
-            and fp.match_t_ad is not None and len(fp.match_t_ad)):
+    if plan.warp_fns is not None and fp is not None and fp.match_t_ad is not None and len(fp.match_t_ad):
         from hearalong_companion_engine.align.confidence import local_fingerprint_residuals
+
         res = local_fingerprint_residuals(
-            plan.warp_fns, plan.warp_segment_ranges, fp.match_t_ad, fp.match_t_vid,
+            plan.warp_fns,
+            plan.warp_segment_ranges,
+            fp.match_t_ad,
+            fp.match_t_vid,
         )
         plan.timing_debug["local_fit_residuals"] = res
         if res["p95_ms"] is not None:
             fp_res_p50, fp_res_p95 = res["p50_ms"], res["p95_ms"]
             log.info(
                 "Verification: warp vs %d fingerprint matches — local median %.0f ms, worst local p95 %.0f ms",
-                len(fp.match_t_ad), fp_res_p50, fp_res_p95,
+                len(fp.match_t_ad),
+                fp_res_p50,
+                fp_res_p95,
             )
         if res["status"] != "pass":
-            bad = [b for b in res["buckets"] if b["strong"] and b["p95_abs_sec"] > .15]
+            bad = [b for b in res["buckets"] if b["strong"] and b["p95_abs_sec"] > 0.15]
             for bucket in bad:
                 plan.evidence.warnings.append(
                     f"Local timing needs review at AD {bucket['start_sec']:.0f}–{bucket['end_sec']:.0f} s: "
@@ -73,18 +78,21 @@ def _adjust_timing(plan: TimingPlan, adjust: float) -> None:
         src_end = min(seg.src_end, seg.src_start + (plan.video_duration - dst_start) / seg.stretch)
         if src_end <= src_start:
             continue
-        clipped_segments.append(seg.model_copy(update={
-            "src_start": src_start, "src_end": src_end,
-            "dst_start": dst_start + (src_start - seg.src_start) * seg.stretch,
-            "dst_end": dst_start + (src_end - seg.src_start) * seg.stretch,
-            "offset": dst_start + (src_start - seg.src_start) * seg.stretch - src_start,
-        }))
+        clipped_segments.append(
+            seg.model_copy(
+                update={
+                    "src_start": src_start,
+                    "src_end": src_end,
+                    "dst_start": dst_start + (src_start - seg.src_start) * seg.stretch,
+                    "dst_end": dst_start + (src_end - seg.src_start) * seg.stretch,
+                    "offset": dst_start + (src_start - seg.src_start) * seg.stretch - src_start,
+                }
+            )
+        )
     plan.segments = clipped_segments
     if plan.warp_fns is not None:
         plan.timing_debug["segment_ranges"] = [list(r) for r in plan.warp_segment_ranges]
-        plan.timing_debug["fitted_pchip"] = [
-            {"x": fn.x.tolist(), "c": fn.c.tolist()} for fn in plan.warp_fns
-        ]
+        plan.timing_debug["fitted_pchip"] = [{"x": fn.x.tolist(), "c": fn.c.tolist()} for fn in plan.warp_fns]
 
 
 def verify_plan(plan: TimingPlan, config: SyncConfig) -> Assessment:
@@ -92,11 +100,16 @@ def verify_plan(plan: TimingPlan, config: SyncConfig) -> Assessment:
 
     median, p95 = _residuals(plan)
     confidence, warnings = compute_confidence(
-        plan.anchors, plan.segments, plan.ad_duration, plan.video_duration, mode=plan.mode,
-        warp_path=plan.warp_path, fp_residual_p95_ms=p95,
+        plan.anchors,
+        plan.segments,
+        plan.ad_duration,
+        plan.video_duration,
+        mode=plan.mode,
+        warp_path=plan.warp_path,
+        fp_residual_p95_ms=p95,
     )
     if plan.evidence.truncated:
-        confidence = min(confidence, max(0.0, config.confidence_threshold - .01))
+        confidence = min(confidence, max(0.0, config.confidence_threshold - 0.01))
 
     # The manual adjustment belongs to playback, not the confidence measurement.
     _adjust_timing(plan, config.offset_adjust)

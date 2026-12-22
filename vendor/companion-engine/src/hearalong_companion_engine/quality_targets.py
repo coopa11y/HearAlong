@@ -12,7 +12,6 @@ import math
 
 import numpy as np
 
-
 QC_TARGETS_REVISION = "raw-local-offset-targets-v1"
 
 
@@ -21,9 +20,9 @@ def raw_offset_windows(
     t_main: np.ndarray | None,
     duration: float,
     *,
-    tolerance_sec: float = .150,
+    tolerance_sec: float = 0.150,
     window_sec: float = 2.0,
-    hop_sec: float = .5,
+    hop_sec: float = 0.5,
     max_probe_sec: float = 4.0,
 ) -> list[dict]:
     """Locate short, locally dominant nonzero raw-offset clusters.
@@ -39,10 +38,11 @@ def raw_offset_windows(
     exhaustive waveform scan or a broad template that dilutes a short error.
     ``t_main - t_ad`` uses the same sign convention as the fingerprint aligner.
     """
-    if not all(math.isfinite(value) and value > 0 for value in
-               (duration, tolerance_sec, window_sec, hop_sec, max_probe_sec)):
+    if not all(
+        math.isfinite(value) and value > 0 for value in (duration, tolerance_sec, window_sec, hop_sec, max_probe_sec)
+    ):
         raise ValueError("Target duration and time scales must be finite and positive")
-    if hop_sec > window_sec or max_probe_sec < window_sec or window_sec < .5:
+    if hop_sec > window_sec or max_probe_sec < window_sec or window_sec < 0.5:
         raise ValueError("Target hop must fit its window and probes must fit the window scale")
     if t_ad is None and t_main is None:
         return []
@@ -57,7 +57,7 @@ def raw_offset_windows(
         return []
     order = np.argsort(ad, kind="stable")
     ad, offsets = ad[order], (main - ad)[order]
-    radius = .08  # Fingerprint quantization spread, not a timing acceptance limit.
+    radius = 0.08  # Fingerprint quantization spread, not a timing acceptance limit.
     groups: list[dict] = []
     # Searchsorted avoids repeatedly scanning the whole episode's raw-pair set.
     for start in np.arange(0, duration, hop_sec):
@@ -65,8 +65,8 @@ def raw_offset_windows(
         if last - first < 8:
             continue
         local = offsets[first:last]
-        bins, counts = np.unique(np.round(local / .05), return_counts=True)
-        center = float(bins[int(np.argmax(counts))] * .05)
+        bins, counts = np.unique(np.round(local / 0.05), return_counts=True)
+        center = float(bins[int(np.argmax(counts))] * 0.05)
         cluster = np.abs(local - center) <= radius
         if not cluster.any():
             continue
@@ -75,26 +75,44 @@ def raw_offset_windows(
         indices = np.flatnonzero(cluster) + first
         times = ad[indices]
         fraction = len(indices) / (last - first)
-        if (abs(center) <= tolerance_sec or len(indices) < 8 or fraction < .65
-                or len(np.unique(times)) < 4 or float(np.ptp(times)) < .5):
+        if (
+            abs(center) <= tolerance_sec
+            or len(indices) < 8
+            or fraction < 0.65
+            or len(np.unique(times)) < 4
+            or float(np.ptp(times)) < 0.5
+        ):
             continue
         support_start, support_end = float(times[0]), float(times[-1])
-        previous = next((row for row in reversed(groups)
-                         if support_start <= row["end"] + hop_sec
-                         and abs(center - row["offset"]) <= radius), None)
+        previous = next(
+            (
+                row
+                for row in reversed(groups)
+                if support_start <= row["end"] + hop_sec and abs(center - row["offset"]) <= radius
+            ),
+            None,
+        )
         if previous is not None:
             previous["end"] = max(previous["end"], support_end)
             previous["indices"].update(indices.tolist())
             previous["min_fraction"] = min(previous["min_fraction"], fraction)
         else:
-            groups.append({"start": support_start, "end": support_end, "offset": center,
-                           "indices": set(indices.tolist()), "min_fraction": fraction})
+            groups.append(
+                {
+                    "start": support_start,
+                    "end": support_end,
+                    "offset": center,
+                    "indices": set(indices.tolist()),
+                    "min_fraction": fraction,
+                }
+            )
 
     return _probe_targets(groups, ad, offsets, duration=duration, hop_sec=hop_sec, max_probe_sec=max_probe_sec)
 
 
-def _probe_targets(groups: list[dict], ad: np.ndarray, offsets: np.ndarray, *,
-                   duration: float, hop_sec: float, max_probe_sec: float) -> list[dict]:
+def _probe_targets(
+    groups: list[dict], ad: np.ndarray, offsets: np.ndarray, *, duration: float, hop_sec: float, max_probe_sec: float
+) -> list[dict]:
     """Request bounded independent probes for each supported offset run."""
     targets: list[dict] = []
     for group in groups:
@@ -107,21 +125,28 @@ def _probe_targets(groups: list[dict], ad: np.ndarray, offsets: np.ndarray, *,
         else:
             middle = float(np.median(ad[indices]))
             centers = [low + max_probe_sec / 2, middle, high - max_probe_sec / 2]
-            starts = sorted({max(low, min(high - max_probe_sec, center - max_probe_sec / 2))
-                             for center in centers})
+            starts = sorted({max(low, min(high - max_probe_sec, center - max_probe_sec / 2)) for center in centers})
             probes = [(start, start + max_probe_sec) for start in starts]
         for start, end in probes:
             selected = indices[(ad[indices] >= start) & (ad[indices] <= end)]
             if not len(selected):
                 continue
-            targets.append({"start_sec": float(start), "end_sec": float(end),
-                            "center_sec": float((start + end) / 2),
-                            "reasons": ["raw_nonzero_fingerprint_cluster"],
-                            "suspected_offset_sec": lag,
-                            "raw_support": {"matches": len(selected),
-                                            "distinct_anchor_times": len(np.unique(ad[selected])),
-                                            "span_sec": float(np.ptp(ad[selected])),
-                                            "min_local_fraction": float(group["min_fraction"]),
-                                            "run_start_sec": group["start"], "run_end_sec": group["end"],
-                                            "requires_independent_verification": True}})
+            targets.append(
+                {
+                    "start_sec": float(start),
+                    "end_sec": float(end),
+                    "center_sec": float((start + end) / 2),
+                    "reasons": ["raw_nonzero_fingerprint_cluster"],
+                    "suspected_offset_sec": lag,
+                    "raw_support": {
+                        "matches": len(selected),
+                        "distinct_anchor_times": len(np.unique(ad[selected])),
+                        "span_sec": float(np.ptp(ad[selected])),
+                        "min_local_fraction": float(group["min_fraction"]),
+                        "run_start_sec": group["start"],
+                        "run_end_sec": group["end"],
+                        "requires_independent_verification": True,
+                    },
+                }
+            )
     return sorted(targets, key=lambda row: (row["start_sec"], row["end_sec"], row["suspected_offset_sec"]))
