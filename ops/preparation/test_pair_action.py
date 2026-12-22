@@ -1,7 +1,7 @@
 """Decision coverage independent of media paths and worker side effects."""
 import unittest
 
-from monitor import pair_action
+from preparation_plan import pair_action
 
 
 class PairActionTest(unittest.TestCase):

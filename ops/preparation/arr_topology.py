@@ -54,6 +54,16 @@ def complete_pairs(roles):
         (f"primary_{kind}" in roles) == (f"ad_{kind}" in roles) for kind in ("radarr", "sonarr"))
 
 
+def file_roles(roles):
+    """Only complete, explicitly Settings-provisioned pairs can wait for their first edit."""
+    configured = set(roles)
+    for kind in ("radarr", "sonarr"):
+        pair = (f"primary_{kind}", f"ad_{kind}")
+        if all(isinstance(roles.get(role), dict) and roles[role].get("credentialSha256") == "0" * 64 for role in pair):
+            configured.difference_update(pair)
+    return configured
+
+
 def approved_endpoint(role, value):
     if not isinstance(value, str):
         raise ValueError("Invalid Arr endpoint.")
@@ -126,8 +136,9 @@ def read_manifest_bindings(manifest, *, overrides=None, use_active=True):
         overrides = active_overrides(manifest)
     if overrides is not None and (not complete_pairs(overrides) or not set(overrides) <= roles.keys()):
         raise ValueError("Selected Arr roles require a matching deployment storage binding.")
+    selected = overrides if overrides is not None else file_roles(roles)
     bindings = {role: read_binding(role, config, overrides[role] if overrides is not None else None)
-                for role, config in roles.items() if overrides is None or role in overrides}
+                for role, config in roles.items() if role in selected}
     for index in (0, 1, 4):
         if not unique([binding[index] for binding in bindings.values()]):
             raise ValueError("Arr endpoints, credential pins, and storage markers must all be distinct")
@@ -138,6 +149,8 @@ def read_manifest_bindings(manifest, *, overrides=None, use_active=True):
 
 def verify_manifest(manifest):
     bindings = read_manifest_bindings(manifest)
+    if manifest["roles"] and not bindings:
+        raise ValueError("Add an Arr integration in Settings before running the preflight.")
     return {role: verify_remote(role, root, marker, local, key, endpoint)
             for role, (endpoint, _, root, local, marker, key) in bindings.items()}
 

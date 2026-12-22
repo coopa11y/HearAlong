@@ -10,7 +10,7 @@ import time
 from itertools import islice
 
 from aligned_artifacts import atomic_json
-from arr_topology import approved_endpoint, complete_pairs, load_manifest, read_binding, read_manifest_bindings, verify_remote
+from arr_topology import approved_endpoint, complete_pairs, file_roles, load_manifest, read_binding, read_manifest_bindings, verify_remote
 
 
 MANIFEST = "/secrets/bindings.json"
@@ -81,6 +81,8 @@ def requested_roles(manifest, request):
     if not isinstance(roles, dict) or not complete_pairs(roles):
         raise ValueError("Supply complete Radarr or Sonarr role pairs.")
     kind = request.get("kind")
+    if request.get("resetInventory") is True and roles:
+        base.add("resetInventory")
     if (request.get("version") != 2 or set(request) != base | {"kind", "expectedRevision"}
             or kind not in ("radarr", "sonarr") or any(not role.endswith("_" + kind) for role in roles)):
         raise ValueError("Edit exactly one Arr integration.")
@@ -89,9 +91,10 @@ def requested_roles(manifest, request):
 
 def candidate_roles(manifest, kind, roles):
     previous = active_overrides(manifest)
+    configured = previous if previous is not None else file_roles(manifest["roles"])
     retained = {}
     for role, binding in manifest["roles"].items():
-        if not role.endswith("_" + kind) and (previous is None or role in previous):
+        if not role.endswith("_" + kind) and role in configured:
             endpoint, _, root, _, _, key = read_binding(role, binding, previous[role] if previous is not None else None)
             retained[role] = {"endpoint": endpoint, "libraryRoot": root, "key": key}
     return {**retained, **roles}
@@ -116,7 +119,8 @@ def resolve_candidate(manifest, roles):
 
 def validate_candidate(manifest, request):
     candidate, bindings = resolve_candidate(manifest, requested_roles(manifest, request))
-    for role, (endpoint, _, root, local, marker, key) in bindings.items():
+    for role in request["roles"]:
+        endpoint, _, root, local, marker, key = bindings[role]
         verify_remote(role, root, marker, local, key, endpoint)
     return candidate
 
@@ -131,9 +135,11 @@ def verify_edit_revision(state_dir, request):
         row = read_document(state_dir / "arr-settings-result.json")
         current = row.get("revision") if isinstance(row, dict) else None
     except FileNotFoundError:
+        row = None
         current = None
     if expected != current:
         raise ValueError("Arr settings changed while this edit was waiting.")
+    return row
 
 
 def request_revision(request):
@@ -141,10 +147,14 @@ def request_revision(request):
     return value if isinstance(value, str) and REVISION.fullmatch(value) else None
 
 
-def stage_edit(state_dir, manifest_path, request):
-    from arr_inventory import verified_inventory_rebinds
+class InventoryConflict(ValueError):
+    """The old inventory cannot be reused for this verified pair."""
 
-    verify_edit_revision(state_dir, request)
+
+def stage_edit(state_dir, manifest_path, request):
+    from arr_inventory import inventory_change
+
+    last = verify_edit_revision(state_dir, request)
     try:
         manifest = load_manifest(manifest_path)
     except FileNotFoundError:
@@ -156,10 +166,18 @@ def stage_edit(state_dir, manifest_path, request):
         previous = read_manifest_bindings(manifest)
     except (OSError, ValueError, RuntimeError):
         previous = {}
+    verified = read_manifest_bindings(manifest, overrides=candidate)
+    changes = inventory_change(state_dir / "companion-inventory.sqlite", request["kind"], previous, verified)
+    if "fresh" in changes:
+        proof = manifest_pin(changes["fresh"])
+        if not (request.get("resetInventory") is True and request.get("expectedRevision")
+                and last.get("result") == "rejected" and last.get("inventoryConflict") == request["kind"]
+                and last.get("inventoryProof") == proof):
+            raise InventoryConflict(proof)
     return {
         "revision": request_revision(request),
         "active": {"version": 1, "manifestPin": manifest_pin(manifest), "roles": candidate},
-        "rebinds": verified_inventory_rebinds(previous, read_manifest_bindings(manifest, overrides=candidate)),
+        **changes,
     }
 
 
@@ -168,7 +186,7 @@ def finish_edit(root, state_dir, manifest_path, edit):
 
     # The journal survives either write. A failed second write is retryable, not a rejection.
     atomic_json(root / "active.json", edit["active"])
-    apply_inventory_rebinds(state_dir / "companion-inventory.sqlite", edit["rebinds"])
+    apply_inventory_rebinds(state_dir / "companion-inventory.sqlite", edit["rebinds"], edit.get("fresh"))
     publish_connections(state_dir, manifest_path)
     atomic_json(state_dir / "arr-settings-result.json", {"revision": edit["revision"], "result": "applied"})
 
@@ -238,6 +256,11 @@ def process_settings(state_dir, manifest_path=MANIFEST):
         except FileNotFoundError:
             try:
                 edit = stage_edit(state_dir, manifest_path, request)
+            except InventoryConflict as error:
+                atomic_json(state_dir / "arr-settings-result.json", {
+                    "revision": revision, "result": "rejected", "inventoryConflict": request["kind"], "inventoryProof": str(error),
+                })
+                edit = None
             except (KeyError, OSError, ValueError, RuntimeError):
                 atomic_json(state_dir / "arr-settings-result.json", {"revision": revision, "result": "rejected"})
                 edit = None

@@ -1,7 +1,8 @@
-"""Small Servarr adapter used by the optional companion search controller."""
+"""Read-only Servarr API and common HTTP transport."""
 
 from __future__ import annotations
 
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -27,10 +28,11 @@ class NoArrRedirects(HTTPRedirectHandler):
 
 
 ARR_OPENER = build_opener(ProxyHandler({}), NoArrRedirects())
+
+
 def check_arr_write() -> None:
-    # No environment option enables destructive Arr automation in this release.
-    # A later implementation must bind installation and storage identities.
-    raise RuntimeError("Arr mutations are unavailable; the controller is read-only.")
+    raise RuntimeError("This Arr operation is read-only.")
+
 
 class ArrApiError(RuntimeError):
     def __init__(self, instance: str, path: str, method: str, status: int):
@@ -74,24 +76,21 @@ def api(instance: str, path: str, method: str = "GET", body: object | None = Non
                         credential=credential, key_path=key_path)
 
 
-SEARCH_CONTRACTS = {"ad_radarr": ("MoviesSearch", "movieIds"), "ad_sonarr": ("EpisodeSearch", "episodeIds")}
-
-
-def companion_search_enabled():
-    return (os.environ.get("HEARALONG_CONTROLLER_ONLY") == "1"
-            and os.environ.get("HEARALONG_COMPANION_SEARCH") == "1")
-
-
-def _request_api(instance, base, path, method, body=None, query=None, *, timeout=60, credential=None, key_path=None):
+def _request_api(instance, base, path, method, body=None, query=None, *, timeout=60, credential=None,
+                 key_path=None, catalog=False):
+    if catalog and (method != "GET" or path not in ("movie", "series") or body is not None or query is not None):
+        raise ValueError("Only full title catalogs can use the streaming reader.")
     if method != "GET":
-        name, field = SEARCH_CONTRACTS.get(instance, (None, None))
-        if not (companion_search_enabled() and credential and name and method == "POST" and path == "command"
-                and query is None and isinstance(body, dict) and set(body) == {"name", field}
-                and body["name"] == name and isinstance(body[field], list) and len(body[field]) == 1
-                and type(body[field][0]) is int and 0 < body[field][0] <= 2147483647):
-            check_arr_write()
-        if endpoint_address(base) != endpoint_address(ARRS[instance][0]):
-            check_arr_write()
+        check_arr_write()
+    url = _arr_url(base, path, query)
+    data = json.dumps(body).encode() if body is not None else None
+    request = Request(url, data=data, method=method,
+                      headers={"X-Api-Key": credential if credential is not None else api_key(key_path),
+                               "Content-Type": "application/json"})
+    return _json_response(request, instance, path, timeout, catalog=catalog)
+
+
+def _arr_url(base, path, query=None):
     origin, subpath = endpoint_address(base)
     trusted_http = {value.strip() for value in os.environ.get("HEARALONG_TRUSTED_HTTP_ARR_ORIGINS", "").split(",")}
     if origin.startswith("http:") and origin not in trusted_http:
@@ -100,12 +99,15 @@ def _request_api(instance, base, path, method, body=None, query=None, *, timeout
     url = f"{base}/api/v3/{path.lstrip('/')}"
     if query:
         url = f"{url}?{urlencode(query)}"
-    data = json.dumps(body).encode() if body is not None else None
-    request = Request(url, data=data, method=method,
-                      headers={"X-Api-Key": credential if credential is not None else api_key(key_path),
-                               "Content-Type": "application/json"})
+    return url
+
+
+def _json_response(request, instance, path, timeout, *, catalog=False):
     try:
         with ARR_OPENER.open(request, timeout=timeout) as response:
+            if catalog:
+                from arr_catalog_stream import read_titles
+                return read_titles(response, path)
             payload = response.read(8 * 1024 * 1024 + 1)
             if len(payload) > 8 * 1024 * 1024:
                 raise RuntimeError("Arr returned an oversized response.")
@@ -113,4 +115,7 @@ def _request_api(instance, base, path, method, body=None, query=None, *, timeout
     except HTTPError as error:
         status = error.code
         error.close()
-        raise ArrApiError(instance, path, method, status) from None
+        raise ArrApiError(instance, path, request.get_method(), status) from None
+    except HTTPException:
+        # A truncated chunked response is a transport failure, not evidence a write failed.
+        raise OSError("Arr interrupted the HTTP response.") from None

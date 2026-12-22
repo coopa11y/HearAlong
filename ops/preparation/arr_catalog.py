@@ -3,7 +3,6 @@
 from arr_client import _request_api
 from arr_topology import canonical_absolute, verify_remote
 
-
 BATCH_SIZES = {"movie": 128, "series": 8}
 ROLE_SUFFIX = {"movie": "radarr", "series": "sonarr"}
 
@@ -33,9 +32,14 @@ def title_identity(row, field):
 
 def episode_identity(row, series_id):
     season, episode = row.get("seasonNumber"), row.get("episodeNumber")
-    if (not positive_id(row.get("seriesId")) or row["seriesId"] != series_id or
-            type(season) is not int or not 0 <= season <= 999 or
-            type(episode) is not int or not 1 <= episode <= 9999):
+    if (
+        not positive_id(row.get("seriesId"))
+        or row["seriesId"] != series_id
+        or type(season) is not int
+        or not 0 <= season <= 999
+        or type(episode) is not int
+        or not 1 <= episode <= 9999
+    ):
         raise ValueError("Arr returned an invalid episode identity.")
     return season, episode
 
@@ -82,11 +86,22 @@ class Catalog:
 
     def get(self, role, resource, query=None):
         endpoint, *_, key = self.bindings[role]
-        return _request_api(role, endpoint, resource, "GET", query=query, timeout=6, credential=key)
+        return _request_api(
+            role,
+            endpoint,
+            resource,
+            "GET",
+            query=query,
+            timeout=6,
+            credential=key,
+            catalog=resource == self.kind and query is None,
+        )
 
     def titles(self, role):
         field = "tmdbId" if self.kind == "movie" else "tvdbId"
-        return row_index(self.get(role, self.kind), lambda row: title_identity(row, field))
+        rows = self.get(role, self.kind)
+        row_index(rows, lambda row: title_identity(row, "id"))
+        return row_index(rows, lambda row: title_identity(row, field))
 
     def episodes(self, role, title):
         if title is None:
@@ -94,8 +109,9 @@ class Catalog:
         series_id = title.get("id")
         if not positive_id(series_id):
             raise ValueError("Arr returned an invalid series ID.")
-        return row_index(self.get(role, "episode", {"seriesId": series_id}),
-                         lambda row: episode_identity(row, series_id))
+        return row_index(
+            self.get(role, "episode", {"seriesId": series_id}), lambda row: episode_identity(row, series_id)
+        )
 
     def validate_path(self, role, title):
         folder = canonical_absolute(title.get("path"))
@@ -107,6 +123,10 @@ class Catalog:
         self.validate_path(self.primary, primary)
         if companion:
             self.validate_path(self.companion, companion)
+        return self.observed_media(external_id, primary, companion)
+
+    def observed_media(self, external_id, primary, companion):
+        """Read-only observations for a previously path-checked inventory view."""
         title = display_title(primary)
         if self.kind == "movie":
             eligible = primary.get("monitored") is True and media_state(primary, primary, "movie") == "imported"
@@ -116,17 +136,13 @@ class Catalog:
             return []
         left = self.episodes(self.primary, primary)
         right = self.episodes(self.companion, companion)
-        return [(f"tvdb:{external_id}:{season}:{episode}",
-                 media_state(companion, right.get((season, episode)), "series")
-                 if row.get("monitored") is True and media_state(primary, row, "series") == "imported" else "ineligible",
-                 f"{title} · S{season:02d}E{episode:02d}" if title else "")
-                for (season, episode), row in left.items()]
-
-    def batch(self, after):
-        left, right = self.titles(self.primary), self.titles(self.companion)
-        ids = sorted(key for key in left if key > after)
-        batch_size = BATCH_SIZES[self.kind]
-        batch = ids[:batch_size]
-        rows = [observation for key in batch for observation in self.observations(key, left[key], right.get(key))]
-        done = len(ids) <= batch_size
-        return rows, 0 if done else batch[-1], done
+        return [
+            (
+                f"tvdb:{external_id}:{season}:{episode}",
+                media_state(companion, right.get((season, episode)), "series")
+                if row.get("monitored") is True and media_state(primary, row, "series") == "imported"
+                else "ineligible",
+                f"{title} · S{season:02d}E{episode:02d}" if title else "",
+            )
+            for (season, episode), row in left.items()
+        ]
