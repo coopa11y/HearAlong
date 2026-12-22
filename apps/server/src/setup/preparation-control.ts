@@ -57,18 +57,18 @@ async function inspectQueue(directory: string) {
       if (!entry.isFile() || !(retryName.test(entry.name) || legacyName.test(entry.name))) continue;
       jobs++;
       try {
-        const job = await readRegularJson<{ issueId?: string; action?: string; revision?: string }>(
-          path.join(directory, entry.name),
-          maxRequestBytes,
-        );
+        const job = await readRegularJson<Record<string, unknown>>(path.join(directory, entry.name), maxRequestBytes);
         if (
           job.action !== "retry" ||
-          !issuePattern.test(job.issueId ?? "") ||
+          ("version" in job && job.version !== 1) ||
+          typeof job.issueId !== "string" ||
+          !issuePattern.test(job.issueId) ||
+          ("revision" in job && (typeof job.revision !== "string" || !retryRevisionPattern.test(job.revision))) ||
           (!legacyName.test(entry.name) && entry.name !== `retry-${job.issueId}.json`)
         )
           continue;
-        ids.add(job.issueId!);
-        if (retryRevisionPattern.test(job.revision ?? "")) revisions.set(job.issueId!, job.revision!);
+        ids.add(job.issueId);
+        if (typeof job.revision === "string") revisions.set(job.issueId, job.revision);
       } catch {
         /* Missing, malformed or oversized queue items do not represent a pending retry. */
       }

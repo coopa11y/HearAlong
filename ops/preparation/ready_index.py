@@ -17,11 +17,18 @@ if TYPE_CHECKING:
     from prepare import MediaMapping
 
 SHA256 = re.compile(r"[a-f0-9]{64}")
+TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
 REVISION_FILE = Path(__file__).with_name("preparation-engine-revisions.json")
 if not REVISION_FILE.is_file():
     REVISION_FILE = Path(__file__).resolve().parents[2] / "packages/shared/src/preparation-engine-revisions.json"
 REVISIONS = json.loads(REVISION_FILE.read_text(encoding="utf8"))
 SUPPORTED = frozenset([REVISIONS["current"], *REVISIONS["legacy"]])
+
+
+def supported_receipt_version(row: dict) -> bool:
+    return type(row.get("version")) is int and row["version"] == 1
 
 
 def valid_receipt_metadata(row: dict) -> bool:
@@ -36,13 +43,14 @@ def valid_receipt_metadata(row: dict) -> bool:
     if "preparationTrack" in row and (
         not isinstance(track, dict)
         or not isinstance(track.get("language"), str)
-        or not re.fullmatch("[a-zA-Z]{3}", track["language"])
-        or track["language"].lower() == "und"
+        or not re.fullmatch("[a-z]{3}", track["language"])
+        or track["language"] == "und"
         or track.get("kind") not in ("description", "standard")
     ):
         return False
     try:
-        return datetime.fromisoformat(row["generatedAt"]).tzinfo is not None
+        timestamp = row["generatedAt"]
+        return TIMESTAMP.fullmatch(timestamp) is not None and datetime.fromisoformat(timestamp).tzinfo is not None
     except KeyError, ValueError, AttributeError, TypeError:
         return False
 
@@ -85,8 +93,7 @@ def verified_ready_audio(
         not row
         or row.get("sourcePath") != source_path
         or row.get("state") != "ready"
-        or type(row.get("version")) is not int
-        or row["version"] != 1
+        or not supported_receipt_version(row)
         or not valid_receipt_metadata(row)
         or not stat.S_ISREG(primary.st_mode)
         or not same_primary_generation(row, primary)

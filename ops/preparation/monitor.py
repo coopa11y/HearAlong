@@ -50,6 +50,14 @@ class MonitorStateError(RuntimeError):
     """A damaged or incompatible checkpoint must never reset progress."""
 
 
+def validate_checkpoint(value: dict) -> None:
+    version = value.get("schemaVersion", STATE_SCHEMA_VERSION)
+    if type(version) is not int or version != STATE_SCHEMA_VERSION:
+        raise MonitorStateError(f"Unsupported remediation state schema {version}; the monitor stopped.")
+    if any(not isinstance(value.get(key, {}), dict) for key in ("records", "readySignatures", "retryOutcomes")):
+        raise MonitorStateError("Invalid preparation state sections.")
+
+
 def load_state() -> dict[str, object]:
     try:
         if STATE_PATH.is_symlink():
@@ -61,9 +69,7 @@ def load_state() -> dict[str, object]:
         value = json.loads(payload)
         if not isinstance(value, dict):
             raise MonitorStateError("Invalid remediation state; the monitor stopped.")
-        version = value.get("schemaVersion", STATE_SCHEMA_VERSION)
-        if version != STATE_SCHEMA_VERSION:
-            raise MonitorStateError(f"Unsupported remediation state schema {version}; the monitor stopped.")
+        validate_checkpoint(value)
         value["schemaVersion"] = STATE_SCHEMA_VERSION
         return value
     except FileNotFoundError:
@@ -146,6 +152,7 @@ def disposable_review(record: object) -> bool:
 
 
 def checkpoint_state(state: dict[str, object], *, heartbeat: bool = True) -> None:
+    validate_checkpoint(state)
     if heartbeat:
         state["lastCycle"] = int(time.time())
     state["schemaVersion"] = STATE_SCHEMA_VERSION
@@ -449,8 +456,6 @@ def start_cycle(dry_run: bool, controller: bool, prepare_only: bool) -> Cycle:
     records = state.setdefault("records", {})
     signatures = state.setdefault("readySignatures", {})
     outcomes = state.setdefault("retryOutcomes", {})
-    if not all(isinstance(section, dict) for section in (records, signatures, outcomes)):
-        raise MonitorStateError("Invalid preparation state sections.")
     counts = new_counts()
     counts["automaticRetries"] = 0
     counts["stagingCleaned"] = 0 if dry_run or controller else cleanup_abandoned_jobs(WORK_ROOT)
