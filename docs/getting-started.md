@@ -18,6 +18,8 @@ For Emby and Jellyfin, create an API key in the media server's administration da
 
 ## Install
 
+**Testing 1.2.0-rc.1:** [Run the candidate beside stable](../examples/docker/README.md#test-a-release-candidate-beside-stable) instead of following the stable commands below. The candidate builds from `dev` with its own settings, storage and local port. It does not require a published tag.
+
 For an installation using published images, start from the matching stable release tag. For version 1.1.0:
 
 ```sh
@@ -25,8 +27,6 @@ git clone --branch v1.1.0 --depth 1 https://github.com/coopa11y/HearAlong.git
 cd HearAlong
 cp .env.example .env
 ```
-
-**Testing 1.2.0-rc.1:** Use the reviewed `dev` checkout, [build from source](../examples/docker/README.md), and use separate volumes. This candidate does not require a published tag. Do not combine candidate services with the stable images.
 
 In PowerShell, use `Copy-Item .env.example .env` for the copy step. If you already have a checkout or an existing `.env`, keep your file and compare it with [the example](../.env.example).
 
@@ -41,7 +41,7 @@ node scripts/release/pinned-compose.mjs --env-file .env
 
 The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication and optional services.
 
-**Source build:** From the stable tag or the candidate `dev` checkout, build and start the app and its required decoder:
+**Stable source build:** From the tagged checkout, build and start the app and its required decoder:
 
 ```powershell
 docker compose -f compose.example.yaml up -d --build hearalong
