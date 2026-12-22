@@ -20,6 +20,7 @@ You can now keep a companion catalog in step with your primary library and decid
 ### Before you update
 
 - Back up [controller state, policies and search history](docs/administration.md#back-up). Use app and plugin images from the same build.
+- Browse upgrades its local track index. To roll back, stop all services and restore the matching pre-upgrade configuration, catalogs and worker state with the previous images. Do not start the older images on upgraded state.
 - If HearAlong was open during the update, reload it before switching the TV audio track. An older tab cannot identify the current edition safely. HearAlong leaves the TV unchanged until you select the track again.
 - The bundled Companion Engine is now `0.1.0+hearalong.5`. Existing verified tracks do not need to be prepared again just because the package version changed.
 - The owner manages connections, inventory settings and catalog sync. Other administrators can view inventory, request individual searches and manage the schedule. Check [the setup guide](docs/arr-integration.md) before enabling either automation feature.
