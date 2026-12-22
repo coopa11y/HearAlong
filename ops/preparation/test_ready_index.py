@@ -1,7 +1,9 @@
 import hashlib
 import json
 import shutil
+import sqlite3
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -197,10 +199,20 @@ class ReadyReceiptRecovery(unittest.TestCase):
             self.assertEqual(state["readyCount"], 2)
             self.assertEqual(state["readySignatures"], {})
             self.assertEqual(state["retryOutcomes"], {})
+            index = self.root / "ending-titles.sqlite"
+            with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
+                self.assertEqual(
+                    db.execute("SELECT source FROM titles ORDER BY source").fetchall(),
+                    [("/library/recent.mkv",), ("/library/retired-companion.mkv",)],
+                )
             prepare.assert_not_called()
             self.assertEqual(monitor.monitor_cycle(False, False, True)["ready"], 2)
             (new_output / "Movies" / "recent.mka").unlink()
             self.assertEqual(monitor.monitor_cycle(False, False, True)["ready"], 1)
+            with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
+                self.assertEqual(
+                    db.execute("SELECT source FROM titles").fetchall(), [("/library/retired-companion.mkv",)]
+                )
 
     def test_recovery_does_not_follow_linked_receipts_or_assets(self):
         _, audio = self.publish("linked-audio")

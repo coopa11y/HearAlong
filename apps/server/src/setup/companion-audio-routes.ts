@@ -8,6 +8,8 @@ import {
   queueAudioPreparationRetry,
 } from "./preparation-status.js";
 import { readEndingSettings, saveEndingRule } from "./ending-rules.js";
+import { validTitleQuery } from "./ending-titles.js";
+import { primaryPathsOverride } from "../path-overrides.js";
 import { statusForAccount } from "./account-routes.js";
 import type { SetupAuth } from "./auth.js";
 import { authorizePluginAction } from "./plugin-routes.js";
@@ -102,15 +104,28 @@ export function registerCompanionAudioRoutes(
   });
 
   app.get(`${base}/endings`, async (request, reply) => {
-    if (!authorized(request, reply)) return;
+    if (!(await authorizePreparation(request, reply, "ending"))) return;
+    reply.header("Cache-Control", "no-store");
     return readEndingSettings();
+  });
+
+  // Keep private title filters out of request URLs and proxy access logs.
+  app.post(`${base}/endings/search`, { bodyLimit: 1024 }, async (request, reply) => {
+    if (!(await authorizePreparation(request, reply, "ending"))) return;
+    if (!validTitleQuery(request.body)) return reply.code(400).send({ error: "Invalid ending title search." });
+    reply.header("Cache-Control", "no-store");
+    return readEndingSettings(request.body);
   });
 
   app.put<{ Params: { id: string }; Body: { rule?: unknown } }>(`${base}/endings/:id`, async (request, reply) => {
     const guard = commitGuard(request);
     if (!(await authorizePreparation(request, reply, "ending"))) return;
     try {
-      await saveEndingRule(request.params.id, request.body?.rule, guard);
+      const paths = primaryPathsOverride()?.mappings ?? store.configuration.mediaPaths;
+      await saveEndingRule(request.params.id, request.body?.rule, guard, [
+        ...paths,
+        ...(store.configuration.mediaServers ?? []).flatMap(server => server.mediaPaths),
+      ]);
       return reply.code(204).send();
     } catch (error) {
       return reply.code(400).send({ error: message(error) });

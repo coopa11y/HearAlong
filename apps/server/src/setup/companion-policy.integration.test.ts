@@ -81,6 +81,33 @@ async function fixture() {
   return { app, store, heartbeat, owner, admin: session("admin"), listener: session("listener"), send, workerFile };
 }
 
+it("only lets the owner page ending titles for a connected and enabled preparation plugin", async () => {
+  const { app, heartbeat, owner, admin, listener, send } = await fixture();
+  try {
+    const search = (cookie: string, offset = 0) =>
+      app.inject({
+        method: "POST",
+        url: sources + "/endings/search",
+        headers: { cookie },
+        payload: { filter: "title", offset },
+      });
+    const result = await search(owner);
+    expect(result.statusCode).toBe(200);
+    expect(result.json().titles).toHaveLength(1);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect((await search(owner, 1)).statusCode).toBe(400);
+    expect((await search(admin)).statusCode).toBe(403);
+    expect((await search(listener)).statusCode).toBe(403);
+    await heartbeat(false);
+    expect((await search(owner)).statusCode).toBe(409);
+    await heartbeat(true);
+    expect((await send(owner, "/api/setup/plugins/preparation", { enabled: false })).statusCode).toBe(200);
+    expect((await search(owner)).statusCode).toBe(409);
+  } finally {
+    await app.close();
+  }
+});
+
 it("separates owner policy, admin retries and ordinary source edits across roles and plugin outages", async () => {
   const { app, store, heartbeat, owner, admin, listener, send, workerFile } = await fixture();
   try {

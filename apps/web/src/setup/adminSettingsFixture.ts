@@ -28,7 +28,7 @@ export function registerSettingsFixture() {
       "fetch",
       vi.fn(async input => {
         if (String(input).endsWith("/media-server/options")) return json(connection);
-        if (String(input).endsWith("/endings")) return json({ defaultPercentage: null, titles: [] });
+        if (String(input).endsWith("/endings/search")) return json({ defaultPercentage: null, titles: [] });
         return json({
           available: true,
           configuredPairs: 2,
