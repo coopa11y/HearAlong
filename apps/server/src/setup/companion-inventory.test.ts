@@ -14,7 +14,9 @@ it("defaults off, saves only two booleans and reads findings with deterministic 
   vi.stubEnv("HEARALONG_COMPANION_BACKFILL", "0");
   try {
     expect(await readInventoryPage("backfill", "")).toMatchObject({
-      configured: true, available: false, options: { ongoing: false, backfill: false },
+      configured: true,
+      available: false,
+      options: { ongoing: false, backfill: false },
     });
     await expect(saveInventoryOptions({ ongoing: true, backfill: false, search: true }, () => {})).rejects.toThrow();
     const guard = vi.fn();
@@ -26,8 +28,19 @@ it("defaults off, saves only two booleans and reads findings with deterministic 
       const insert = db.prepare("INSERT INTO inventory VALUES (?, 'missing', 1, 0)");
       for (let index = 100; index < 130; index++) insert.run(`tmdb:${index}`);
       db.exec("INSERT INTO inventory VALUES ('tmdb:130','imported',1,1)");
-    } finally { db.close(); }
+      db.exec(`CREATE TABLE inventory_progress(kind,state,checked,total,held,example,last_good,pin);
+        INSERT INTO inventory_progress VALUES('movie','invalid-path',10,10,1,'tmdb:42',12345,'private'),
+          ('series','rate-limited',8,1000,0,'/private/path',NULL,'private')`);
+    } finally {
+      db.close();
+    }
     const page = await readInventoryPage("ongoing", "");
+    expect(await readInventoryPage(undefined, "")).toEqual(page);
+    expect(page.mode).toBe("ongoing");
+    expect(page.scans).toEqual([
+      { kind: "movie", state: "invalid-path", checked: 10, total: 10, held: 1, example: "tmdb:42", lastGood: 12345 },
+      { kind: "series", state: "rate-limited", checked: 8, total: 1000, held: 0, example: "", lastGood: null },
+    ]);
     expect(page.options).toEqual({ ongoing: true, backfill: false });
     expect(page.findings).toHaveLength(25);
     expect(page.next).toBe("tmdb:124");

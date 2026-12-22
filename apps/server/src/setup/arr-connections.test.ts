@@ -64,3 +64,27 @@ it("rejects incomplete pairs, credentials in URLs, and path traversal", () => {
     expect(() => parseArrConnectionEdits({ primary_radarr: row, ad_radarr: companion })).toThrow();
   }
 });
+
+it("only accepts fresh inventory consent for the last rejected pair, without exposing its proof", async () => {
+  const root = await mkdtemp(join(tmpdir(), "hearalong-arr-reconnect-"));
+  const intake = join(root, "intake");
+  await mkdir(intake);
+  vi.stubEnv("HEARALONG_ARR_SETTINGS_DIR", intake);
+  vi.stubEnv("HEARALONG_ARR_STATE_PATH", join(root, "automation.json"));
+  try {
+    const revision = "12345678-1234-1234-1234-123456789abc";
+    const update = { kind: "radarr", roles: { primary_radarr: primary, ad_radarr: companion },
+      expectedRevision: revision, resetInventory: true };
+    const submit = (input: unknown) => queueArrConnections(input, () => {});
+    const result = { revision, result: "rejected", inventoryConflict: "radarr" };
+    await writeFile(join(root, "arr-settings-heartbeat.json"), JSON.stringify({ version: 1, timestamp: Date.now() }));
+    await writeFile(join(root, "arr-settings-result.json"), JSON.stringify({ ...result, inventoryProof: "controller-only" }));
+    expect((await arrConnectionSettings()).lastResult).toEqual(result);
+    await expect(submit({ ...update, expectedRevision: null })).rejects.toThrow("another tab");
+    await expect(submit({ ...update, kind: "sonarr", roles: { primary_sonarr: primary, ad_sonarr: companion } })).rejects.toThrow("inventory");
+    await expect(submit({ ...update, roles: {} })).rejects.toThrow("inventory");
+    await expect(submit({ ...update, resetInventory: "true" })).rejects.toThrow("inventory");
+    await submit(update);
+    expect(JSON.parse(await readFile(join(intake, "pending.json"), "utf8"))).toMatchObject(update);
+  } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+});

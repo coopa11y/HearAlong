@@ -1,21 +1,28 @@
 import type { MediaServerSummary } from "./media-server.js";
-import type { CompanionAudioPathMapping, CompanionAudioSource, CompanionAudioSources, PreparationTrack } from "./audio-sources.js";
+import type {
+  CompanionAudioPathMapping,
+  CompanionAudioSource,
+  CompanionAudioSources,
+  PreparationTrack,
+} from "./audio-sources.js";
 
 export { companionAudioSources, isPreparationTrack } from "./audio-sources.js";
 export { languageBase, languageKey, languageLabel } from "./languages.js";
 export { isDescribedTrack } from "./track-markers.js";
 export { default as preparationEngineRevisions } from "./preparation-engine-revisions.json" with { type: "json" };
 export * from "./plugins.js";
-export type { CompanionAudioPathMapping, CompanionAudioSource, CompanionAudioSources, PreparationTrack } from "./audio-sources.js";
+export type {
+  CompanionAudioPathMapping,
+  CompanionAudioSource,
+  CompanionAudioSources,
+  PreparationTrack,
+} from "./audio-sources.js";
 
 export type PlaybackState = "idle" | "ready" | "unavailable" | "error";
 export type { MediaServerSummary } from "./media-server.js";
 
-export { arrConnectionTestStatuses } from "./arr-settings.js";
-export type { ArrRole, ArrConnectionInfo, ArrConnectionEdit, ArrConnectionEdits, ArrConnectionSettings, ArrConnectionUpdate,
-  ArrConnectionTest, ArrConnectionTestStatus, ArrConnectionTestResult,
-  InventoryMode, InventoryOptions, InventoryFinding, InventoryPage,
-  CompanionSearchPhase, CompanionSearchStatus } from "./arr-settings.js";
+export * from "./arr-settings.js";
+export * from "./search-schedule.js";
 
 export interface NowPlaying {
   id: string;
@@ -36,6 +43,10 @@ export interface CompanionAudio {
 }
 
 export interface AudioStreamOption {
+  /** Opaque version of the selected local audio source, not an access credential. */
+  generation?: string;
+  /** False for a readable TV track that can only be changed on the player. */
+  remoteSelectable?: boolean;
   index: number;
   label: string;
   language: string | null;
@@ -55,13 +66,22 @@ export interface PlaybackSessionOption {
 }
 
 export const mediaProviders = ["emby", "jellyfin", "plex"] as const;
-export type MediaProvider = typeof mediaProviders[number];
+export type MediaProvider = (typeof mediaProviders)[number];
 
-export const mediaProviderName = (provider?: MediaProvider): string => ({ emby: "Emby", jellyfin: "Jellyfin", plex: "Plex" })[provider ?? "emby"];
-export const isMediaProvider = (value: unknown): value is MediaProvider => mediaProviders.some(provider => provider === value);
+export const mediaProviderName = (provider?: MediaProvider): string =>
+  ({ emby: "Emby", jellyfin: "Jellyfin", plex: "Plex" })[provider ?? "emby"];
+export const isMediaProvider = (value: unknown): value is MediaProvider =>
+  mediaProviders.some(provider => provider === value);
+
+export interface TelevisionTrackRequest {
+  streamIndex: number;
+  playbackTarget: string;
+}
 
 export interface SessionStatus {
   provider?: MediaProvider;
+  /** Opaque active receiver, item and edition identity. Not an access credential. */
+  playbackTarget?: string;
   supportsRemoteControl?: boolean;
   supportsRemoteAudioSelection?: boolean;
   state: PlaybackState;
@@ -74,6 +94,8 @@ export interface SessionStatus {
   checkedAt: string;
   /** Server-monotonic time since the provider playback position was observed. */
   positionSampleAgeMs?: number;
+  /** Total request handling time, including checks before the selected sample. */
+  serverElapsedMs?: number;
 }
 
 export type NextEpisodeBehavior = "always" | "ask" | "stop";
@@ -93,6 +115,9 @@ export type CompanionStatus = "ready" | "scanning" | "missing" | "review" | "err
 
 export interface LibraryAudioTrack {
   index: number;
+  /** Zero-based, local to a multi-version title in this catalog snapshot. */
+  edition?: number;
+  durationSeconds?: number;
   label: string;
   language: string | null;
   languageLabel: string;
@@ -128,6 +153,8 @@ export interface LibraryResponse {
   availabilityStale?: boolean;
   lastVerifiedAt?: string | null;
   scopeRevision?: string;
+  /** Opaque catalog snapshot, independent of the listener's access. */
+  catalogRevision?: string;
   total: number;
   mediaTypeCounts: {
     movies: number;
@@ -147,7 +174,7 @@ export interface ControlRequest {
 }
 
 export const setupSteps = ["security", "emby", "access", "media", "companion-audio", "review"] as const;
-export type SetupStep = typeof setupSteps[number];
+export type SetupStep = (typeof setupSteps)[number];
 
 export interface MediaPathMapping {
   embyPath: string;
@@ -155,7 +182,6 @@ export interface MediaPathMapping {
   alignedAudioGroup?: string;
   readable: boolean;
 }
-
 
 export interface ArrIntegrationSettings {
   enabled: false;
@@ -222,7 +248,14 @@ export interface SetupStatus {
 }
 
 import type { SignedInAccount } from "./accounts.js";
-export type { AccountRole, SignedInAccount, ManagedAccount, ListeningHistoryEntry, PlexLinkStart, PlexLinkStatus } from "./accounts.js";
+export type {
+  AccountRole,
+  SignedInAccount,
+  ManagedAccount,
+  ListeningHistoryEntry,
+  PlexLinkStart,
+  PlexLinkStatus,
+} from "./accounts.js";
 
 export interface MediaSetupOption {
   id: string;
@@ -245,42 +278,12 @@ export interface MediaConnectionResult {
   libraries: MediaLibraryOption[];
 }
 
-export interface AudioPreparationStatus {
-  queued?: number;
-  heartbeat?: "current" | "stale";
-  available: boolean;
-  configuredPairs: number;
-  ready: number;
-  reviewRequired: number;
-  errors: number;
-  lastCycle: string | null;
-  message: string;
-  issues: AudioPreparationIssue[];
-  retryOutcomes?: Record<string, AudioPreparationRetryOutcome | "queued" | "unavailable">;
-}
-
-export type AudioPreparationRetryOutcome = "verified" | "needs-review" | "source-unavailable";
-
-export type EndingRule = { mode: "percentage" | "timestamp"; value: number } | { mode: "strict" };
-
-export interface EndingRuleTitle {
-  id: string;
-  title: string;
-  rule: EndingRule | null;
-}
-
-export interface EndingRuleSettingsState {
-  defaultPercentage: number | null;
-  titles: EndingRuleTitle[];
-}
-
-export interface AudioPreparationIssue {
-  id: string;
-  title: string;
-  reason: string;
-  attempts: number;
-  error: boolean;
-  actionPending: boolean;
-  lastAttempt?: string;
-}
+export type {
+  AudioPreparationStatus,
+  AudioPreparationRetryOutcome,
+  AudioPreparationIssue,
+  EndingRule,
+  EndingRuleTitle,
+  EndingRuleSettingsState,
+} from "./preparation.js";
 export type { ActivityNotification, ActivitySection, LibraryScanStatus } from "./activity.js";

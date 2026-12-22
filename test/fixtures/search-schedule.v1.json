@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "defaults": {
+    "enabled": false,
+    "radarr": false,
+    "sonarr": false,
+    "intervalHours": 6,
+    "startHour": 0,
+    "endHour": 0,
+    "moviesPerRun": 5,
+    "episodesPerRun": 10,
+    "dailyLimit": 50,
+    "maxDownloads": 3,
+    "retryDays": 7,
+    "maxAttempts": 4,
+    "minFreeGB": 50,
+    "prioritizeNew": true,
+    "backfill": false
+  },
+  "bounds": {
+    "intervalHours": [1, 168],
+    "startHour": [0, 23],
+    "endHour": [0, 23],
+    "moviesPerRun": [1, 50],
+    "episodesPerRun": [1, 50],
+    "dailyLimit": [1, 500],
+    "maxDownloads": [1, 20],
+    "retryDays": [1, 90],
+    "maxAttempts": [1, 10],
+    "minFreeGB": [1, 100000]
+  },
+  "invalidNumbers": [true, false, "1", null, 1.5],
+  "cases": [
+    [{}, true],
+    [{"enabled": true}, false],
+    [{"enabled": true, "radarr": true}, true],
+    [{"enabled": true, "sonarr": true}, true],
+    [{"enabled": true, "radarr": true, "sonarr": true}, true],
+    [{"enabled": false, "radarr": true}, true],
+    [{"enabled": 0}, false],
+    [{"backfill": "true"}, false],
+    [{"unexpected": 1}, false]
+  ],
+  "windows": [
+    [6, 6, 0, 0],
+    [22, 6, 79199, 79200],
+    [22, 6, 79200, 79200],
+    [22, 6, 86400, 86400],
+    [22, 6, 107999, 107999],
+    [22, 6, 108000, 165600],
+    [6, 22, 79200, 108000]
+  ]
+}
