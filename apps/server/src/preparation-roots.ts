@@ -53,6 +53,16 @@ function deployedRoots() {
 const under = (file: string, root: string) => file === root || file.startsWith(root.endsWith("/") ? root : root + "/");
 const overlaps = (left: string, right: string) => under(left, right) || under(right, left);
 
+// Only roots that can change receipt lookup for this server belong in its cache key.
+export function receiptRootsRevision(paths: MediaPathMapping[]) {
+  const roots = deployedRoots();
+  if (roots && !roots.length) return "invalid";
+  return (roots ?? [])
+    .filter(root => paths.some(row => overlaps(root.normalPath, row.containerPath)))
+    .map(root => [root.normalPath, root.canonicalPath, root.outputGroup] as const)
+    .sort(([left], [right]) => (left < right ? -1 : left === right ? 0 : 1));
+}
+
 export function preparationPolicy(paths: MediaPathMapping[]) {
   const mappings = deployedRoots();
   if (!mappings) return {};

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { config } from "./config.js";
+import { receiptRootsRevision } from "./preparation-roots.js";
 import { mediaServerKey } from "./media-server-scope.js";
 
 const root = (value: string) => path.posix.normalize(value).replace(/\/?$/, "/");
@@ -30,7 +31,11 @@ export function availabilityRevision(): string {
         "edition-statuses",
         embedded,
         config.mediaPathMappings.map(row => [row.embyPath, row.containerPath, prepared && row.alignedAudioGroup]),
-        prepared && [config.alignedAudioRoot, config.preparationMinimumConfidence],
+        prepared && [
+          config.alignedAudioRoot,
+          config.preparationMinimumConfidence,
+          receiptRootsRevision(config.mediaPathMappings),
+        ],
         separate && [config.companionAudioSource, activeCompanionMappings()],
       ]),
     )
