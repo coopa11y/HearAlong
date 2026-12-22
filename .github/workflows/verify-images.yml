@@ -48,7 +48,7 @@ jobs:
           bash scripts/release/verify-release-tag.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: 3.15.2
+          python-version: 3.15.3
       - name: Check worker and Companion Engine function budgets
         run: python scripts/release/check_python_complexity.py
       - run: pnpm install --frozen-lockfile
@@ -249,6 +249,7 @@ jobs:
           worker_python=$(docker run --rm --network none --entrypoint python hearalong-worker:test --version)
           controller_python=$(docker run --rm --network none --entrypoint python hearalong-controller:test --version)
           test "$worker_python" = "$controller_python"
+          test "$worker_python" = "$(python --version)"
       - name: Record resolved package and native component inventories
         run: |
           docker run --rm --network none --entrypoint sh hearalong:test -ec '
