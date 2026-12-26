@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedAccount } from "@hearalong/shared";
 import { config } from "./config.js";
@@ -212,6 +212,27 @@ describe("playback admission and authorization", () => {
       nowPlaying: { positionMs: 8000, paused: true },
       televisionAudio: { selectedIndex: expected, streams: [{ index: 0 }, { index: 1 }] },
     });
+  });
+
+  it.each([
+    ["", 8000],
+    ["?startMs=0", 0],
+    ["?startMs=1500", 1500],
+  ] as const)("uses the last confirmed live position unless given an explicit start: %s", async (query, expected) => {
+    vi.spyOn(performance, "now").mockReturnValue(5000);
+    deps.currentStatus.mockResolvedValueOnce({ ...resolved, sampledAt: 100 });
+    deps.activePlaybackSessions.mockResolvedValueOnce([
+      { ...session, sampledAt: 4900, PlayState: { ...session.PlayState, PositionTicks: 80_000_000 } },
+    ]);
+    deps.streamAudio.mockImplementationOnce((reply: FastifyReply) => reply.send("audio"));
+    expect((await app.inject("/api/audio" + query)).statusCode).toBe(200);
+    expect(deps.streamAudio).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      resolved.source,
+      expected,
+      undefined,
+      listener.id,
+    );
   });
 
   it("describes the whole seekable timeline without converting any audio", async () => {

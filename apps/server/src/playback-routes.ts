@@ -115,17 +115,24 @@ export function registerPlaybackRoutes(
           const identity = requirePlaybackSource(request.query, resolved);
           const input = companionInput(resolved.source, index);
           const etag = verifyAudioRequest(request, request.query.generation, input, mode === "file");
-          const confirm = async () => {
+          const checkedSession = async () => {
             guard.assertValid();
-            await confirmSession(guard, identity, resolved.status.playbackTarget);
+            const verified = await confirmSession(guard, identity, resolved.status.playbackTarget);
             if (input?.generation) await verifyMediaGeneration(input.path, input.generation);
             guard.assertValid();
+            return verified.session;
+          };
+          const confirm = async () => {
+            await checkedSession();
           };
           if (mode === "live") {
-            const position = startMs === undefined ? resolved.status.nowPlaying?.positionMs : Number(startMs);
-            if (typeof position !== "number" || !Number.isFinite(position) || position < 0)
+            const requested = startMs === undefined ? undefined : Number(startMs);
+            if (requested !== undefined && (!Number.isFinite(requested) || requested < 0))
               throw new PlaybackDenied(400, "The playback position is invalid.");
-            await confirm();
+            const receiver = await checkedSession();
+            const earliest = resolved.sampledAt ?? 0;
+            if (!timedSession(receiver) || receiver.sampledAt < earliest) throw timingUnavailable();
+            const position = requested ?? Math.round(receiver.PlayState.PositionTicks / 10_000);
             const close = watchPlaybackTransfer(reply, guard.account.id, guard.valid, confirm);
             try {
               deps.streamAudio(reply, resolved.source, position, index, guard.account.id);
