@@ -80,7 +80,8 @@ export function createSyntheticPlayback({ json, tracks, extended, failStream, te
       playbackTarget: episode.toString(16).padStart(64, "0"),
       supportsRemoteAudioSelection: televisionTrackControl,
       availableSessions: [{ id: "fixture-tv", title, deviceName: "Fixture TV", paused }],
-      nowPlaying: { id: `fixture-item-${episode}`, title, positionMs: position(), durationMs, paused },
+      // This fixture serves one seekable file. Only provider tests exercise the HLS routes.
+      nowPlaying: { id: `fixture-item-${episode}`, title, positionMs: position(), durationMs: 0, paused },
       televisionAudio: { selectedIndex: televisionIndex, streams: televisionTracks },
       companionAudio: {
         available: true,

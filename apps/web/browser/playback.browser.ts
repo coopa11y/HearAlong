@@ -18,7 +18,7 @@ async function expectProgress(page: Page) {
   await expect(stop(page)).toBeVisible();
 }
 
-test("a slow Browse download does not interrupt a joined player", async ({ page }) => {
+test("file playback: a slow Browse download does not interrupt a joined player", async ({ page }) => {
   await fixture(page, () => {});
   await join(page);
   await expectProgress(page);

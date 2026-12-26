@@ -86,7 +86,9 @@ Tab and Shift+Tab through the changed task. Check focus, selection and return af
 
 Before approving UI changes, use the dedicated NVDA Automation VM workflow and review the result, focus and event traces, NVDA speech log, and screenshots. Check for a single useful announcement and correct keyboard position. A passing browser test is not screen-reader approval. Report emulator, physical devices, and installed app results separately.
 
-Use disposable provider fixtures for Emby, Jellyfin and Plex. Verify a restricted listener can access an allowed item but not a denied title, then remove the grant and check again after restarting. A provider smoke test does not prove a claimed Plex account and real receiver work together.
+The browser fixture is file-only. It tests seekable audio and UI continuity, not HLS. For a segmented pass require a signed-in playlist, a successful nonempty segment response during playback, and advancing decoded time. Fail the segmented check if playback falls back to a file.
+
+Use disposable provider fixtures for Emby, Jellyfin and Plex. Verify a restricted listener can access an allowed item but not a denied title, then remove the grant and check again after restarting. A provider smoke test does not prove a claimed Plex account and real receiver work together. On an isolated claimed Plex server, share one generated library and withhold another. Check Browse, artwork, joining and controls with the restricted profile. Verify the real receiver acknowledges allowed commands, revoke the share and repeat the access checks on a new request and after restart. Record the receiver and account scope separately from protocol-double results.
 
  Physical-device coverage is required for operating-system-owned behavior such as background audio, lock-screen controls, audio ducking, interruptions, and installed PWAs.
 
