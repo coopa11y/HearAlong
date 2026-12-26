@@ -6,9 +6,9 @@ services:
     build:
       context: .
       args:
-        VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
+        VERSION: ${HEARALONG_VERSION:-1.2.0}
         HEARALONG_DOCS_SOURCE_REVISION: ${HEARALONG_DOCS_SOURCE_REVISION:-}
-    image: hearalong:${HEARALONG_VERSION:-1.2.0-rc.1}
+    image: hearalong:${HEARALONG_VERSION:-1.2.0}
     depends_on:
       hearalong-decoder:
         condition: service_healthy
@@ -56,11 +56,11 @@ services:
     restart: unless-stopped
 
   hearalong-decoder:
-    image: hearalong:${HEARALONG_VERSION:-1.2.0-rc.1}
+    image: hearalong:${HEARALONG_VERSION:-1.2.0}
     build:
       context: .
       args:
-        VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
+        VERSION: ${HEARALONG_VERSION:-1.2.0}
         HEARALONG_DOCS_SOURCE_REVISION: ${HEARALONG_DOCS_SOURCE_REVISION:-}
     command: ["node", "dist/media-decoder.js"]
     network_mode: none
@@ -96,8 +96,8 @@ services:
       context: .
       dockerfile: ops/preparation/Dockerfile
       args:
-        VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
-    image: hearalong-worker:${HEARALONG_VERSION:-1.2.0-rc.1}
+        VERSION: ${HEARALONG_VERSION:-1.2.0}
+    image: hearalong-worker:${HEARALONG_VERSION:-1.2.0}
     user: "${HEARALONG_WORKER_UID:-1000}:${HEARALONG_WORKER_GID:-1000}"
     group_add: ["1000"] # preserve the shared output group on nested directories
     network_mode: none
@@ -136,8 +136,8 @@ services:
       context: .
       dockerfile: ops/preparation/Dockerfile
       args:
-        VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
-    image: hearalong-worker:${HEARALONG_VERSION:-1.2.0-rc.1}
+        VERSION: ${HEARALONG_VERSION:-1.2.0}
+    image: hearalong-worker:${HEARALONG_VERSION:-1.2.0}
     user: "${HEARALONG_WORKER_UID:-1000}:${HEARALONG_WORKER_GID:-1000}"
     group_add: ["1000"] # read-only app policy group, separate from the media share GID
     entrypoint: ["python", "/opt/hearalong/monitor.py"]
@@ -191,8 +191,8 @@ services:
       context: .
       dockerfile: ops/preparation/Controller.Dockerfile
       args:
-        VERSION: ${HEARALONG_VERSION:-1.2.0-rc.1}
-    image: hearalong-controller:${HEARALONG_VERSION:-1.2.0-rc.1}
+        VERSION: ${HEARALONG_VERSION:-1.2.0}
+    image: hearalong-controller:${HEARALONG_VERSION:-1.2.0}
     networks: [media]
     environment:
       HEARALONG_PLUGIN_POLICY_PATH: /worker-policy/plugins.json
