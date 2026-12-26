@@ -4,6 +4,30 @@ HearAlong's automated tests cover semantic controls, focus management, live anno
 
 The rows below are a qualification plan, not a list of certified device combinations. Disposable Emby and Jellyfin integrations, the Plex protocol fixture, Windows NVDA/Chrome, and an Android/Chrome emulator cannot establish audible sync on real receivers or headset routes. Physical Apple VoiceOver, installed Android WebAPK playback, and restricted Plex access on a real Plex Companion receiver still require signoff.
 
+## Sign off a release candidate
+
+Record each run against the exact commit and image digest. The release maintainer assigns a named tester for each platform and receiver before testing. Record **blocked**, not passed, when a device, account or output route is missing. Never infer one platform's result from another.
+
+Use original synthetic video with matching primary and companion pulses and a visible time marker. Measure the two outputs together with a common recording clock. Account for decoder and Bluetooth delay. Test both an alternate language and a described track. Start with no manual correction and record any correction separately.
+
+Use these release targets unless the maintainer documents a different threshold before the run:
+
+- After settling, absolute output difference at most 100 ms at start, midpoint and end. Measure again after a seek, audio interruption, output switch and unlock.
+- Within five seconds of a fresh player update after resume, either return to that range or clearly report that playback needs attention. Record a recovery warning separately from a successful resync.
+- No unintended player commands, lost focus, duplicate announcements or silent continuation on the wrong title. Confirm the listener still hears both screen-reader speech and the chosen companion track.
+
+Copy this record for each run. Keep private device details and recordings out of the repository.
+
+```text
+Tester / date / commit / image digest:
+Device / OS / browser or installed app / assistive technology:
+Provider / receiver / account role / output route:
+Track pair / correction / measured offsets in ms:
+Seek / pause / interruption / background / lock / next episode:
+Time to recover / spoken feedback / final keyboard focus:
+Result (pass, fail, blocked) / evidence location / next owner:
+```
+
 ## Shared flow
 
 Run each platform row from a fresh page and from the installed web app when supported:
