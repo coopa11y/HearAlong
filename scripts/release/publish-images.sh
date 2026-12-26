@@ -14,7 +14,7 @@ publish() {
   docker tag "$image" "$target" || return
   output="$(docker push "$target")" || return
   printf '%s\n' "$output" >&2
-  digest="$(awk '$2 == "digest:" { print $3 }' <<< "$output")"
+  digest="$(awk '$2 == "digest:" { print $3 }' <<<"$output")"
   if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
     printf 'Missing or ambiguous digest for %s\n' "$target" >&2
     return 1
@@ -26,7 +26,7 @@ app_ref="$(publish hearalong:test "$APP:$tag")"
 controller_ref="$(publish hearalong-controller:test "$CONTROLLER:$tag")"
 worker_ref="$(publish hearalong-worker:test "$WORKER:$tag")"
 
-node --input-type=module - "$app_ref" "$worker_ref" "$controller_ref" > image-pins.json <<'NODE'
+node --input-type=module - "$app_ref" "$worker_ref" "$controller_ref" >image-pins.json <<'NODE'
 import { readFileSync } from "node:fs";
 
 const [app, worker, controller] = process.argv.slice(2);
@@ -39,6 +39,9 @@ NODE
 
 {
   printf '### Tested GHCR image pins\n\n'
+  # These are literal Markdown code spans, not shell commands.
+  # shellcheck disable=SC2016
   printf 'Version: `%s` · Commit: `%s`\n\n' "$EXPECTED_VERSION" "$GITHUB_SHA"
+  # shellcheck disable=SC2016
   printf -- '- Application: `%s`\n- Worker: `%s`\n- Controller: `%s`\n' "$app_ref" "$worker_ref" "$controller_ref"
-} >> "$GITHUB_STEP_SUMMARY"
+} >>"$GITHUB_STEP_SUMMARY"

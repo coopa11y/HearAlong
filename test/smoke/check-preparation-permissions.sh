@@ -7,7 +7,10 @@ app=${HEARALONG_SMOKE_APP:-hearalong:test}
 worker=${HEARALONG_SMOKE_WORKER:-hearalong-worker:test}
 controller=${HEARALONG_SMOKE_CONTROLLER:-hearalong-controller:test}
 endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
-[[ "$endpoint" == unix://* ]] || { echo "Run the permission smoke check on a local Linux Docker engine." >&2; exit 1; }
+[[ "$endpoint" == unix://* ]] || {
+  echo "Run the permission smoke check on a local Linux Docker engine." >&2
+  exit 1
+}
 docker image inspect "$app" "$worker" "$controller" >/dev/null
 
 compose() {
@@ -19,7 +22,7 @@ compose() {
     MEDIA_PATH=fixture-primary COMPANION_MEDIA_PATH=fixture-companion OVERLAY_PATH=fixture-overlay \
     HEARALONG_ARR_SECRET_DIR=fixture-secrets \
     docker compose --env-file .env.example -p "$project" -f compose.example.yaml -f test/smoke/plugin-smoke.compose.yaml \
-      --profile permission-test --profile media-preparation --profile arr-automation "$@"
+    --profile permission-test --profile media-preparation --profile arr-automation "$@"
 }
 
 run() {

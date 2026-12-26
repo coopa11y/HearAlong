@@ -31,6 +31,7 @@ Keep changes narrow. Avoid mixing broad refactors with a behavior change unless 
 ## Code expectations
 
 - Use strict TypeScript and the existing lint rules.
+- For shell scripts, install ShellCheck and shfmt (tested with 0.10.0 and 3.8.0). Run `pnpm lint:shell` and `pnpm format:shell:check` separately. Apply the shared two-space style with `pnpm format:shell:write`, optionally followed by individual script paths.
 - Keep network calls behind typed API modules and browser behavior behind the media layer.
 - Prefer small functions, pure policy modules, and durable state transitions.
 - Fail closed around authentication, filesystem paths, prepared-media receipts, and Arr search reservations.
