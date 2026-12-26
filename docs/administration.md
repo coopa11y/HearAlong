@@ -188,10 +188,14 @@ Under **My account**, people can change their password, manage playback preferen
 
 ## Remove HearAlong
 
-Stopping and removing containers does not remove host data:
+**Temporary stop:** let manual jobs finish. Use the same Compose project, environment file, overlays, image pins and profiles you used to start the installation. Check `ps --all`, then use the `stop` subcommand for HearAlong, its decoder and installed plugins. The containers and data remain. Use `start` for the same services to resume. A due schedule may run immediately.
 
-```powershell
-docker compose -f compose.example.yaml --profile media-preparation --profile arr-automation down
-```
+**Permanent removal (uninstall):** preserve data by default. Removing a media server in Settings only disconnects that server. Removing containers does not revoke external access or erase host data.
 
-Review the resolved paths before deleting configuration, worker state, work directories, or prepared audio. Keep a backup until you have confirmed that no other service uses those directories.
+1. **Stop new work.** Pause scheduled searches, clear catalog sync choices and turn off both [plugins](plugins.md) if installed. Disable external timers, update jobs and any supervisor that could recreate the stack. Let preparation finish. Check pending requests against Sonarr and Radarr Activity and History: stopping HearAlong cannot cancel a command already sent. Review monitoring and RSS in the companion apps separately.
+2. **Inventory and back up.** Privately review the resolved Compose configuration and actual container mounts before removing anything. Record project-prefixed volume names, host paths, shared mounts and external networks. [Back up the stopped installation](#back-up), including plugin journals and policies. Keep the verified backup private and leave the services stopped.
+3. **Remove only this installation.** For a dedicated project, use the same Compose options and the `down` subcommand **without** `-v` or `--volumes`. In a shared project, remove only the stopped HearAlong containers by service name with `rm`. Leave shared networks and volumes alone. Remove dedicated proxy routes and remote access links. Check that no HearAlong containers restarted and the old URL no longer serves the app.
+4. **Revoke dedicated access at the source.** Revoke HearAlong's Emby or Jellyfin API keys and Plex authorizations, including listener links. Review dedicated library shares and service accounts. Remove dedicated Arr credentials; coordinate rotation of any shared API key with all other clients first. Keep unrelated users, devices and shares intact.
+5. **Decide what to retain.** Review private environment files, binding files, secrets, `/config`, `arr-active`, `arr-intake`, account history, search journals and all backup copies. Set a retention date and protect retained copies. A backup may contain old keys even after revocation. Review preparation state, work directories and browser caches separately. Do not prune volumes or delete a directory just because its name contains HearAlong.
+
+**Protect the originals.** Prepared tracks and receipts live in [aligned audio storage](prepared-audio-storage.md) (`ALIGNED_AUDIO_PATH`, mounted at `/output` on the worker and `/mnt/Aligned_Audio` on the app). Primary and companion media, including split movie and TV roots, are source libraries, not disposable output. Check managed overlay links without following them into a source directory. Keep any uncertain or shared path until ownership and backup coverage are confirmed.
