@@ -81,7 +81,9 @@ Open **Account and settings** with the person icon or your picture in the app he
 
 In **My account → Playback preferences**, choose a primary language, a companion language, and optionally a companion track type. Common languages are always listed, and languages indexed on the selected media server appear as the library updates. Choose **Other language code** to set an unlisted language. For example, choose Japanese as the companion language if you want Japanese in your headphones, or choose English and **Audio description** for described English. This sets your Browse defaults and helps HearAlong pick a headphone track when joining. If the preferred track is unavailable, HearAlong can use another track; you can also choose a track manually. None of these settings changes the TV track.
 
-Open **My account → Listening history** to see or clear your history. HearAlong stores up to 100 distinct items per account and does not record what merely appears in Now playing. For device checks, open **Wiki → [Troubleshooting](troubleshooting.md)**. Administrators can check the installation under **Admin settings → Diagnostics** and find the running version under **Server activity → About this installation**.
+Open **My account → Listening history** to see or clear your history. HearAlong stores up to 100 distinct items per account and does not record what merely appears in Now playing. Clearing history also cancels pending entries for your account. Joining again or following a new episode can add a new entry.
+
+For device checks, open **Wiki → [Troubleshooting](troubleshooting.md)**. Administrators can check the installation under **Admin settings → Diagnostics** and find the running version under **Server activity → About this installation**.
 
 ## Appearance on this device
 

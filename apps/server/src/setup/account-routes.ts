@@ -114,7 +114,7 @@ function registerPersonalRoutes(app: FastifyInstance, auth: SetupAuth) {
   app.get("/api/account/history", routeAudience("account"), async (request, reply) => {
     const account = auth.account(request);
     if (!account) return reply.code(401).send({ error: "Sign in to continue." });
-    return auth.accounts.history(account.id);
+    return auth.accounts.history.list(account.id);
   });
 
   app.post<{ Body: Body }>(
@@ -164,7 +164,7 @@ function registerPersonalRoutes(app: FastifyInstance, auth: SetupAuth) {
   app.delete("/api/account/history", routeAudience("account"), async (request, reply) => {
     const account = auth.account(request);
     if (!account) return reply.code(401).send({ error: "Sign in to continue." });
-    auth.accounts.clearHistory(account.id);
+    auth.accounts.history.clear(account.id);
     return reply.code(204).send();
   });
   app.post<{ Body: Body }>("/api/account/history", routeAudience("account"), async (request, reply) => {
@@ -175,6 +175,7 @@ function registerPersonalRoutes(app: FastifyInstance, auth: SetupAuth) {
     if (!sessionId || !itemId) return reply.code(400).send({ error: "A playback session and item are required." });
     const revision = config.runtimeRevision;
     const identity = mediaServerIdentity(embyConnection());
+    const generation = auth.accounts.history.generation(account.id);
     const resolved = await playbackAdmission
       .run(account.id, () => currentStatus(sessionId, account))
       .catch(error => {
@@ -204,11 +205,15 @@ function registerPersonalRoutes(app: FastifyInstance, auth: SetupAuth) {
       return reply.code(401).send({ error: "Sign in to continue." });
     }
     // Old unqualified keys remain untouched: the original server is unknown.
-    auth.accounts.record(account.id, {
-      itemId: `media:${identity}:${itemId}`,
-      title: status.nowPlaying.title,
-      subtitle: status.nowPlaying.subtitle,
-    });
+    auth.accounts.history.record(
+      account.id,
+      {
+        itemId: `media:${identity}:${itemId}`,
+        title: status.nowPlaying.title,
+        subtitle: status.nowPlaying.subtitle,
+      },
+      generation,
+    );
     return reply.code(204).send();
   });
 }
