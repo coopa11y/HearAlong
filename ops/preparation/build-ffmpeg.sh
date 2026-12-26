@@ -16,8 +16,8 @@ for file in "$source" "$source.asc"; do
 done
 fetch signing-key.asc https://ffmpeg.org/ffmpeg-devel.asc
 gpg --batch --import signing-key.asc
-gpg --batch --status-fd 1 --verify "$source.asc" "$source" |
-  awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && $3 == "FCF986EA15E6E293A5644F10B4322F04D67658D8" {ok=1} END {exit !ok}'
+gpg --batch --status-fd 1 --verify "$source.asc" "$source" \
+  | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && $3 == "FCF986EA15E6E293A5644F10B4322F04D67658D8" {ok=1} END {exit !ok}'
 tar -xf "$source"
 cd "ffmpeg-$version"
 ./configure --prefix=/opt/ffmpeg --disable-autodetect --disable-network --disable-doc \
@@ -31,4 +31,4 @@ make -j "${FFMPEG_BUILD_JOBS:-4}" ffmpeg ffprobe
 install -D -m 0755 ffmpeg /opt/ffmpeg/bin/ffmpeg
 install -D -m 0755 ffprobe /opt/ffmpeg/bin/ffprobe
 install -D -m 0644 COPYING.LGPLv2.1 /opt/ffmpeg/COPYING.LGPLv2.1
-sha256sum "$work/$source" | cut -d ' ' -f 1 > /opt/ffmpeg/SOURCE_SHA256
+sha256sum "$work/$source" | cut -d ' ' -f 1 >/opt/ffmpeg/SOURCE_SHA256

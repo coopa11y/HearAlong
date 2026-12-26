@@ -28,7 +28,7 @@ cleanup() {
   for name in "$app" "$worker"; do
     if [[ "$(docker inspect -f '{{index .Config.Labels "io.hearalong.benchmark"}}' "$name" 2>/dev/null || true)" == "$run" ]]; then
       docker stop -t 2 "$name" >/dev/null 2>&1 || true
-      docker logs "$name" > "$lab/$name.log" 2>&1 || true
+      docker logs "$name" >"$lab/$name.log" 2>&1 || true
       if [[ "$name" == "$app" ]]; then
         for log in app.log decoder.log fixture.log; do
           docker cp "$name:/bench/$log" "$lab/$log" >/dev/null 2>&1 || true

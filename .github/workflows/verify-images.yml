@@ -59,6 +59,10 @@ jobs:
         run: >-
           python -m pip install --only-binary=:all: --no-deps ruff==0.17.8
       - run: pnpm lint:python
+      - name: Install shell tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck shfmt
+      - run: pnpm lint:shell
+      - run: pnpm format:shell:check
       - run: pnpm format:check
       - run: node scripts/generate-language-aliases.mjs --check
       - run: pnpm docs:check
