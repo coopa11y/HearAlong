@@ -8,15 +8,29 @@ function option(value: unknown) {
   return record(value) && typeof value.label === "string" && typeof value.value === "string";
 }
 
+function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function track(value: unknown) {
+  return (
+    record(value) &&
+    typeof value.label === "string" &&
+    typeof value.languageLabel === "string" &&
+    (value.language === null || typeof value.language === "string") &&
+    typeof value.audioDescription === "boolean"
+  );
+}
+
 function libraryItem(value: unknown) {
   return (
     record(value) &&
     typeof value.id === "string" &&
     typeof value.title === "string" &&
     Array.isArray(value.primaryTracks) &&
-    value.primaryTracks.every(record) &&
+    value.primaryTracks.every(track) &&
     Array.isArray(value.companionTracks) &&
-    value.companionTracks.every(record)
+    value.companionTracks.every(track)
   );
 }
 
@@ -34,6 +48,24 @@ function validSession(value: Row) {
       (record(value.nowPlaying) &&
         Number.isFinite(value.nowPlaying.positionMs) &&
         typeof value.nowPlaying.paused === "boolean"))
+  );
+}
+
+function validBrowse(value: unknown) {
+  return (
+    record(value) &&
+    Array.isArray(value.items) &&
+    value.items.every(libraryItem) &&
+    Array.isArray(value.primaryLanguages) &&
+    value.primaryLanguages.every(option) &&
+    Array.isArray(value.companionLanguages) &&
+    value.companionLanguages.every(option) &&
+    Array.isArray(value.contentTypes) &&
+    value.contentTypes.every(option) &&
+    record(value.mediaTypeCounts) &&
+    count(value.mediaTypeCounts.movies) &&
+    count(value.mediaTypeCounts.episodes) &&
+    count(value.total)
   );
 }
 
@@ -63,16 +95,7 @@ export function matchesResponse(route: string, value: unknown) {
     case "/api/session":
       return record(value) && validSession(value);
     case "/api/library":
-      return (
-        record(value) &&
-        Array.isArray(value.items) &&
-        value.items.every(libraryItem) &&
-        Array.isArray(value.primaryLanguages) &&
-        value.primaryLanguages.every(option) &&
-        Array.isArray(value.companionLanguages) &&
-        value.companionLanguages.every(option) &&
-        Number.isSafeInteger(value.total)
-      );
+      return validBrowse(value);
     default:
       return true;
   }

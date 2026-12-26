@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useScanPolling } from "./useScanPolling.js";
 import type { LibraryResponse } from "@hearalong/shared";
 import { libraryApi } from "../api/libraryApi.js";
+import { SetupRequestError } from "../api/settingsRequest.js";
 import type { BrowseMemory, BrowseWindow } from "./useBrowseMemory.js";
+
+function browseFailure(reason: unknown) {
+  if (reason instanceof SetupRequestError && reason.code === "invalid_response")
+    return "Incomplete library data. Retry the search. If this continues, check the server version.";
+  return reason instanceof Error ? reason.message : "HearAlong could not load the library.";
+}
 
 type Snapshot = LibraryResponse & { updatesPending?: boolean };
 
@@ -136,7 +143,7 @@ export function useBrowseCatalog(
         setFailure({
           key: queryKey,
           kind: "search",
-          message: reason instanceof Error ? reason.message : "HearAlong could not load the library.",
+          message: browseFailure(reason),
         });
       })
       .finally(() => {
