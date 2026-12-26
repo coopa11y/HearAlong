@@ -10,11 +10,11 @@ HearAlong plays embedded and already-synchronized tracks without installing any 
 ## Install and enable
 
 1. Use the [Compose example](../compose.example.yaml) and [quick start](getting-started.md) to start HearAlong. The main app and decoder start without either plugin.
-2. Build and start just the services you want when installing from a source checkout. Replace the Compose filename below if you use a different one. For prebuilt images, follow the [pinned Compose examples](../examples/docker/README.md).
+2. [Select your installation](administration.md#select-your-installation) with the plugin profiles and existing overrides. For **published images**, [verify and pull the pins](../examples/docker/README.md#run-pinned-images) and run `"${pinned[@]}"` with all installed plugins selected. For a **source checkout only**, run the relevant line below:
 
-   ```sh
-   docker compose -f compose.example.yaml --profile media-preparation up -d --build preparation-worker
-   docker compose -f compose.example.yaml --profile arr-automation up -d --build hearalong-arr-controller
+   ```bash
+   "${compose[@]}" up -d --build preparation-worker
+   "${compose[@]}" up -d --build hearalong-arr-controller
    ```
 
 3. Open **Admin settings → Plugins** as the owner. Choose **Refresh plugin status** if the plugin hasn't appeared under **Installed plugins** yet. **Connected** means the service is running and has read this installation's policy; **Enabled** gives it permission to start new work. Both plugins start disabled in a new installation.
