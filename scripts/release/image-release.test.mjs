@@ -7,10 +7,20 @@ const version = "1.2.0-rc.1";
 const image = (name, values = {}) => ({
   image: name,
   labels: {
+    "io.hearalong.build": values.build,
     "org.opencontainers.image.version": values.version ?? version,
     "org.opencontainers.image.revision": values.revision ?? revision,
     ...(values.source ? { "org.opencontainers.image.source": values.source } : {}),
   },
+});
+
+test("rejects mixed builds of the same version and commit, including missing build labels", () => {
+  const app = image("app", { build: "42-1" });
+  const worker = image("worker", { build: "42-2" });
+  assert.throws(() => requireMatchingRelease([app, worker]), /different build/);
+  assert.throws(() => requireMatchingRelease([app, image("worker")]), /different build/);
+  assert.throws(() => requireMatchingRelease([image("app")], { build: "42-1" }), /different build/);
+  assert.deepEqual(requireMatchingRelease([app, image("worker", { build: "42-1" })]), { version, revision });
 });
 
 test("requires a single version and source commit for all production images", () => {

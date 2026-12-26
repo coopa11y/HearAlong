@@ -72,14 +72,17 @@ Use [pinned-images.yaml](pinned-images.yaml) when you have access to prebuilt im
 
 These values are complete image references from your release manifest. The Compose files do not assume a GitHub repository or package name, so the same installer works with private builds or a public release without changing the YAML.
 
-Authenticate if needed, then `docker pull` each exact reference before starting. Use the preflight launcher below; plain `docker compose config` does not verify that tags are digests. The launcher's `--check` checks the Compose pins without pulling. Before starting services, the launcher also checks the local HearAlong images for matching version and source-commit labels. Use the app and installed plugins from one manifest. The overrides remove builds and prevent implicit pulls. If Compose cannot read the `!reset` tags, update the Docker Compose v2 plugin.
+Download the complete `image-pins.json` from the release you trust. Save it beside `compose.example.yaml`, or pass `--manifest /path/to/image-pins.json` to each command. Do not create the manifest from your local overrides: the independent download lets the launcher catch incorrect digests and swapped roles. A core-only installation still needs the complete manifest but only pulls the app.
+
+Run `--check` offline to compare the selected Compose services and dependencies against the manifest. Authenticate if needed and `docker pull` each selected digest. On the Docker host, `--preflight` also checks the local version, source commit, matching build labels, and running plugins in this project. Neither check changes the stack. The final command repeats all checks before starting services. The overrides remove builds and prevent implicit pulls. If Compose cannot read the `!reset` tags, update the Docker Compose v2 plugin.
 
 ```sh
 node scripts/release/pinned-compose.mjs --check
+node scripts/release/pinned-compose.mjs --preflight
 node scripts/release/pinned-compose.mjs
 ```
 
-For optional services, pass `--preparation` and/or `--controller` to both commands. Use `--project-name`, `--env-file`, and repeatable `--compose-file` options to match your existing deployment. Subsequent Compose commands must use the same project and file list, including [pinned worker](pinned-worker.yaml) or [pinned controller](pinned-controller.yaml) when enabled. Before an update, keep the Compose files, image manifest, and configuration backup together. See [Recovery and rollback](../../docs/development/releases.md#recovery-and-rollback).
+Pass `--preparation` and/or `--controller` for each installed plugin on every command. Include all active plugins or deliberately stop the ones you are retiring. Let manual preparation finish first. Use `--project-name`, `--env-file`, and repeatable `--compose-file` options to match your existing deployment. Subsequent Compose commands must use the same project and file list, including [pinned worker](pinned-worker.yaml) or [pinned controller](pinned-controller.yaml) when enabled. Before an update, keep the Compose files, image manifest, and configuration backup together. See [Recovery and rollback](../../docs/development/releases.md#recovery-and-rollback).
 
 With the launcher, `--env-file ./site.env` uses that file for both Compose interpolation and the app container's environment. To keep those separate, set `HEARALONG_ENV_FILE` to the absolute path of the app's environment file. When running plain `docker compose` instead of the launcher, set `HEARALONG_ENV_FILE` explicitly if the app should use a file other than `.env`.
 

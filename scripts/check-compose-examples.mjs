@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { requirePinnedImages } from "./release/pinned-compose.mjs";
-import { checkCustomEnvironment } from "./release/check-compose-environment.mjs";
+import { checkCustomEnvironment, checkPinnedVariants } from "./release/check-compose-environment.mjs";
 
-const fakeImage = part => `example.invalid/hearalong-${part}@sha256:${"a".repeat(64)}`;
+const fakeImage = part =>
+  `example.invalid/hearalong-${part}@sha256:${{ app: "a", worker: "b", controller: "c" }[part].repeat(64)}`;
 const values = {
   MOVIES_HOST_PATH: "/sample/movies",
   TV_HOST_PATH: "/sample/tv",
@@ -213,32 +213,15 @@ for (const [name, service] of Object.entries(pinned.services)) {
   assert.equal(service.pull_policy, "never");
   assert.equal(service.build, undefined);
 }
-const variants = [
-  [[], [], ["hearalong", "hearalong-decoder"]],
-  [["--preparation"], ["HEARALONG_WORKER_IMAGE"], ["hearalong", "hearalong-decoder", "preparation-worker"]],
-  [["--controller"], ["HEARALONG_CONTROLLER_IMAGE"], ["hearalong", "hearalong-decoder", "hearalong-arr-controller"]],
-];
-for (const [args, variables, services] of variants) {
-  const env = { ...process.env, ...values };
-  for (const key of ["HEARALONG_WORKER_IMAGE", "HEARALONG_CONTROLLER_IMAGE"]) {
-    if (!variables.includes(key)) delete env[key];
-  }
-  const preflight = input =>
-    spawnSync(
-      process.execPath,
-      ["scripts/release/pinned-compose.mjs", "--check", "--env-file", ".env.example", ...args],
-      { encoding: "utf8", env: input },
-    );
-  requirePinnedImages(pinned, services);
-  assert.equal(preflight(env).status, 0);
-  for (const key of ["HEARALONG_APP_IMAGE", ...variables]) {
-    const missing = { ...env };
-    delete missing[key];
-    assert.equal(preflight(missing).status, 1, `missing ${key}`);
-    assert.equal(preflight({ ...env, [key]: `example.invalid/hearalong:${version}` }).status, 1, `mutable ${key}`);
-  }
-}
-checkCustomEnvironment(fakeImage("app"));
+const manifest = {
+  version,
+  commit: "a".repeat(40),
+  app: { image: fakeImage("app"), version },
+  worker: { image: fakeImage("worker"), version },
+  controller: { image: fakeImage("controller"), version },
+};
+checkPinnedVariants(pinned, manifest, values);
+checkCustomEnvironment(manifest);
 console.log(
   "Compose examples resolve with read-only media mounts, isolated workers, pinned images and a custom environment file.",
 );

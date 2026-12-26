@@ -94,6 +94,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.hearalong.build=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=app
           cache-to: ${{ inputs.publish && 'type=gha,scope=app,mode=max,ignore-error=true' || '' }}
           pull: ${{ inputs.refresh_images }}
@@ -114,6 +115,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.hearalong.build=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=worker
           cache-to: ${{ inputs.publish && 'type=gha,scope=worker,mode=max,ignore-error=true' || '' }}
           pull: ${{ inputs.refresh_images }}
@@ -169,12 +171,14 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.hearalong.build=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=controller
           cache-to: ${{ inputs.publish && 'type=gha,scope=controller,mode=max,ignore-error=true' || '' }}
           pull: ${{ inputs.refresh_images }}
           no-cache: ${{ inputs.refresh_images }}
       - name: Verify candidate images belong to one release
         env:
+          EXPECTED_BUILD: ${{ github.run_id }}-${{ github.run_attempt }}
           EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
           EXPECTED_REVISION: ${{ github.sha }}
           EXPECTED_SOURCE: ${{ github.server_url }}/${{ github.repository }}

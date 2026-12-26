@@ -32,7 +32,7 @@ In PowerShell, use `Copy-Item .env.example .env` for the copy step. If you alrea
 
 Set `MEDIA_PATH` in `.env` to the library directory **on the Docker host**. It will be mounted read-only at `/media` in both HearAlong and the decoder. For trusted private HTTP to any media server, set [the exact provider origin](reference/configuration.md#network-and-proxy-requirements) before starting.
 
-**Published images:** Copy the exact app digest from that release's `image-pins.json` to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
+**Published images:** Save the release's complete `image-pins.json` beside `compose.example.yaml` and copy its exact app reference, including the digest, to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
 
 ```sh
 node scripts/release/pinned-compose.mjs --check --env-file .env
