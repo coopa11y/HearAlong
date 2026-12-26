@@ -25,6 +25,7 @@ processed-media/
 media-cache/
 deploy-media-arr-compose.yaml
 .release-compose.yaml
+image-pins.json
 hearalong-deploy.tar.gz
 artifacts/
 .deploy/

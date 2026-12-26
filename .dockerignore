@@ -22,6 +22,7 @@ apps/web/vite.config.d.ts
 **/hearalong-deploy.tar.gz
 **/deploy-media-arr-compose.yaml
 **/.release-compose.yaml
+**/image-pins.json
 **/data
 **/secrets
 **/.env

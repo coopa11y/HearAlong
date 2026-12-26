@@ -4,19 +4,28 @@ import { pathToFileURL } from "node:url";
 const versionLabel = "org.opencontainers.image.version";
 const revisionLabel = "org.opencontainers.image.revision";
 const sourceLabel = "org.opencontainers.image.source";
+const buildLabel = "io.hearalong.build";
 const releaseVersion = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 const commit = /^[a-f0-9]{40}$/;
 
+export function isRelease(version, revision) {
+  return (
+    typeof version === "string" && releaseVersion.test(version) && typeof revision === "string" && commit.test(revision)
+  );
+}
+
 export function requireMatchingRelease(images, expected = {}) {
   if (!images.length) throw new Error("No HearAlong images to verify.");
+  // Releases through 1.1 have no build label. Accept an entirely legacy set
+  // against its original manifest, never a mixture of old and new labels.
+  const build = expected.build ?? images[0].labels?.[buildLabel];
   const matched = {
     version: expected.version ?? images[0].labels?.[versionLabel],
     revision: expected.revision ?? images[0].labels?.[revisionLabel],
   };
   for (const { image, labels } of images) {
     if (
-      !releaseVersion.test(matched.version ?? "") ||
-      !commit.test(matched.revision ?? "") ||
+      !isRelease(matched.version, matched.revision) ||
       labels?.[versionLabel] !== matched.version ||
       labels?.[revisionLabel] !== matched.revision
     ) {
@@ -27,14 +36,17 @@ export function requireMatchingRelease(images, expected = {}) {
     if (expected.source && labels?.[sourceLabel] !== expected.source) {
       throw new Error(`${image} does not point to the repository that built this release.`);
     }
+    if (labels?.[buildLabel] !== build) {
+      throw new Error(`${image} belongs to a different build. Pull the exact images from one image-pins.json.`);
+    }
   }
   return matched;
 }
 
-export function inspectRelease(images, expected) {
+export function inspectRelease(images, expected, run = spawnSync) {
   const unique = [...new Set(images)];
   const labels = unique.map(image => {
-    const result = spawnSync("docker", ["image", "inspect", "--format", "{{json .Config.Labels}}", image], {
+    const result = run("docker", ["image", "inspect", "--format", "{{json .Config.Labels}}", image], {
       encoding: "utf8",
       timeout: 15_000,
     });
@@ -51,6 +63,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       version: process.env.EXPECTED_VERSION,
       revision: process.env.EXPECTED_REVISION,
       source: process.env.EXPECTED_SOURCE,
+      build: process.env.EXPECTED_BUILD,
     });
     console.log(`Verified HearAlong ${version} images at ${revision}.`);
   } catch (error) {

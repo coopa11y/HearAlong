@@ -21,6 +21,7 @@ You can now keep a companion catalog in step with your primary library and decid
 ### Before you update
 
 - Back up [controller state, policies and search history](docs/administration.md#back-up). Use app and plugin images from the same build.
+- For pinned deployments, keep the release's `image-pins.json` beside your configuration or specify it with `--manifest`. Include every running plugin and run the [preflight check](examples/docker/README.md#run-pinned-images) before updating.
 - Browse upgrades its local track index. To roll back, stop all services and restore the matching pre-upgrade configuration, catalogs and worker state with the previous images. Do not start the older images on upgraded state.
 - [Check folder overrides](docs/administration.md#check-folder-overrides-before-upgrading) against the new image. Two provider paths pointing at one HearAlong folder can disable the entire mapping list.
 - Reload any open tabs after the update before using TV controls or saving the library refresh schedule. Older tabs cannot identify the playing edition or check whether another administrator changed the schedule.
