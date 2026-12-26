@@ -34,6 +34,8 @@ The installable React application discovers available sessions through HearAlong
 
 The Fastify server keeps media server credentials out of the browser. It discovers sessions, resolves safe media paths, validates preparation receipts, serves seekable audio with byte ranges, maintains owner configuration, and builds the Browse catalog.
 
+Playback position and pause state must come from the same receiver report. HearAlong measures its age from the start of the session request. If the selected player reports incomplete timing or the report is four seconds old, the server asks the browser to retry and withholds TV commands. A reported position of zero is valid.
+
 Emby, Jellyfin, and Plex share configuration, provider transport policy, normalized session metadata, the catalog, and audio delivery. Emby and Jellyfin read a linked profile through the configured server. Plex uses Plex-hosted approval and stores only the resulting server credential for a listener, encrypted and bound to the HearAlong account and server. Listener reads intersect the shared index with Plex's current item permissions; profile-based playback verifies both the session identity and item access. Shared-device grants still confer no Browse access. The preparation and Arr workers operate on files and receipts, not provider APIs.
 
 ### Media preparation

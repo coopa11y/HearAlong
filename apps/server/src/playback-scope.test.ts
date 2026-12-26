@@ -55,6 +55,8 @@ afterEach(() => {
 });
 
 function fixture() {
+  session.sampledAt = performance.now();
+  status.sampledAt = session.sampledAt;
   const store = new SetupStore();
   store.configuration.mediaServers = [
     {

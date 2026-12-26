@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { config } from "./config.js";
 import { PlaybackDenied } from "./playback-denied.js";
+import { timingUnavailable } from "./playback-timing.js";
 import type { PlaybackQuery } from "./segmented-playback.js";
 import type { SetupAuth } from "./setup/auth.js";
 import type { StatusWithSource } from "./status.js";
@@ -32,6 +33,7 @@ export function authorizePlayback(auth: PlaybackAuth, request: FastifyRequest, r
 }
 
 export function requirePlaybackSource(query: PlaybackQuery, resolved: StatusWithSource): string {
+  if (resolved.waitingForTiming) throw timingUnavailable();
   const { sessionId, itemId, playbackTarget } = query;
   if (
     (sessionId && sessionId !== resolved.status.sessionId) ||

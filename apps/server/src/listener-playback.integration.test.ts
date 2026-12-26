@@ -99,7 +99,7 @@ it("serves real HLS playlist and segment requests through production authorizati
             DeviceId: "fixture-tv",
             UserId: "fixture-profile",
             NowPlayingItem: item,
-            PlayState: { MediaSourceId: "fixture-media", PositionTicks: 0 },
+            PlayState: { MediaSourceId: "fixture-media", PositionTicks: 0, IsPaused: false },
           },
         ]);
       if (url.pathname.endsWith("/Users/fixture-profile"))

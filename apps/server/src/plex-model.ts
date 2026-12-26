@@ -130,7 +130,10 @@ export function plexSession(row: PlexMetadata, clients: ReadonlyMap<string, Plex
   const state = row.Player?.state;
   const position = ticks(row.viewOffset);
   const item = plexItem(row);
-  if (!id || !item || position === undefined || !["playing", "paused", "buffering"].includes(state ?? "")) return;
+  if (!id || !item || state === "stopped") return;
+  // A known receiver with incomplete timing is not a stopped episode.
+  // Leave missing fields absent so the shared timing check can request a retry.
+  const paused = state === "playing" ? false : state === "paused" || state === "buffering" ? true : undefined;
   const device = plexId(row.Player?.machineIdentifier);
   const edition = playingEdition(row);
   const control = Boolean(device && plexClientCanControl(clients.get(device)));
@@ -146,8 +149,8 @@ export function plexSession(row: PlexMetadata, clients: ReadonlyMap<string, Plex
     // No catalog fallback: its first file might not be the currently playing version.
     NowPlayingItem: { ...item, MediaSources: edition ? [edition] : [], ...value("Path", edition?.Path ?? "") },
     PlayState: {
-      PositionTicks: position,
-      IsPaused: state !== "playing",
+      ...value("PositionTicks", position),
+      ...value("IsPaused", paused),
       ...value("MediaSourceId", edition?.Id),
       ...value("AudioStreamIndex", edition?.DefaultAudioStreamIndex),
     },

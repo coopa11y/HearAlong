@@ -38,6 +38,7 @@ async function snapshot(): Promise<StatusWithSource> {
   const input = { path, streamIndex: 2, generation: await mediaGeneration(path) };
   const audio = { available: true, streamIndex: 2, streamTitle: "Fixture", reason: null, streams: [] };
   return {
+    sampledAt: performance.now(),
     status: {
       sessionId: "tv",
       state: "ready",
@@ -79,7 +80,7 @@ beforeEach(async () => {
     { account: () => owner },
     {
       currentStatus: snapshot,
-      activePlaybackSessions: async () => [session],
+      activePlaybackSessions: async () => [{ ...session, sampledAt: performance.now() }],
       ensureBrowserAudio: prepare,
       browserAudioSegment: convert,
       controlSession: vi.fn(),

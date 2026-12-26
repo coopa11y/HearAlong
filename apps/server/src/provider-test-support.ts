@@ -92,7 +92,7 @@ export function providerFixture(input: RequestInfo | URL, init?: RequestInit) {
         DeviceId: "same-device",
         DeviceName: label + " TV",
         NowPlayingItem: item,
-        PlayState: { MediaSourceId: "same-media-source" },
+        PlayState: { MediaSourceId: "same-media-source", PositionTicks: 0, IsPaused: false },
         SupportsRemoteControl: true,
       },
     ]);

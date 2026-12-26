@@ -204,7 +204,7 @@ describe("prepareTelevisionAudio", () => {
     const tv = (id: string, source: string, language: string) => ({
       Id: "apple-tv",
       SupportedCommands: ["SetAudioStreamIndex"],
-      PlayState: { AudioStreamIndex: 2, MediaSourceId: source },
+      PlayState: { AudioStreamIndex: 2, MediaSourceId: source, PositionTicks: 0, IsPaused: false },
       NowPlayingItem: {
         Id: id,
         MediaSources: [
@@ -225,7 +225,7 @@ describe("prepareTelevisionAudio", () => {
       Id: "apple-tv",
       UserId: "user",
       SupportedCommands: ["SetAudioStreamIndex"],
-      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source" },
+      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source", PositionTicks: 0, IsPaused: false },
       NowPlayingItem: { Id: "episode-1" },
     };
     const item = {
@@ -260,7 +260,7 @@ describe("prepareTelevisionAudio", () => {
       Id: "apple-tv",
       UserId: "user",
       SupportedCommands: ["SetAudioStreamIndex"],
-      PlayState: { AudioStreamIndex: 2 },
+      PlayState: { AudioStreamIndex: 2, PositionTicks: 0, IsPaused: false },
       NowPlayingItem: { Id: "movie" },
     };
     const item = (Path: string) => ({
@@ -283,7 +283,7 @@ describe("prepareTelevisionAudio", () => {
     const playing = {
       Id: "apple-tv",
       SupportedCommands: ["SetAudioStreamIndex"],
-      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source-1" },
+      PlayState: { AudioStreamIndex: 2, MediaSourceId: "source-1", PositionTicks: 0, IsPaused: false },
       NowPlayingItem: {
         Id: "movie-1",
         MediaSources: [
