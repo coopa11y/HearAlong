@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { LibraryScanStatus } from "@hearalong/shared";
 import { libraryApi } from "../api/libraryApi.js";
 import { hearAlongFetch } from "../api/request.js";
-import { useLibraryRefresh } from "../library/useLibraryRefresh.js";
+import { refreshAdvice, useLibraryRefresh } from "../library/useLibraryRefresh.js";
 import { PendingButton, WorkingLabel } from "../components/PendingButton.js";
 
 // Health and catalog reads can complete independently. Do not hold the library
@@ -98,7 +98,10 @@ export function ServerLibraryActivity({ server, name }: { server: string; name: 
         {scan?.lastFailureAt ? (
           <div>
             <dt>Last failed or interrupted refresh</dt>
-            <dd>{new Date(scan.lastFailureAt).toLocaleString()}</dd>
+            <dd>
+              {new Date(scan.lastFailureAt).toLocaleString()}
+              {scan.failureLimit ? " " + refreshAdvice(scan) : null}
+            </dd>
           </div>
         ) : null}
       </dl>

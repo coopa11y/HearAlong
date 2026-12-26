@@ -6,6 +6,7 @@ export interface LibraryScanStatus {
   scanning: boolean;
   lastScanAt: string | null;
   lastFailureAt: string | null;
+  failureLimit?: "items" | "bytes";
 }
 
 export interface ActivityNotification {

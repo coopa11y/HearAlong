@@ -46,6 +46,8 @@ Open **Audio options → Timing adjustment**. Use **Earlier** if the headphone a
 
 Browse initially uses your saved primary language, companion language, and companion track type. Administrators can browse the shared catalog. Listeners linked to a profile can browse only titles that profile can access on the active media server. A shared-device-only login doesn't have Browse.
 
+With a large linked library, Browse can take longer while HearAlong rechecks your profile. Leaving the search cancels the browser request. If a refresh fails, check **Server activity → Library refresh**. The per-server limits are 100,000 items and 96 MiB of serialized metadata, not video or audio size. Reduce the libraries exposed by that server before retrying. A rejected import keeps the last published catalog.
+
 Use **Search library** to find a title. Use **Up/Down** to review suggestions, **Enter** to jump to a title without starting playback, or **Escape** to dismiss the suggestions. **Skip to results** moves past the filter controls to the full results.
 
 Open **Filters** to narrow the catalog by:
