@@ -219,15 +219,22 @@ def submit(
                 raise NotSubmitted("Another submission or recovery is in progress. No command was sent.")
             raise journal.SearchHeld("Another submission or recovery is in progress. No command was sent.")
         journal.reserve(state_path, identity, pin, target, retry_command=retry_command, attempt_id=attempt_id)
+        charged_retry = False
         try:
             current = read_manifest_bindings(manifest)
             if journal.binding_pin(current, roles) != pin:
                 raise journal.SearchHeld("The Arr binding changed before search; nothing was submitted.")
             request = _search_request(role, current[role], target)
-            if authorize is not None and (authorize() is not True or not companion_search_enabled()):
-                raise NotSubmitted("The schedule no longer authorizes this search.")
+            if authorize is not None:
+                if authorize() is not True:
+                    raise NotSubmitted("The schedule no longer authorizes this search.")
+                charged_retry = retry_command is not None and attempt_id is not None
+                if not companion_search_enabled():
+                    raise NotSubmitted("Companion searches are disabled in this deployment.")
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-            if journal.cancel_unsent(state_path, identity, retry_command=retry_command):
+            # Admission replaced the previous command in the shared queue. Keep both
+            # attempts in the private reservation until recovery restores them together.
+            if charged_retry or journal.cancel_unsent(state_path, identity, retry_command=retry_command):
                 raise NotSubmitted(str(error)) from error
             raise
         # Commit before entering the transport. No error past this boundary proves non-delivery.
