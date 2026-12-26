@@ -54,7 +54,15 @@ test("an upgrade must account for the whole active project, including hidden pro
 const site = ["--project-name", "site", "--env-file", "custom.env", "--compose-file", "split.yaml"];
 const plugins = ["--preparation", "--controller"];
 
-function upgrade({ running = all, selected = plugins, config = services, mixed, legacy, inaccessible } = {}) {
+function upgrade({
+  running = all,
+  selected = plugins,
+  config = services,
+  mixed,
+  legacy,
+  unlabelled,
+  inaccessible,
+} = {}) {
   const target = legacy ? "1.1.0" : version;
   const candidate = { ...manifest, version: target };
   for (const key of ["app", "worker", "controller"]) candidate[key] = { ...manifest[key], version: target };
@@ -70,7 +78,8 @@ function upgrade({ running = all, selected = plugins, config = services, mixed, 
         "org.opencontainers.image.version": target,
         "org.opencontainers.image.revision": manifest.commit,
       };
-      if (!legacy) labels["io.hearalong.build"] = mixed && image === manifest.worker.image ? "92-1" : "92-2";
+      if (!legacy && !unlabelled)
+        labels["io.hearalong.build"] = mixed && image === manifest.worker.image ? "92-1" : "92-2";
       return { status: 0, stdout: JSON.stringify(labels) };
     }
     if (args[0] === "ps") {
@@ -124,6 +133,8 @@ test("a failed project, role or build check never calls Compose up", () => {
   for (const [options, error] of [
     [{ config: swapped }, /exact worker image/],
     [{ mixed: true }, /different build/],
+    [{ unlabelled: true }, /missing its io\.hearalong\.build label/],
+    [{ unlabelled: true, selected: [], running: core }, /missing its io\.hearalong\.build label/],
     [{ inaccessible: true }, /Cannot list active services/],
     [{ selected: ["--controller"] }, /--preparation/],
     [{ selected: ["--preparation"] }, /--controller/],
