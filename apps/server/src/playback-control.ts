@@ -5,6 +5,7 @@ import { embyConnection, type EmbyConnection } from "./emby-connection.js";
 import { playbackIdentity, verifiedReceiver } from "./playback-edition.js";
 import { PlaybackDenied } from "./playback-denied.js";
 import { playbackProviders } from "./playback-providers.js";
+import { timedSession, timingUnavailable } from "./playback-timing.js";
 
 export interface PreparedTelevisionAudio {
   streamIndex: number;
@@ -33,6 +34,7 @@ async function assertCurrentReceiver(
   ) {
     throw new PlaybackDenied(409, "Playback changed. Refresh HearAlong and check the current title.");
   }
+  if (!timedSession(current)) throw timingUnavailable();
 }
 
 export async function prepareTelevisionAudio(
@@ -50,6 +52,7 @@ export async function prepareTelevisionAudio(
   if (!canSwitchTracks(session)) {
     throw new PlaybackDenied(409, "This playback device cannot switch audio tracks remotely.");
   }
+  if (!timedSession(session)) throw timingUnavailable();
 
   const edition = (await verifiedReceiver(connection, session, expectedTarget, false))?.edition;
   if (!edition) {
@@ -66,6 +69,7 @@ export async function prepareTelevisionAudio(
     // Only a separate metadata lookup yields a different item object. Recheck
     // after that network round-trip, not on every inline stream selection.
     if (edition.item !== session.NowPlayingItem) await assertCurrentReceiver(connection, session, expectedTarget, true);
+    else if (!timedSession(session)) throw timingUnavailable();
     if (!authorized() || connection.source !== embyConnection().source || !deviceAllowed(session.DeviceId)) {
       throw new Error("The playback authorization changed.");
     }
@@ -86,10 +90,12 @@ export async function controlSession(sessionId: string, body: ControlRequest, au
   if (!session) {
     throw new PlaybackDenied(409, "The playback session is not available. Refresh HearAlong and check the player.");
   }
+  if (!timedSession(session)) throw timingUnavailable();
   const edition = (await verifiedReceiver(connection, session, body.playbackTarget, false))?.edition;
   if (!edition) throw new PlaybackDenied(409, "Playback changed. Refresh HearAlong and check the current title.");
   if (edition.item !== session.NowPlayingItem)
     await assertCurrentReceiver(connection, session, body.playbackTarget, false);
+  else if (!timedSession(session)) throw timingUnavailable();
   if (!authorized() || connection.source !== embyConnection().source || !deviceAllowed(session.DeviceId))
     throw new Error("The playback authorization changed.");
   await playbackProviders[connection.provider].control(connection, session, body.command);

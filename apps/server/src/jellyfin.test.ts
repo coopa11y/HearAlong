@@ -95,7 +95,7 @@ describe("Jellyfin connection", () => {
               UserId: profile,
               DeviceName: "Fixture device",
               NowPlayingItem: { ...movie, MediaSources: [{ MediaStreams: movie.MediaStreams }] },
-              PlayState: { AudioStreamIndex: 2 },
+              PlayState: { AudioStreamIndex: 2, PositionTicks: 0, IsPaused: false },
               SupportsRemoteControl: supportsRemote,
               SupportedCommands: ["SetAudioStreamIndex"],
             },
@@ -136,6 +136,64 @@ describe("Jellyfin connection", () => {
     expect(localMediaPath("/library/movies/../private.mkv")).toBeNull();
     expect(localMediaPath("/library-other/private.mkv")).toBeNull();
   });
+
+  it.each(["emby", "jellyfin"] as const)(
+    "requires a complete and timely %s sample before joining or sending remote commands",
+    async provider => {
+      useJellyfin();
+      vi.spyOn(config, "mediaProvider", "get").mockReturnValue(provider);
+      vi.spyOn(config, "mediaServerId", "get").mockReturnValue("");
+      let clock = 100;
+      let delay = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      let state: object = { PositionTicks: 0, IsPaused: false };
+      const requests = vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        expect(url.pathname.endsWith("/Sessions")).toBe(true);
+        clock += delay;
+        return Response.json([
+          {
+            Id: "session",
+            DeviceName: "Fixture TV",
+            NowPlayingItem: { ...movie, MediaSources: [{ Path: movie.Path, MediaStreams: movie.MediaStreams }] },
+            PlayState: state,
+            SupportedCommands: ["SetAudioStreamIndex"],
+          },
+        ]);
+      });
+      vi.stubGlobal("fetch", requests);
+      const first = await currentStatus("session");
+      expect(first.status.nowPlaying).toMatchObject({ positionMs: 0, paused: false });
+      const playbackTarget = first.status.playbackTarget!;
+      for (const sample of [
+        { IsPaused: true },
+        { PositionTicks: 0 },
+        { IsPaused: false, PositionTicks: null },
+        { IsPaused: "true", PositionTicks: 0 },
+        { IsPaused: false, PositionTicks: -1 },
+        { IsPaused: true, PositionTicks: "0" },
+      ]) {
+        state = sample;
+        const result = await currentStatus("session");
+        expect(result.waitingForTiming).toBe(true);
+        expect(result.status.nowPlaying).toBeNull();
+        expect(result.status.playbackTarget).toBeUndefined();
+        expect(result.source.available).toBe(false);
+        await expect(controlSession("session", { command: "pause", playbackTarget })).rejects.toMatchObject({
+          status: 503,
+        });
+        await expect(prepareTelevisionAudio("session", 1, playbackTarget)).rejects.toMatchObject({ status: 503 });
+      }
+      state = { PositionTicks: 30_000_000, IsPaused: true };
+      delay = 4000;
+      expect((await currentStatus("session")).status.nowPlaying).toBeNull();
+      await expect(controlSession("session", { command: "pause", playbackTarget })).rejects.toMatchObject({
+        status: 503,
+      });
+      delay = 0;
+      expect((await currentStatus("session")).status.nowPlaying).toMatchObject({ positionMs: 3000, paused: true });
+    },
+  );
 
   it.each(["emby", "jellyfin"] as const)(
     "enforces the %s device IDs, current profile policy, and server identity",

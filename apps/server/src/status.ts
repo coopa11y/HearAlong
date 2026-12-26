@@ -10,14 +10,16 @@ import {
 import { resolveCompanionAudio, type ResolvedAudio } from "./media.js";
 import { playbackEdition, playbackIdentity, playbackTarget, type verifiedReceiver } from "./playback-edition.js";
 import { audioGeneration } from "./playback-generation.js";
+import { freshSample, timedSession, timingUnavailable, type TimedSession } from "./playback-timing.js";
 
-const ticksToMs = (ticks: number | undefined): number => Math.round((ticks ?? 0) / 10_000);
+const ticksToMs = (ticks: number): number => Math.round(ticks / 10_000);
 
 export interface StatusWithSource {
   status: SessionStatus;
   source: ResolvedAudio;
   playbackIdentity?: string;
   sampledAt?: number;
+  waitingForTiming?: boolean;
 }
 
 /** A listener check can span a seek, pause or track switch. Use one authorized receiver sample. */
@@ -27,17 +29,21 @@ export function playbackResponse(
   verified?: Awaited<ReturnType<typeof verifiedReceiver>>,
 ): SessionStatus {
   const { status } = result;
+  if (result.waitingForTiming) throw timingUnavailable();
   if (!status.nowPlaying) return status;
-  const fresh = verified?.session.PlayState?.PositionTicks !== undefined ? verified.session : undefined;
-  const paused = verified?.session.PlayState?.IsPaused ?? status.nowPlaying.paused;
+  const fresh = verified?.session;
+  if (fresh && !timedSession(fresh)) throw timingUnavailable();
+  const paused = fresh ? fresh.PlayState.IsPaused : status.nowPlaying.paused;
   const sampledAt = fresh ? fresh.sampledAt : result.sampledAt;
   const now = performance.now();
+  if (!freshSample(sampledAt, now) || (result.sampledAt !== undefined && sampledAt < result.sampledAt))
+    throw timingUnavailable();
   return {
     ...status,
     ...(verified && televisionTracks(verified.session, status.provider, verified.edition)),
     nowPlaying: {
       ...status.nowPlaying,
-      positionMs: fresh ? ticksToMs(fresh.PlayState?.PositionTicks) : status.nowPlaying.positionMs,
+      positionMs: fresh ? ticksToMs(fresh.PlayState.PositionTicks) : status.nowPlaying.positionMs,
       paused,
     },
     availableSessions: verified
@@ -45,13 +51,13 @@ export function playbackResponse(
       : status.availableSessions,
     checkedAt: new Date().toISOString(),
     serverElapsedMs: Math.max(0, Math.round(now - requestedAt)),
-    positionSampleAgeMs: Math.max(0, Math.round(now - (sampledAt ?? now))),
+    positionSampleAgeMs: Math.round(now - sampledAt),
   };
 }
 
 function nowPlaying(
   details: EmbyItem,
-  session: EmbySession,
+  session: TimedSession,
   provider: EmbyConnection["provider"],
   durationTicks?: number,
 ) {
@@ -64,9 +70,9 @@ function nowPlaying(
     title: details.SeriesName ?? details.Name ?? "Now playing",
     subtitle: details.SeriesName ? `${episode ? `${episode} · ` : ""}${details.Name ?? "Episode"}` : null,
     seriesName: details.SeriesName ?? null,
-    positionMs: ticksToMs(session.PlayState?.PositionTicks),
-    durationMs: ticksToMs(durationTicks),
-    paused: session.PlayState?.IsPaused ?? false,
+    positionMs: ticksToMs(session.PlayState.PositionTicks),
+    durationMs: ticksToMs(durationTicks ?? 0),
+    paused: session.PlayState.IsPaused,
   };
 }
 
@@ -122,15 +128,20 @@ export async function currentStatus(preferredSessionId?: string, account?: Manag
   const provider = connection.provider;
   const providerName = mediaProviderName(provider);
   const { sessions, accessIssue } = await playbackSessionAccess(account, connection);
-  const session = selectActivePlaybackSession(sessions, undefined, preferredSessionId);
-  const availableSessions = sessions.map(candidate => ({
+  const timed = sessions.filter(timedSession);
+  const session = selectActivePlaybackSession(timed, undefined, preferredSessionId);
+  const availableSessions = timed.map(candidate => ({
     id: candidate.Id,
     deviceName: candidate.DeviceName ?? candidate.Client ?? `${providerName} playback device`,
     title: candidate.NowPlayingItem?.SeriesName ?? candidate.NowPlayingItem?.Name ?? "Now playing",
-    paused: candidate.PlayState?.IsPaused ?? false,
+    paused: candidate.PlayState.IsPaused,
   }));
-  if (!session?.NowPlayingItem) return emptyPlayback(provider, availableSessions, accessIssue);
-  const sampledAt = session.sampledAt ?? performance.now();
+  if (!session?.NowPlayingItem || !timedSession(session)) {
+    if (sessions.some(row => !preferredSessionId || row.Id === preferredSessionId))
+      return { ...emptyPlayback(provider, availableSessions, timingUnavailable().message), waitingForTiming: true };
+    return emptyPlayback(provider, availableSessions, accessIssue);
+  }
+  const sampledAt = session.sampledAt;
   const edition = await playbackEdition(session, connection, account?.role === "listener");
   const source: ResolvedAudio = edition
     ? await resolveCompanionAudio(edition.mediaPath, account?.id)

@@ -61,7 +61,7 @@ describe("TV commands across a server upgrade", () => {
       if (!pathname.endsWith("/Sessions")) return response;
       const [receiver] = (await response.json()) as [EmbySession];
       receiver.SupportedCommands = ["SetAudioStreamIndex"];
-      receiver.PlayState = { MediaSourceId: source, AudioStreamIndex: 0 };
+      receiver.PlayState = { ...receiver.PlayState, MediaSourceId: source, AudioStreamIndex: 0 };
       const edition = receiver.NowPlayingItem?.MediaSources?.[0];
       if (!edition?.MediaStreams) throw new Error("Missing fixture edition");
       edition.Id = source;

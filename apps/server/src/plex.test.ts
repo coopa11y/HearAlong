@@ -12,6 +12,7 @@ import { playbackEdition, playbackTarget } from "./playback-edition.js";
 import { controlSession, prepareTelevisionAudio } from "./playback-control.js";
 import { plexCatalogProfile, plexSession, type PlexMetadata } from "./plex-model.js";
 import { inspectEmby } from "./setup/emby-setup.js";
+import { currentStatus } from "./status.js";
 import type { ManagedAccount } from "@hearalong/shared";
 
 const origin = "https://plex.fixture";
@@ -212,7 +213,7 @@ describe("Plex provider", () => {
     );
   });
 
-  it("refuses unknown versions, multipart files, and missing positions", async () => {
+  it("refuses unknown versions, multipart files, and stopped sessions", async () => {
     const edition = metadata.Media![0]!;
     const clients = new Map([[client.machineIdentifier, client]]);
     for (const row of [
@@ -222,8 +223,55 @@ describe("Plex provider", () => {
       const session = plexSession(row, clients)!;
       expect(await playbackEdition(session, embyConnection("plex"))).toBeNull();
     }
+    expect(plexSession({ ...metadata, Player: { ...client, state: "stopped" } }, clients)).toBeUndefined();
+  });
+
+  it("waits for coherent Plex telemetry instead of ending the session or sending commands", async () => {
+    fixture();
+    const initial = await currentStatus("session-plex");
+    expect(initial.status.nowPlaying).toMatchObject({ positionMs: 13700, paused: true });
+    const playbackTarget = initial.status.playbackTarget!;
     const { viewOffset: _omitted, ...missing } = metadata;
-    expect(plexSession(missing, clients)).toBeUndefined();
+    for (const movie of [
+      missing,
+      ...[null, -1, 1.5, "0", Number.NaN].map(viewOffset => ({ ...metadata, viewOffset }) as PlexMetadata),
+      { ...metadata, Player: client },
+      { ...metadata, Player: { ...client, state: "invalid" } },
+    ]) {
+      const requests = fixture({ movie });
+      const result = await currentStatus("session-plex");
+      expect(result.waitingForTiming).toBe(true);
+      expect(result.status.nowPlaying).toBeNull();
+      expect(result.status.playbackTarget).toBeUndefined();
+      await expect(controlSession("session-plex", { command: "pause", playbackTarget })).rejects.toMatchObject({
+        status: 503,
+      });
+      await expect(prepareTelevisionAudio("session-plex", 5, playbackTarget)).rejects.toMatchObject({ status: 503 });
+      expect(requests.mock.calls.some(([url]) => url.includes("/player/"))).toBe(false);
+    }
+    fixture({ movie: { ...metadata, viewOffset: 0, Player: { ...client, state: "playing" } } });
+    expect((await currentStatus("session-plex")).status.nowPlaying).toMatchObject({ positionMs: 0, paused: false });
+  });
+
+  it("does not control Plex when slow discovery leaves a stale position", async () => {
+    let clock = 500;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    try {
+      const requests = fixture({
+        discover: () => {
+          clock += 4000;
+        },
+      });
+      const session = (await activePlaybackSessions())[0]!;
+      const target = playbackTarget(embyConnection(), session, await playbackEdition(session, embyConnection()));
+      expect((await currentStatus(session.Id)).waitingForTiming).toBe(true);
+      await expect(controlSession(session.Id, { command: "pause", playbackTarget: target })).rejects.toMatchObject({
+        status: 503,
+      });
+      expect(requests.mock.calls.some(([url]) => url.includes("/player/"))).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("rejects a token failure and detects a server identity change before reading sessions", async () => {

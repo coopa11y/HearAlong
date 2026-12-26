@@ -70,6 +70,8 @@ describe("playback admission and authorization", () => {
   };
   beforeEach(async () => {
     app = Fastify();
+    session.sampledAt = performance.now();
+    resolved.sampledAt = session.sampledAt;
     resolved.status.playbackTarget = await receiverTarget(session);
     current = listener;
     revision = 1;
@@ -103,6 +105,57 @@ describe("playback admission and authorization", () => {
       expect(deps.browserAudioSegment).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["/api/session", "/api/audio", "/api/audio/file.m4a", "/api/audio/playlist.m3u8", "/api/audio/segment.ts"])(
+    "returns a retryable error on %s when the selected player has not provided timing yet",
+    async url => {
+      deps.currentStatus.mockResolvedValueOnce({ ...resolved, waitingForTiming: true });
+      const response = await app.inject(url);
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error).toMatch(/position and pause/);
+      expect(deps.streamAudio).not.toHaveBeenCalled();
+      expect(deps.ensureBrowserAudio).not.toHaveBeenCalled();
+      expect(deps.browserAudioSegment).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { IsPaused: true },
+    { PositionTicks: 0 },
+    { IsPaused: false, PositionTicks: null },
+    { IsPaused: true, PositionTicks: -1 },
+    { IsPaused: true, PositionTicks: 5.5 },
+    { IsPaused: true, PositionTicks: "0" },
+    { IsPaused: "false", PositionTicks: 0 },
+  ])("does not mix a previous position with incomplete listener telemetry: %j", async state => {
+    deps.currentStatus.mockResolvedValueOnce({
+      ...resolved,
+      status: { ...resolved.status, nowPlaying: { ...resolved.status.nowPlaying!, positionMs: 92_000 } },
+    });
+    deps.activePlaybackSessions.mockResolvedValueOnce([
+      { ...session, PlayState: { MediaSourceId: "edition", ...state } } as EmbySession,
+    ]);
+    const response = await app.inject("/api/session");
+    expect(response.statusCode).toBe(503);
+    expect(response.json().error).toMatch(/position and pause/);
+    expect(response.json()).not.toHaveProperty("nowPlaying");
+    expect((await app.inject("/api/session")).json().nowPlaying).toMatchObject({ positionMs: 0, paused: false });
+  });
+
+  it("will not present a delayed or out-of-order receiver check as a fresh listener position", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(5000);
+    for (const [initial, latest] of [
+      [100, 1000],
+      [4000, 3500],
+    ] as const) {
+      deps.currentStatus.mockResolvedValueOnce({ ...resolved, sampledAt: initial });
+      deps.activePlaybackSessions.mockResolvedValueOnce([{ ...session, sampledAt: latest }]);
+      expect((await app.inject("/api/session")).statusCode).toBe(503);
+    }
+    current = { ...listener, role: "admin" };
+    deps.currentStatus.mockResolvedValueOnce({ ...resolved, sampledAt: 1000 });
+    expect((await app.inject("/api/session")).statusCode).toBe(503);
+  });
 
   it.each([
     ["admin", false, 30000, 1700],
@@ -240,7 +293,7 @@ describe("playback admission and authorization", () => {
   it("withholds a converted segment after a same-item cut change without a media source ID", async () => {
     const unlabelled = (Path: string) => ({
       ...session,
-      PlayState: {},
+      PlayState: { PositionTicks: 0, IsPaused: false },
       NowPlayingItem: {
         Id: "item",
         MediaSources: [{ Path, MediaStreams: [{ Index: 1, Type: "Audio" }] }],

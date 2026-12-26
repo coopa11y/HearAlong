@@ -14,7 +14,8 @@ export function receiver(Id: string, itemId: string, path = "/fixture/movie.mkv"
   return {
     Id,
     DeviceId: "stable-id",
-    PlayState: { MediaSourceId: source.Id, AudioStreamIndex: 0 },
+    sampledAt: performance.now(),
+    PlayState: { MediaSourceId: source.Id, AudioStreamIndex: 0, PositionTicks: 0, IsPaused: false },
     NowPlayingItem: { Id: itemId, MediaSources: [source] },
   };
 }

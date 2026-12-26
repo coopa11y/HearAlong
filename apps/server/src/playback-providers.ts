@@ -39,8 +39,8 @@ const profileProvider: PlaybackProvider = {
     return {};
   },
   async sessions(connection) {
-    const rows = await providerRequest<EmbySession[]>(connection, "/Sessions");
     const sampledAt = performance.now();
+    const rows = await providerRequest<EmbySession[]>(connection, "/Sessions");
     return rows.map(row => ({ ...row, sampledAt }));
   },
   item(connection, id, userId) {

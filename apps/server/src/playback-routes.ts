@@ -22,6 +22,7 @@ import { playbackRead, routeAudience } from "./setup/route-audience.js";
 import { companionInput } from "./companion-inputs.js";
 import { verifyAudioRequest } from "./playback-generation.js";
 import { verifyMediaGeneration } from "./media-generation.js";
+import { timedSession, timingUnavailable } from "./playback-timing.js";
 
 const dependencies = {
   currentStatus,
@@ -55,6 +56,7 @@ export function registerPlaybackRoutes(
       throw new PlaybackDenied(409, "The playing item or its access changed. Rejoin the current session.");
     }
     guard.assertValid();
+    if (!timedSession(verified.session)) throw timingUnavailable();
     return verified;
   }
   app.get("/api/health", routeAudience("public"), async (_request, reply) => {
@@ -120,8 +122,8 @@ export function registerPlaybackRoutes(
             guard.assertValid();
           };
           if (mode === "live") {
-            const position = Number(startMs ?? resolved.status.nowPlaying?.positionMs ?? 0);
-            if (!Number.isFinite(position) || position < 0)
+            const position = startMs === undefined ? resolved.status.nowPlaying?.positionMs : Number(startMs);
+            if (typeof position !== "number" || !Number.isFinite(position) || position < 0)
               throw new PlaybackDenied(400, "The playback position is invalid.");
             await confirm();
             const close = watchPlaybackTransfer(reply, guard.account.id, guard.valid, confirm);

@@ -100,8 +100,8 @@ export async function inspectPlex(connection: EmbyConnection): Promise<MediaConn
 }
 
 export async function plexSessions(connection: EmbyConnection): Promise<EmbySession[]> {
-  const items = await plexPlaybackRows(connection);
   const sampledAt = performance.now();
+  const items = await plexPlaybackRows(connection);
   if (!items.length) return [];
   const clients = await plexClients(connection);
   return items.flatMap(row => {
