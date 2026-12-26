@@ -39,7 +39,7 @@ node scripts/release/pinned-compose.mjs --check --env-file .env
 node scripts/release/pinned-compose.mjs --env-file .env
 ```
 
-The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication and optional services.
+The app and decoder use the same image. For 1.1.0, follow [the tagged Docker guide](https://github.com/coopa11y/HearAlong/blob/v1.1.0/examples/docker/README.md#run-pinned-images) for optional services. That launcher does not support `--preflight` or `--manifest`. The [current pinned image checks](../examples/docker/README.md#run-pinned-images) require the 1.2 launcher or later.
 
 **Stable source build:** From the tagged checkout, build and start the app and its required decoder:
 
