@@ -16,9 +16,8 @@ export async function fixture(
     async route => {
       const status: SessionStatus = await (await route.fetch()).json();
       if (status.nowPlaying) {
-        // Unknown provider runtime selects file playback. The fixture serves a
-        // seekable WAV, not HLS. Keep Chromium and its real media APIs intact.
-        status.nowPlaying.durationMs = 0;
+        // Never mask a broken playlist by overriding the transport in the test.
+        if (status.nowPlaying.durationMs !== 0) throw new Error("Expected the file-only playback fixture");
         status.nowPlaying.positionMs = 5_000 + Date.now() - start;
       }
       await sample(status, new URL(route.request().url()).searchParams.get("sessionId"));

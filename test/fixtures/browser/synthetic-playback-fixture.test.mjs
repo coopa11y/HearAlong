@@ -26,6 +26,7 @@ test("serves seekable synthetic audio and exposes repeatable mobile scenarios", 
   assert.equal((await fetchFixture("/api/audio/file.m4a", { headers: { Range: "bytes=33600044-" } })).status, 416);
 
   const first = await (await fetchFixture("/api/session")).json();
+  assert.equal(first.nowPlaying.durationMs, 0, "File-only fixtures must not advertise a segmented timeline");
   const next = await (await scenario("next")).json();
   assert.notEqual(next.nowPlaying.id, first.nowPlaying.id);
   assert.equal(next.episode, 1);
