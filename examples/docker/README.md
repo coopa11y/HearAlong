@@ -49,6 +49,10 @@ The four host paths are on the Docker server, not the browser device. The two pr
 
 In **Admin settings → Media servers → Manage → Primary media folders**, map the movie provider path to `/library-movies` with aligned-audio group `Movies`, and the TV path to `/library-tv` with group `TV`. If using separate companion copies, pair those container roots with `/companion-movies` and `/companion-tv` under **Companion audio → Audio sources**. See [first-run setup](../../docs/getting-started.md#complete-first-run-setup).
 
+**Pinned images:** add `--compose-file examples/docker/split-libraries.yaml` to each [pinned launcher command](#run-pinned-images). Keep your project name, environment file and enabled plugins. Skip the source build below.
+
+**Source builds only**, with the preparation worker enabled:
+
 ```sh
 docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml config --quiet
 docker compose -f compose.example.yaml -f examples/docker/split-libraries.yaml up -d --build hearalong preparation-worker
@@ -63,6 +67,8 @@ Add [external-arr-network.yaml](external-arr-network.yaml) if the Arr services a
 Start with [read-only inventory](../../docs/arr-integration.md#5-opt-in-to-companion-inventory). [Catalog sync](../../docs/arr-integration.md#6-sync-a-companion-catalog) and [scheduled searches](../../docs/arr-integration.md#7-scheduled-searches) have separate opt-ins. Updating a Compose flag does not approve a schedule. Preserve the controller state and both search volumes when recreating containers.
 
 ## Run pinned images
+
+These checks use the 1.2 or newer launcher. If you are running the 1.1.0 checkout, use its [tagged instructions](https://github.com/coopa11y/HearAlong/blob/v1.1.0/examples/docker/README.md#run-pinned-images) instead. Its `--check` does not perform the manifest or active-plugin checks described here.
 
 Use [pinned-images.yaml](pinned-images.yaml) when you have access to prebuilt images listed in a reviewed release's `image-pins.json`. Use the recorded `image@sha256:…` references, not local image IDs or moving tags:
 

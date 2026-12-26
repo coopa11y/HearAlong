@@ -17,15 +17,23 @@ The optional [local preparation recovery](companion-preparation.md#performance-a
 
 The optional `arr-automation` Compose profile is read-only by default. Choose Radarr for movies, Sonarr for TV, both, or neither. Each enabled integration needs its own primary and companion instance. Set the [approved Arr URLs](reference/configuration.md#media-automation), and connect the controller to their private Docker network. Set `HEARALONG_ARR_SECRET_DIR` to a private directory outside the repository containing `bindings.json`. If provisioning without the UI, include one key file per enabled role: `primary-radarr.key`, `ad-radarr.key`, `primary-sonarr.key`, or `ad-sonarr.key`. Never mount full Arr XML files. For private HTTP, use `HEARALONG_TRUSTED_HTTP_ARR_ORIGINS` and list exact origins with ports (for example, `http://radarr:7878`).
 
-Start the diagnostic controller from the repository root using the same Compose files and project as your installation:
+In Bash, [select your installation](administration.md#select-your-installation) from the checkout root. Include the controller (`--profile arr-automation`, `--controller` and `hearalong-arr-controller`), plus any existing plugins and the library and network overrides described below. Use that same shell for all commands on this page. To start the diagnostic controller, choose the command for your installation.
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation up -d --build hearalong-arr-controller
+**Source checkout:**
+
+```bash
+"${compose[@]}" up -d --build hearalong-arr-controller
+```
+
+**Published images:** set `HEARALONG_CONTROLLER_IMAGE` from the same release as the app, add `pinned-controller.yaml` to your Compose selection and [verify and pull the matching pins](../examples/docker/README.md#run-pinned-images). The launcher includes the app, decoder and selected plugins:
+
+```bash
+"${pinned[@]}"
 ```
 
 On a shared Docker network, the connection URL can use the service name and internal listening port, such as `http://radarr:7878` or `http://sonarr:8989`. Use the separate service name or network alias for each companion instance. The URL still needs to be approved for its role and its HTTP origin explicitly trusted.
 
-The stock file shares a single primary/companion media pair. For four distinct library roots, use the [split-library sample](../examples/docker/README.md#separate-movie-and-tv-libraries) and add it to every Compose invocation below. If the Arr containers already use a private external network, configure the Compose network as external (the sample includes an optional override). Never share a mount between primary and companion roles.
+The stock file shares a single primary/companion media pair. For four distinct library roots, include the [split-library sample](../examples/docker/README.md#separate-movie-and-tv-libraries) in the selection. If the Arr containers already use a private external network, configure the Compose network as external (the sample includes an optional override). Never share a mount between primary and companion roles.
 
 ## 2. Create and verify the bindings
 
@@ -72,8 +80,8 @@ An imported pair is valid only for its original Arr endpoints, library roots and
 
 To check the effective bindings from a terminal, execute the read-only preflight:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+```bash
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/arr_topology.py /secrets/bindings.json
 ```
 
@@ -81,8 +89,8 @@ docker compose -f compose.example.yaml --profile arr-automation exec -T hearalon
 
 Check up to 20 distinct targets after verifying the bindings. The preview uses only reads, does not require search opt-in, and does not update the search journal:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+```bash
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/arr_preview.py tmdb:12345 tvdb:12345:1:2
 ```
 
@@ -96,10 +104,16 @@ Set `HEARALONG_COMPANION_SEARCH=1` and `HEARALONG_ARR_PAIR_DB=/arr-search/compan
 
 For manual requests in the browser or scheduled searches, also set `HEARALONG_UI_COMPANION_SEARCH=1`. Both search flags default to off. The example mounts the same private `search-requests` volume on the app and controller. It stores the request history and schedule, not Arr keys. Keep this volume and the separate `arr-search` journal across updates.
 
-Recreate the services together. For a source checkout, use the same overrides as in step 1:
+Recreate the services together. [Select your installation](administration.md#select-your-installation) again with **both** plugins, keeping the same project, environment and overrides as in step 1. For a **source checkout**:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation --profile media-preparation up -d --build hearalong hearalong-arr-controller preparation-worker
+```bash
+"${compose[@]}" up -d --build "${services[@]}"
+```
+
+For **published images**, include both `--controller` and `--preparation` in the launcher selection. Verify and pull the worker and controller pins for this release before starting:
+
+```bash
+"${pinned[@]}"
 ```
 
 ### Request one title from Server activity
@@ -117,10 +131,10 @@ The controller rechecks monitoring on both instances, including the series and e
 
 Request one already monitored missing movie by TMDB ID or one missing episode by TVDB ID, season, and episode:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+```bash
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/companion_search.py movie 12345 --wait-for-import 120
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/companion_search.py episode 12345 --season 1 --episode 2 --wait-for-import 120
 ```
 
@@ -156,8 +170,8 @@ Choose **View inventory findings**. If only **Monitor ongoing** is enabled, that
 
 Findings are snapshots of what Arr reported, not statements about its queue or history. They include titles not added to the companion Arr. View up to 100 findings at a time with the command below; use the last identity as `--after` for the next page:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+```bash
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/arr_inventory.py backfill --limit 50
 ```
 
@@ -221,8 +235,8 @@ The controller sends at most one search command per minute across scheduled and 
 
 Inventory does not require a writable overlay. If you already maintain a dedicated symlink-based overlay, preview its planned links from the controller:
 
-```sh
-docker compose -f compose.example.yaml --profile arr-automation exec -T hearalong-arr-controller \
+```bash
+"${compose[@]}" exec -T hearalong-arr-controller \
   python /opt/hearalong/library_links.py
 ```
 
