@@ -75,6 +75,7 @@ class UiSearchTests(unittest.TestCase):
                     "companion.mkv",
                     pin="fixture-pin",
                     binding=FIXTURE_BINDING,
+                    reservation=journal.check_binding(handoff, "tmdb:42", "fixture-pin"),
                 )
                 clock.return_value += 62
                 ui.tick(lambda _: None)
@@ -98,7 +99,7 @@ class UiSearchTests(unittest.TestCase):
         def verify(_bindings, _kind, movie, *_):
             if movie == 1:
                 clock.return_value += 20.25
-            return "ad_radarr", movie
+            return "ad_radarr", movie, "scope", "records"
 
         def post(*_):
             sent.append(clock.return_value)
@@ -280,7 +281,14 @@ class UiSearchTests(unittest.TestCase):
             journal.mark_dispatching(state, "tmdb:10")
             journal.acknowledge(state, "tmdb:10", 41)
             journal.complete(
-                state, "tmdb:10", "movie", "primary.mkv", "alternate.mkv", pin="pin", binding=FIXTURE_BINDING
+                state,
+                "tmdb:10",
+                "movie",
+                "primary.mkv",
+                "alternate.mkv",
+                pin="pin",
+                binding=FIXTURE_BINDING,
+                reservation=journal.check_binding(state, "tmdb:10", "pin"),
             )
             with (
                 patch.object(ui.search, "JOURNAL_PATH", state),
@@ -298,6 +306,39 @@ class UiSearchTests(unittest.TestCase):
                     )
                     self.assertTrue(journal.exists(state, "tmdb:10", for_submission=True))
                 send.assert_not_called()
+
+    def test_key_rotation_requires_a_reverified_collection_for_ready_status(self):
+        state = Path(self.enterContext(TemporaryDirectory())).resolve() / "journal.sqlite"
+        self.enterContext(patch.object(ui.search, "JOURNAL_PATH", state))
+        self.enterContext(patch.object(ui, "preparation_phase", return_value="ready"))
+        journal.reserve(state, "tmdb:10", "original", 14)
+        journal.mark_dispatching(state, "tmdb:10", collection_scope="pair", records="[1, 1, 14, 14]")
+        journal.defer(state, "tmdb:10", held=True)
+        with closing(sqlite3.connect(":memory:")) as db:
+            ui.schema(db)
+            db.execute("INSERT INTO search_requests VALUES('tmdb:10','review',1,1,'original')")
+            ui.update_status(db, None, 500, {"movie": "new"})
+            self.assertEqual(db.execute("SELECT phase FROM search_requests").fetchone(), ("review",))
+            journal.complete(
+                state,
+                "tmdb:10",
+                "movie",
+                "primary.mkv",
+                "alternate.mkv",
+                pin="new",
+                binding=FIXTURE_BINDING,
+                reservation=journal.check_binding(state, "tmdb:10", "new", collection_scope="pair"),
+            )
+            for now, active, expected in [
+                (900, "new", "ready"),
+                (1000, "other", "previously-ready"),
+                (1100, "new", "ready"),
+            ]:
+                ui.update_status(db, None, now, {"movie": active})
+                self.assertEqual(
+                    db.execute("SELECT phase,binding_pin FROM search_requests").fetchone(), (expected, "new")
+                )
+            self.assertEqual(db.execute("SELECT original_pin FROM search_collection_history").fetchone(), ("original",))
 
     def test_ready_status_requires_the_imported_pair_generation(self):
         with TemporaryDirectory() as folder:
