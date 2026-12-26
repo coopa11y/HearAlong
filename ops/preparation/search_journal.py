@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 
 from imported_pairs import mount_identity
@@ -28,6 +28,23 @@ def connect(path):
     return sqlite3.connect(path, timeout=5)
 
 
+@contextmanager
+def submission_guard(path):
+    """Serialize the reserve-to-send boundary with recovery, even across CLI processes."""
+    # A separate, empty SQLite file lets a killed process release its lock without
+    # holding the journal or the request queue open across provider preflight.
+    with closing(connect(path.with_name(path.name + ".dispatch"))) as lock:
+        lock.execute("PRAGMA busy_timeout=0")
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            yield False
+            return
+        yield True
+
+
 def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS submitted (identity TEXT PRIMARY KEY, command_id INTEGER)")
     known = {row[1] for row in db.execute("PRAGMA table_info(submitted)")}
@@ -37,25 +54,61 @@ def schema(db):
         ("handoff", "TEXT NOT NULL DEFAULT 'pending'"),
         ("next_check", "INTEGER NOT NULL DEFAULT 0"),
         ("attempt_id", "TEXT"),
+        ("previous_attempt", "TEXT"),
+        ("previous_command", "INTEGER"),
     ):
         if name not in known:
             db.execute(f"ALTER TABLE submitted ADD COLUMN {name} {definition}")
     db.execute("CREATE INDEX IF NOT EXISTS reserved_attempts ON submitted(handoff) WHERE handoff='reserved'")
 
 
+@contextmanager
 def interrupted_reservations(path, after):
-    """Read the bounded gap between private reservation and shared accounting."""
+    """Reconcile a bounded batch; publish queue status before releasing the private hold."""
     if not path.is_file() or path.is_symlink():
-        return []
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        yield []
+        return
+    with submission_guard(path) as free, closing(connect(path)) as db, db:
+        if not free:
+            yield []
+            return
         db.execute("PRAGMA trusted_schema=OFF")
-        if not any(row[1] == "attempt_id" for row in db.execute("PRAGMA table_info(submitted)")):
-            return []
-        return db.execute(
-            """SELECT rowid, identity, binding_pin FROM submitted
-            WHERE handoff='reserved' AND attempt_id IS NOT NULL AND rowid>? ORDER BY rowid LIMIT 16""",
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        rows = db.execute(
+            """SELECT rowid, identity, binding_pin, command_id, attempt_id, previous_attempt FROM submitted
+            WHERE handoff='reserved' AND binding_pin IS NOT NULL AND rowid>?
+            AND ((command_id IS NULL AND previous_command IS NULL AND previous_attempt IS NULL)
+                 OR (command_id=previous_command AND command_id>0 AND previous_attempt IS NOT NULL
+                     AND attempt_id IS NOT NULL))
+            ORDER BY rowid LIMIT 16""",
             (after,),
         ).fetchall()
+        db.executemany(
+            """UPDATE submitted SET handoff=CASE WHEN command_id IS NULL THEN 'not-submitted' ELSE 'miss' END,
+               attempt_id=coalesce(previous_attempt, attempt_id), previous_attempt=NULL, previous_command=NULL
+               WHERE rowid=? AND handoff='reserved'""",
+            ((row[0],) for row in rows),
+        )
+        yield rows
+
+
+def release_cli_reservation(path, identity):
+    with submission_guard(path) as free:
+        if free and path.is_file():
+            with closing(connect(path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                schema(db)
+                result = db.execute(
+                    """UPDATE submitted SET handoff='not-submitted' WHERE identity=? AND handoff='reserved'
+                    AND command_id IS NULL AND attempt_id IS NULL AND previous_command IS NULL
+                    AND previous_attempt IS NULL AND binding_pin IS NOT NULL""",
+                    (identity,),
+                )
+                if result.rowcount:
+                    return
+        raise SearchHeld("Cannot prove an interrupted, unsent search. Check Arr activity; do not resubmit.")
 
 
 def reserve(path, identity, pin, record, *, retry_command=None, attempt_id=None):
@@ -70,7 +123,8 @@ def reserve(path, identity, pin, record, *, retry_command=None, attempt_id=None)
             # like a first, never-sent search to a manual submitter or another worker.
             row = db.execute(
                 """
-                UPDATE submitted SET handoff='reserved', attempt_id=?
+                UPDATE submitted SET handoff='reserved', previous_command=command_id, previous_attempt=attempt_id,
+                    attempt_id=?
                 WHERE identity=? AND handoff='miss' AND command_id=? AND binding_pin=? AND arr_record=?
             """,
                 (attempt_id, identity, retry_command, pin, record),
@@ -114,7 +168,8 @@ def mark_dispatching(path, identity, *, retry_command=None):
     with closing(connect(path)) as db, db:
         db.execute("PRAGMA synchronous = FULL")
         row = db.execute(
-            "UPDATE submitted SET handoff='pending', command_id=NULL, next_check=0 "
+            "UPDATE submitted SET handoff='pending', command_id=NULL, next_check=0, "
+            "previous_command=NULL, previous_attempt=NULL "
             "WHERE identity=? AND handoff='reserved' AND command_id IS ?",
             (identity, retry_command),
         )
@@ -224,7 +279,8 @@ def cancel_unsent(path, identity, *, retry_command=None):
         db.execute("PRAGMA synchronous = FULL")
         rollback = "not-submitted" if retry_command is None else "miss"
         row = db.execute(
-            "UPDATE submitted SET handoff=? WHERE identity=? AND handoff='reserved' AND command_id IS ?",
+            """UPDATE submitted SET handoff=?, attempt_id=coalesce(previous_attempt,attempt_id),
+               previous_command=NULL, previous_attempt=NULL WHERE identity=? AND handoff='reserved' AND command_id IS ?""",
             (rollback, identity, retry_command),
         )
         return row.rowcount == 1

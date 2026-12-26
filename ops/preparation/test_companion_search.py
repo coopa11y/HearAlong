@@ -18,6 +18,20 @@ def companion_binding(endpoint):
 
 
 class CompanionSearchTests(unittest.TestCase):
+    def test_cli_release_refuses_a_live_or_potentially_sent_search(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "search.sqlite"
+        journal = search.journal
+        with journal.submission_guard(path):
+            journal.reserve(path, "tmdb:1", "pin", 1)
+            with self.assertRaises(journal.SearchHeld):
+                journal.release_cli_reservation(path, "tmdb:1")
+        journal.release_cli_reservation(path, "tmdb:1")
+        journal.reserve(path, "tmdb:1", "pin", 1)
+        journal.mark_dispatching(path, "tmdb:1")
+        with self.assertRaises(journal.SearchHeld):
+            journal.release_cli_reservation(path, "tmdb:1")
+        self.assertTrue(journal.exists(path, "tmdb:1", for_submission=True))
+
     def test_disabled_search_never_reads_bindings_or_opens_network(self):
         with (
             patch.object(search, "companion_search_enabled", return_value=False),
