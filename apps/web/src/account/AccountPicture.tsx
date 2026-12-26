@@ -62,7 +62,11 @@ export function AccountPicture({
   }
 
   return (
-    <form className="account-picture" onSubmit={event => void save(event)}>
+    <form
+      className="account-picture"
+      data-settings-draft={busy ? "saving" : selected ? "dirty" : undefined}
+      onSubmit={event => void save(event)}
+    >
       <p>
         {version
           ? "Your profile picture replaces the default icon in the header."

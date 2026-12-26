@@ -26,7 +26,7 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
   const previousSetup = useRef(setupRequired);
   const edits = useDraftGuard();
   const { guard } = edits;
-  const leaving = route.view === "settings" && canRestoreFocus && !setupRequired;
+  const leaving = (route.view === "settings" || route.view === "account") && canRestoreFocus && !setupRequired;
   const confirmingBack = useRef(false);
 
   useEffect(() => {
@@ -39,7 +39,7 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
       const next = readRoute(new URL(window.location.href));
       if (
         leaving &&
-        next.view !== "settings" &&
+        next.view !== route.view &&
         !confirmingBack.current &&
         document.querySelector(".settings-page [data-settings-draft]")
       ) {
@@ -90,7 +90,7 @@ export function useSettingsNavigation(canRestoreFocus: boolean, setupRequired = 
 
   function navigate(next: Route, method: "pushState" | "replaceState" = "pushState", owned = false) {
     if (method === "pushState" && sameRoute(next, route)) return;
-    if (leaving && next.view !== "settings") {
+    if (leaving && next.view !== route.view) {
       guard(document.querySelector(".settings-page"), () => commitNavigation(next, method, owned));
     } else commitNavigation(next, method, owned);
   }

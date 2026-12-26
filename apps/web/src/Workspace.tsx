@@ -164,7 +164,7 @@ export function Workspace(props: WorkspaceProps) {
               : null
           }
         >
-          {view === "settings" ? <DraftPrompt {...edits} /> : null}
+          {view === "settings" || view === "account" ? <DraftPrompt {...edits} /> : null}
           {ready ? (
             <App
               key={`${accountId ?? "setup"}:${serverId}`}
