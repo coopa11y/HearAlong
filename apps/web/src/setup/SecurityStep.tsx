@@ -113,8 +113,10 @@ export function SecurityStep({
 
   if (locked) return <UnlockSettings code={code} setCode={setCode} busy={busy} error={error} unlock={unlock} />;
 
+  const dirty = ownerName !== initialOwnerName || Boolean(password || currentPassword || confirmation);
   return (
     <form
+      data-settings-draft={busy ? "saving" : dirty ? "dirty" : undefined}
       onSubmit={save}
       onChange={() => {
         setSaved(false);
