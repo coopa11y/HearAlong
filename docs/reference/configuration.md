@@ -171,3 +171,7 @@ The optional `arr-automation` profile is read-only by default. See [Sonarr and R
 ## Persistent files
 
 `/config` contains the authoritative `setup-state.json` (mode 0600), the setup-initialized marker, the account database, and the rebuildable library catalog. Keep this directory private and include it in your [backups](../administration.md#back-up).
+
+Settings and credentials share one generation in `setup-state.json`. On Linux, HearAlong syncs the new file, atomically replaces the old one, then syncs the containing directory before confirming the save. This depends on storage that honors these operations. A restart loads a complete generation or stops for offline recovery if the pair is inconsistent.
+
+If a save reports uncertain durability, the new file may already be visible. HearAlong blocks further setup edits to avoid overwriting it. Check the configuration volume for storage errors, restart the app and review the saved settings before retrying.
