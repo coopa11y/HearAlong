@@ -50,6 +50,7 @@ class SchedulerTests(unittest.TestCase):
         self.space = self.enterContext(patch.object(scheduler, "available", return_value=True))
         self.enterContext(patch("schedule_dispatch.available", self.space))
         self.calls = []
+        self.real_submit = ui.search.submit
         self.submit = self.enterContext(patch.object(ui.search, "submit", side_effect=self.send))
         self.db = sqlite3.connect(self.path / "requests.sqlite")
         self.addCleanup(lambda: self.db.close())
@@ -408,6 +409,45 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(journal.exists(ui.search.JOURNAL_PATH, "tmdb:1", for_submission=True))
         self.assertEqual(self.step(NOW + 8 * DAY)["cooldown"], 1)
         self.assertEqual(self.calls, ["tmdb:1"])
+
+    def test_plugin_disabled_after_retry_admission_keeps_the_miss_and_charged_cooldown(self):
+        self.step()
+        self.step(NOW + 60)
+        first = self.db.execute("SELECT command,attempt_id FROM schedule_attempts").fetchone()
+        primary = {"id": 12, "monitored": True, "hasFile": True}
+        companion = {"id": 27, "monitored": True, "hasFile": False, "qualityProfileId": 7}
+        titles = ("primary_radarr", "ad_radarr", (primary, primary), (companion, companion))
+
+        def enabled():
+            return not self.db.execute("SELECT 1 FROM schedule_attempts WHERE attempts=2").fetchone()
+
+        self.submit.side_effect = self.real_submit
+        with (
+            patch.object(ui.search, "companion_search_enabled", side_effect=enabled),
+            patch.object(ui.search, "read_manifest_bindings", return_value={"ad_radarr": ()}),
+            patch.object(journal, "binding_pin", return_value=PINS["movie"]),
+            patch.object(ui.search, "bound_titles", return_value=titles),
+            patch.object(ui.search, "remote_call", return_value={"id": 7, "upgradeAllowed": False}),
+            patch.object(ui.search, "_search_request"),
+            patch.object(ui.search, "_json_response") as post,
+        ):
+            self.step(NOW + 7 * DAY)
+            post.assert_not_called()
+        self.restart()
+        ui.record_interruptions(self.db, NOW + 7 * DAY + 60)
+        ui.update_status(self.db, None, NOW + 7 * DAY + 60, PINS)
+        self.assertEqual(self.db.execute("SELECT phase FROM search_requests").fetchone(), ("no-match",))
+        self.assertEqual(
+            self.db.execute("SELECT command,attempt_id,missed,attempts FROM schedule_attempts").fetchone(),
+            (*first, 1, 2),
+        )
+        self.assertEqual(ui.meta(self.db, "scheduleUsed"), 1)
+        self.assertTrue(journal.exists(ui.search.JOURNAL_PATH, "tmdb:1", for_submission=True))
+        self.submit.side_effect = self.send
+        self.assertEqual(self.step(NOW + 8 * DAY)["cooldown"], 1)
+        self.assertEqual(self.calls, ["tmdb:1"])
+        self.step(NOW + 14 * DAY)
+        self.assertEqual(self.calls, ["tmdb:1", "tmdb:1"])
 
     def test_bad_preflight_does_not_starve_next_item(self):
         self.add("tmdb:2")
