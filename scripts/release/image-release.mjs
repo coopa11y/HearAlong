@@ -5,6 +5,7 @@ const versionLabel = "org.opencontainers.image.version";
 const revisionLabel = "org.opencontainers.image.revision";
 const sourceLabel = "org.opencontainers.image.source";
 const buildLabel = "io.hearalong.build";
+const releasesWithoutBuildLabel = new Set(["1.0.0", "1.1.0"]);
 const releaseVersion = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 const commit = /^[a-f0-9]{40}$/;
 
@@ -16,8 +17,6 @@ export function isRelease(version, revision) {
 
 export function requireMatchingRelease(images, expected = {}) {
   if (!images.length) throw new Error("No HearAlong images to verify.");
-  // Releases through 1.1 have no build label. Accept an entirely legacy set
-  // against its original manifest, never a mixture of old and new labels.
   const build = expected.build ?? images[0].labels?.[buildLabel];
   const matched = {
     version: expected.version ?? images[0].labels?.[versionLabel],
@@ -38,6 +37,12 @@ export function requireMatchingRelease(images, expected = {}) {
     }
     if (labels?.[buildLabel] !== build) {
       throw new Error(`${image} belongs to a different build. Pull the exact images from one image-pins.json.`);
+    }
+    // Only the original tagged releases predate the build label. Never infer
+    // that a newer set is safe just because every image omits the same label.
+    if (build === undefined && releasesWithoutBuildLabel.has(matched.version)) continue;
+    if (typeof build !== "string" || !build.trim()) {
+      throw new Error(`${image} is missing its ${buildLabel} label. Pull the exact images from one image-pins.json.`);
     }
   }
   return matched;
