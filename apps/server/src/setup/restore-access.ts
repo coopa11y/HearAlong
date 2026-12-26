@@ -4,7 +4,8 @@ import { lstat, unlink } from "node:fs/promises";
 import { AccountStore, OWNER_ID } from "./accounts.js";
 import { acquireConfigLease } from "./config-lease.js";
 import { hashAccountPassword, verifyAccountPassword } from "./crypto.js";
-import { pendingRestore, restoreMarkerPath, syncRestoreDirectory } from "./restore-guard.js";
+import { pendingRestore, restoreMarkerPath } from "./restore-guard.js";
+import { syncDirectory } from "./state-files.js";
 import { readSetupPair, SetupStore } from "./store.js";
 
 async function requirePrivateFile(filename: string) {
@@ -71,9 +72,9 @@ export async function finishRestore(root: string, password: string) {
     }
     // Commit both stores before removing the startup guard. A crash before this
     // point leaves the copy offline; repeating the cleanup cannot grant access.
-    await syncRestoreDirectory(root);
+    await syncDirectory(root);
     await unlink(restoreMarkerPath(root));
-    await syncRestoreDirectory(root);
+    await syncDirectory(root);
   } finally {
     release();
   }

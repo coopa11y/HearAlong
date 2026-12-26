@@ -2,6 +2,18 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { access, link, mkdir, open, rename, rm } from "node:fs/promises";
 
+export class PublicationSyncError extends Error {}
+
+export async function syncDirectory(root: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const directory = await open(root, "r");
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
 export async function exists(filename: string): Promise<boolean> {
   try {
     await access(filename);
@@ -37,5 +49,15 @@ export async function atomicText(
     else await rename(temporary, filename);
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
+  }
+  // The file is already visible. Persist the rename or link (and temporary
+  // name removal) before acknowledging it, without attempting a rollback.
+  try {
+    await syncDirectory(path.dirname(filename));
+  } catch (cause) {
+    throw new PublicationSyncError(
+      "The file was published but its durability is uncertain. Check storage and restart before editing again.",
+      { cause },
+    );
   }
 }

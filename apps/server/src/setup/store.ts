@@ -6,7 +6,7 @@ import { applyPersistentRuntime } from "../config.js";
 import { companionPathsOverride, primaryPathsOverride } from "../path-overrides.js";
 import { preparationPolicy } from "../preparation-roots.js";
 import { configuredSetupCode, hashAccountPassword, normalizeSetupCode, setupCode } from "./crypto.js";
-import { atomicText, atomicWrite, exists } from "./state-files.js";
+import { atomicText, atomicWrite, exists, PublicationSyncError } from "./state-files.js";
 import { configLeaseFiles } from "./config-lease.js";
 import { missingManagedWorkerTarget, pluginApproved } from "./plugin-policy.js";
 import {
@@ -79,6 +79,7 @@ export class SetupStore {
   configuration = emptyConfiguration();
   secrets = emptySecrets();
   private saveChain = Promise.resolve();
+  private publicationFailure?: PublicationSyncError;
   revision = 0;
   private policyChain = Promise.resolve();
   private policyRequest = 0;
@@ -151,6 +152,9 @@ export class SetupStore {
 
   async update(change: (draft: SetupPair) => void, guard = () => {}): Promise<void> {
     const next = this.saveChain.then(async () => {
+      // A published but unconfirmed generation must not be overwritten by
+      // another edit based on the previous in-memory configuration.
+      if (this.publicationFailure) throw this.publicationFailure;
       guard();
       const generation = randomUUID();
       const candidate = {
@@ -163,7 +167,9 @@ export class SetupStore {
       this.secrets = candidate.secrets;
       this.revision++;
     });
-    this.saveChain = next.catch(() => undefined);
+    this.saveChain = next.catch(error => {
+      if (error instanceof PublicationSyncError) this.publicationFailure = error;
+    });
     return next;
   }
 
