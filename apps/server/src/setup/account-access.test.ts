@@ -219,7 +219,7 @@ describe("account access", () => {
       payload: { sessionId: "same", itemId: "same" },
     });
     expect(response.statusCode).toBe(409);
-    expect(fixture.db.history(fixture.listener.id)).toEqual([]);
+    expect(fixture.db.history.list(fixture.listener.id)).toEqual([]);
   });
 
   it("uses account-scoped playback when validating history writes", async () => {
@@ -235,7 +235,7 @@ describe("account access", () => {
       "other-session",
       expect.objectContaining({ id: fixture.listener.id, embyUserId: "emby-one" }),
     );
-    expect(fixture.db.history(fixture.listener.id)).toEqual([]);
+    expect(fixture.db.history.list(fixture.listener.id)).toEqual([]);
     expect(sessionAllowedFor(fixture.listener, { Id: "other", UserId: "emby-two", DeviceId: "shared" })).toBe(false);
     expect(sessionAllowedFor(fixture.listener, { Id: "mine", UserId: "emby-one", DeviceId: "another-tv" })).toBe(true);
     expect(

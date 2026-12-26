@@ -45,11 +45,6 @@ export function initializeAccountSchema(db: DatabaseSync): void {
       account_id TEXT NOT NULL, source TEXT NOT NULL, user_id TEXT, device_id TEXT, plex_profile TEXT,
       PRIMARY KEY(account_id, source)
     );
-    CREATE TABLE IF NOT EXISTS listening_history (
-      account_id TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT, listened_at INTEGER NOT NULL,
-      PRIMARY KEY(account_id, item_id)
-    );
-    CREATE INDEX IF NOT EXISTS listening_history_recent ON listening_history(account_id, listened_at DESC, item_id);
     CREATE TABLE IF NOT EXISTS security_events (
       id INTEGER PRIMARY KEY, time INTEGER NOT NULL, actor TEXT, target TEXT,
       action TEXT NOT NULL, correlation TEXT NOT NULL, status INTEGER NOT NULL, server_id TEXT, revision TEXT

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { AccountRole, ListeningHistoryEntry, ManagedAccount, PlaybackPreferences } from "@hearalong/shared";
+import type { AccountRole, ManagedAccount, PlaybackPreferences } from "@hearalong/shared";
 import type { SecretDigest } from "./crypto.js";
 import { openPrivateDatabase } from "../private-database.js";
 import { AuthThrottle } from "./auth-throttle.js";
@@ -9,6 +9,7 @@ import { type AccountRow, initializeAccountSchema, toAccount } from "./account-s
 import { AccountSecurityLog } from "./account-security-log.js";
 import { NotificationStore } from "./notification-store.js";
 import { AccountAvatars } from "./account-avatar.js";
+import { AccountHistory } from "./account-history.js";
 import { AccountPlaybackStore, defaultPreferences } from "./account-playback-store.js";
 import type { PlexProfile } from "../plex-profile.js";
 import { sealPlexProfile } from "./plex-profile-cipher.js";
@@ -21,7 +22,6 @@ export const RESET_ID = "password-reset";
 export const normalizeUsername = (value: string): string => value.trim().normalize("NFKC").toLowerCase();
 
 const sha = (token: string): string => createHash("sha256").update(token).digest("hex");
-const historyLimit = 100;
 export type ListenerGrant = Pick<ManagedAccount, "embyUserId" | "embyDeviceId" | "grantSource"> & {
   plex?: PlexProfile;
 };
@@ -31,6 +31,7 @@ export class AccountStore {
   readonly throttle: AuthThrottle;
   readonly notifications: NotificationStore;
   readonly avatars: AccountAvatars;
+  readonly history: AccountHistory;
   private readonly playback: AccountPlaybackStore;
   private readonly securityLog: AccountSecurityLog;
 
@@ -42,6 +43,7 @@ export class AccountStore {
     this.throttle = new AuthThrottle(this.db);
     this.notifications = new NotificationStore(this.db);
     this.avatars = new AccountAvatars(this.db);
+    this.history = new AccountHistory(this.db);
     initializeAccountSchema(this.db);
     this.securityLog = new AccountSecurityLog(this.db);
     this.playback = new AccountPlaybackStore(this.db, OWNER_ID);
@@ -236,36 +238,6 @@ export class AccountStore {
     this.db
       .prepare("DELETE FROM account_sessions WHERE account_id IN (?, ?) OR account_id LIKE ? OR account_id LIKE ?")
       .run(OWNER_ID, CLAIM_ID, `${OWNER_ID}:%`, `${CLAIM_ID}:%`);
-  }
-
-  record(id: string, entry: Omit<ListeningHistoryEntry, "listenedAt">): void {
-    this.db
-      .prepare(
-        `INSERT INTO listening_history VALUES(?, ?, ?, ?, ?)
-      ON CONFLICT(account_id, item_id) DO UPDATE SET title=excluded.title, subtitle=excluded.subtitle, listened_at=excluded.listened_at`,
-      )
-      .run(id, entry.itemId, entry.title.slice(0, 300), entry.subtitle?.slice(0, 300) ?? null, Date.now());
-    this.db
-      .prepare(
-        `DELETE FROM listening_history WHERE account_id=? AND item_id NOT IN (
-      SELECT item_id FROM listening_history WHERE account_id=? ORDER BY listened_at DESC, item_id LIMIT ?
-    )`,
-      )
-      .run(id, id, historyLimit);
-  }
-
-  history(id: string): ListeningHistoryEntry[] {
-    const rows = this.db
-      .prepare(
-        `SELECT item_id AS itemId, title, subtitle, listened_at AS time
-      FROM listening_history WHERE account_id = ? ORDER BY listened_at DESC, item_id LIMIT ?`,
-      )
-      .all(id, historyLimit) as unknown as Array<Omit<ListeningHistoryEntry, "listenedAt"> & { time: number }>;
-    return rows.map(({ time, ...entry }) => ({ ...entry, listenedAt: new Date(time).toISOString() }));
-  }
-
-  clearHistory(id: string): void {
-    this.db.prepare("DELETE FROM listening_history WHERE account_id = ?").run(id);
   }
 
   private byId(id: string): AccountRow | undefined {

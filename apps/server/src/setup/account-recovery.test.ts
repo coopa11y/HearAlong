@@ -87,8 +87,8 @@ describe("account recovery", () => {
   });
 
   it("isolates personal preferences and history even if a request sends another account ID", async () => {
-    fixture.db.record(OWNER_ID, { itemId: "private", title: "Owner history", subtitle: null });
-    fixture.db.record(fixture.listener.id, { itemId: "listener", title: "Listener history", subtitle: null });
+    fixture.db.history.record(OWNER_ID, { itemId: "private", title: "Owner history", subtitle: null });
+    fixture.db.history.record(fixture.listener.id, { itemId: "listener", title: "Listener history", subtitle: null });
     const prefs = await fixture.app.inject({
       method: "POST",
       url: "/api/preferences/playback",
@@ -116,8 +116,8 @@ describe("account recovery", () => {
         })
       ).statusCode,
     ).toBe(204);
-    expect(fixture.db.history(OWNER_ID)).toHaveLength(1);
-    expect(fixture.db.history(fixture.listener.id)).toEqual([]);
+    expect(fixture.db.history.list(OWNER_ID)).toHaveLength(1);
+    expect(fixture.db.history.list(fixture.listener.id)).toEqual([]);
   });
 
   it("blocks cross-origin writes and revokes sessions on disable, reset, and logout", async () => {
