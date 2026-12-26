@@ -101,7 +101,7 @@ function reconcileInterruptedScan(db: DatabaseSync): void {
       "INSERT OR REPLACE INTO library_meta SELECT 'lastFailureSource', value FROM library_meta WHERE key='scanningSource'",
     );
     db.exec(
-      "UPDATE library_items SET companion_status = 'error' WHERE companion_status = 'scanning'; DELETE FROM library_meta WHERE key='availabilityRevision'; COMMIT",
+      "UPDATE library_items SET companion_status = 'error' WHERE companion_status = 'scanning'; DELETE FROM library_meta WHERE key IN ('availabilityRevision','lastFailureLimit'); COMMIT",
     );
   } catch (error) {
     db.exec("ROLLBACK");

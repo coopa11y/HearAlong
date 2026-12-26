@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { LibraryScanStatus } from "@hearalong/shared";
 import { libraryApi } from "../api/libraryApi.js";
 
+export function refreshAdvice(status: LibraryScanStatus) {
+  if (status.failureLimit === "items") return "Reduce the library to 100,000 items or fewer, then refresh.";
+  if (status.failureLimit === "bytes") return "Reduce the library metadata to 96 MiB or less, then refresh.";
+  return "Try again.";
+}
+
 function waitForPoll(milliseconds: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise(resolve => {
@@ -52,7 +58,7 @@ export function useLibraryRefresh(server?: string, name?: string) {
         if (!status.scanning) {
           setMessage(
             status.lastFailureAt
-              ? `Library refresh failed${target}. Try again.`
+              ? `Library refresh failed${target}. ${refreshAdvice(status)}`
               : status.lastScanAt
                 ? `Library refresh completed${target}.`
                 : "Library refresh stopped without a recorded result.",

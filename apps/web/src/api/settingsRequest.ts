@@ -34,7 +34,9 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set("Content-Type", "application/json");
   const writing = Boolean(init?.method && init.method !== "GET");
-  const timeout = AbortSignal.timeout(writing ? 30_000 : 15_000);
+  // Large linked libraries can require a full 60-second provider enumeration plus identity checks.
+  const libraryRead = !writing && url.split("?")[0] === "/api/library";
+  const timeout = AbortSignal.timeout(writing ? 30_000 : libraryRead ? 90_000 : 15_000);
   const signal = init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
   try {
     const response = await hearAlongFetch(url, { ...init, headers, signal, cache: "no-store" });

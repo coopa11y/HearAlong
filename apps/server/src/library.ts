@@ -1,3 +1,4 @@
+import { LibraryLimitError } from "./library-pages.js";
 import { publishImport } from "./library-publication.js";
 import { enrichCatalog } from "./library-enrichment.js";
 import path from "node:path";
@@ -130,7 +131,12 @@ export class LibraryCatalog {
     const failedSource = this.meta("lastFailureSource");
     const current = this.isFromSource(source);
     const relevant = failedSource ? failedSource === source : current;
-    return { ...this.freshness(current), lastFailureAt: relevant ? this.meta("lastFailureAt") : null };
+    const limit = relevant ? this.meta("lastFailureLimit") : null;
+    return {
+      ...this.freshness(current),
+      lastFailureAt: relevant ? this.meta("lastFailureAt") : null,
+      ...(limit === "items" || limit === "bytes" ? { failureLimit: limit } : {}),
+    };
   }
 
   shutdown(): Promise<void> {
@@ -211,11 +217,15 @@ export class LibraryCatalog {
       if (stop()) return;
       if (full) this.setMeta("lastVerifiedAt", new Date().toISOString());
       this.setMeta("availabilityRevision", revision);
-      this.database.exec("DELETE FROM library_meta WHERE key IN ('lastFailureAt', 'lastFailureSource')");
+      this.database.exec(
+        "DELETE FROM library_meta WHERE key IN ('lastFailureAt', 'lastFailureSource', 'lastFailureLimit')",
+      );
     } catch (error) {
       this.database
-        .prepare("INSERT OR REPLACE INTO library_meta VALUES ('lastFailureAt', ?), ('lastFailureSource', ?)")
-        .run(new Date().toISOString(), connection.source);
+        .prepare(
+          "INSERT OR REPLACE INTO library_meta VALUES ('lastFailureAt', ?), ('lastFailureSource', ?), ('lastFailureLimit', ?)",
+        )
+        .run(new Date().toISOString(), connection.source, error instanceof LibraryLimitError ? error.limit : "");
       throw error;
     } finally {
       this.database.exec("DELETE FROM library_stage");

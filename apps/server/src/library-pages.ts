@@ -3,6 +3,12 @@ import { ProviderHttpError, ProviderResponseTooLarge } from "./emby-connection.j
 const maxItems = 100_000;
 const maxBytes = 96 * 1024 * 1024;
 
+export class LibraryLimitError extends Error {
+  constructor(readonly limit: "items" | "bytes") {
+    super(limit === "items" ? "Library exceeds 100,000 items." : "Library metadata exceeds 96 MiB.");
+  }
+}
+
 /** A single refresh budget covers every section of the same library. */
 export function libraryBudget() {
   return { signal: AbortSignal.timeout(60_000), count: 0, bytes: 0 };
@@ -43,17 +49,15 @@ export async function readLibraryPages<Row>({ budget, limit, read, accept }: Pag
       throw new Error("Media server returned an invalid library page. Check paging support and retry the refresh.");
     }
     const end = offset + rows.length;
-    if (
-      (offset > 0 && total !== expected) ||
-      (total !== undefined && (!Number.isSafeInteger(total) || total < end || total > maxItems))
-    ) {
+    if (total !== undefined && total > maxItems) throw new LibraryLimitError("items");
+    if ((offset > 0 && total !== expected) || (total !== undefined && (!Number.isSafeInteger(total) || total < end))) {
       throw new Error("Media library returned an inconsistent or unsupported item count. Retry the refresh.");
     }
     expected = total;
     budget.count += rows.length;
     budget.bytes += Buffer.byteLength(JSON.stringify(rows));
-    if (budget.count > maxItems || budget.bytes > maxBytes)
-      throw new Error("Media library exceeds its refresh budget.");
+    if (budget.count > maxItems) throw new LibraryLimitError("items");
+    if (budget.bytes > maxBytes) throw new LibraryLimitError("bytes");
     accept(rows);
     budget.signal.throwIfAborted();
     // A short page can be a provider-imposed cap, not the end of the catalog.
