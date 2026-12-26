@@ -222,7 +222,7 @@ class UiSearchTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT phase FROM search_requests").fetchone(), ("unsent",))
                 self.assertEqual(ui.meta(db, "lastDispatch"), 0)
 
-    def test_interruption_before_schedule_admission_records_hold_without_charging(self):
+    def test_interruption_before_schedule_admission_needs_manual_confirmation_without_charging(self):
         with TemporaryDirectory() as folder, closing(sqlite3.connect(":memory:")) as db:
             state = Path(folder).resolve() / "journal.sqlite"
             ui.schema(db)
@@ -232,10 +232,44 @@ class UiSearchTests(unittest.TestCase):
                 ui.record_interruptions(db, 2000)
                 self.assertIsNone(ui.claim(db, 2001, {"movie": "pin"}))
             self.assertEqual(
-                db.execute("SELECT identity,phase FROM search_requests").fetchall(), [("tmdb:10", "review")]
+                db.execute("SELECT identity,phase FROM search_requests").fetchall(), [("tmdb:10", "unsent")]
             )
             self.assertEqual(ui.meta(db, "scheduleUsed"), 0)
-            self.assertTrue(journal.exists(state, "tmdb:10", for_submission=True))
+            self.assertFalse(journal.exists(state, "tmdb:10", for_submission=True))
+
+    def test_manual_live_submission_is_protected_and_recovery_survives_a_failed_queue_write(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        queue, state = root / "queue.sqlite", root / "journal.sqlite"
+        self.enterContext(patch.object(ui.search, "JOURNAL_PATH", state))
+        with closing(sqlite3.connect(queue)) as db, db:
+            ui.schema(db)
+            with journal.submission_guard(state) as free:
+                self.assertTrue(free)
+                for number in range(1, 4):
+                    identity = f"tmdb:{number}"
+                    db.execute("INSERT INTO search_requests VALUES (?, 'dispatching', 1, 1, 'pin')", (identity,))
+                    journal.reserve(state, identity, "pin", number)
+                journal.mark_dispatching(state, "tmdb:2")
+                journal.mark_dispatching(state, "tmdb:3")
+                journal.acknowledge(state, "tmdb:3", 27)
+                ui.record_interruptions(db, 1000)
+                self.assertTrue(journal.exists(state, "tmdb:1", for_submission=True))
+            db.execute("""CREATE TEMP TRIGGER offline BEFORE UPDATE OF phase ON search_requests
+                          BEGIN SELECT RAISE(ABORT, 'queue offline'); END""")
+            with self.assertRaises(sqlite3.IntegrityError):
+                ui.record_interruptions(db, 1100)
+            self.assertTrue(journal.exists(state, "tmdb:1", for_submission=True))
+        with closing(sqlite3.connect(queue)) as db:
+            ui.record_interruptions(db, 1200)
+            ui.update_status(db, None, 1200)
+            self.assertIsNone(ui.claim(db, 1201, {"movie": "pin"}))
+            self.assertEqual(
+                db.execute("SELECT phase FROM search_requests ORDER BY identity").fetchall(),
+                [("unsent",), ("delivery-unknown",), ("waiting-import",)],
+            )
+            self.assertFalse(journal.exists(state, "tmdb:1", for_submission=True))
+            for identity in ("tmdb:2", "tmdb:3"):
+                self.assertTrue(journal.exists(state, identity, for_submission=True))
 
     def test_completed_search_becomes_history_on_replacement_or_new_binding(self):
         with TemporaryDirectory() as folder, closing(sqlite3.connect(":memory:")) as db:

@@ -205,20 +205,25 @@ def submit(
         role, target = verify_target(bindings, kind, external_id, season, episode)
     except (OSError, RuntimeError, ValueError) as error:
         raise NotSubmitted(str(error)) from error
-    journal.reserve(state_path, identity, pin, target, retry_command=retry_command, attempt_id=attempt_id)
-    try:
-        current = read_manifest_bindings(manifest)
-        if journal.binding_pin(current, roles) != pin:
-            raise journal.SearchHeld("The Arr binding changed before search; nothing was submitted.")
-        request = _search_request(role, current[role], target)
-        if authorize is not None and (authorize() is not True or not companion_search_enabled()):
-            raise NotSubmitted("The schedule no longer authorizes this search.")
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-        if journal.cancel_unsent(state_path, identity, retry_command=retry_command):
-            raise NotSubmitted(str(error)) from error
-        raise
-    # Commit before entering the transport. No error past this boundary proves non-delivery.
-    journal.mark_dispatching(state_path, identity, retry_command=retry_command)
+    with journal.submission_guard(state_path) as free:
+        if not free:
+            if retry_command is None:
+                raise NotSubmitted("Another submission or recovery is in progress. No command was sent.")
+            raise journal.SearchHeld("Another submission or recovery is in progress. No command was sent.")
+        journal.reserve(state_path, identity, pin, target, retry_command=retry_command, attempt_id=attempt_id)
+        try:
+            current = read_manifest_bindings(manifest)
+            if journal.binding_pin(current, roles) != pin:
+                raise journal.SearchHeld("The Arr binding changed before search; nothing was submitted.")
+            request = _search_request(role, current[role], target)
+            if authorize is not None and (authorize() is not True or not companion_search_enabled()):
+                raise NotSubmitted("The schedule no longer authorizes this search.")
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            if journal.cancel_unsent(state_path, identity, retry_command=retry_command):
+                raise NotSubmitted(str(error)) from error
+            raise
+        # Commit before entering the transport. No error past this boundary proves non-delivery.
+        journal.mark_dispatching(state_path, identity, retry_command=retry_command)
     outcome = _json_response(request, role, "command", 10)
     command_id = positive_id(outcome) if isinstance(outcome, dict) else None
     if not command_id or command_id == retry_command:
@@ -327,8 +332,12 @@ def main():
     parser.add_argument("external_id", type=int)
     parser.add_argument("--season", type=int)
     parser.add_argument("--episode", type=int)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--collect", action="store_true", help="Publish the imported pair for preparation; never submit another search."
+    )
+    mode.add_argument(
+        "--release-unsent", action="store_true", help="Release only a stopped, never-dispatched CLI search."
     )
     parser.add_argument(
         "--wait-for-import",
@@ -342,6 +351,13 @@ def main():
         raise RuntimeError("Companion searches are disabled in this deployment.")
     if not 0 <= args.wait_for_import <= 900:
         parser.error("--wait-for-import must be between 0 and 900 seconds")
+    if args.release_unsent:
+        if args.wait_for_import or os.environ.get("HEARALONG_UI_COMPANION_SEARCH") == "1":
+            parser.error("Use only for command-line-only searches. The browser queue recovers automatically.")
+        identity = search_identity(args.kind, args.external_id, args.season, args.episode)
+        journal.release_cli_reservation(JOURNAL_PATH, identity)
+        print(json.dumps({"identity": identity, "releasedUnsent": True}), flush=True)
+        return
     parameters = (load_manifest(MANIFEST_PATH), JOURNAL_PATH, args.kind, args.external_id, args.season, args.episode)
     if not args.collect:
         print(json.dumps(submit(*parameters)), flush=True)

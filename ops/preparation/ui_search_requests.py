@@ -201,16 +201,32 @@ def journal_phase(identity, pin, read_receipt):
 def record_interruptions(db, now):
     if now - meta(db, "lastReservationCheck") < 60:
         return
-    rows = interrupted_reservations(search.JOURNAL_PATH, meta(db, "reservationCursor"))
-    with db:
+    with interrupted_reservations(search.JOURNAL_PATH, meta(db, "reservationCursor")) as rows, db:
         mark(db, "lastReservationCheck", now)
         mark(db, "reservationCursor", rows[-1][0] if len(rows) == 16 else 0)
-        db.executemany(
-            """INSERT INTO search_requests VALUES(?, 'review', ?, ?, ?)
-            ON CONFLICT(identity) DO UPDATE SET phase='review',updated=excluded.updated
-            WHERE search_requests.phase='no-match' AND search_requests.binding_pin=excluded.binding_pin""",
-            ((identity, now, now, pin) for _, identity, pin in rows),
-        )
+        for _, identity, pin, command, attempt, previous in rows:
+            if command is None:
+                # Never put a stopped search back in the queue without fresh confirmation.
+                db.execute(
+                    """INSERT INTO search_requests VALUES(?, 'unsent', ?, ?, ?)
+                    ON CONFLICT(identity) DO UPDATE SET phase='unsent',updated=excluded.updated
+                    WHERE phase IN ('dispatching', 'review') AND binding_pin=excluded.binding_pin""",
+                    (identity, now, now, pin),
+                )
+            else:
+                # A retry may have replaced the original attempt in the queue. Keep
+                # any charged budget and cooldown, but restore the confirmed miss.
+                restored = db.execute(
+                    """UPDATE schedule_attempts SET command=?,attempt_id=?,missed=1
+                    WHERE identity=? AND pin=? AND command IS NULL AND attempt_id=?""",
+                    (command, previous, identity, pin, attempt),
+                )
+                if restored.rowcount:
+                    db.execute(
+                        """UPDATE search_requests SET phase='no-match',updated=?
+                        WHERE identity=? AND binding_pin=? AND phase IN ('dispatching','review')""",
+                        (now, identity, pin),
+                    )
 
 
 def recover_acknowledgement(db, identity, pin, created):

@@ -125,6 +125,12 @@ If a manual search is unavailable, check **Search requests**. Another request ma
 
 After a late import or repair, leave the request in **Needs review**. The controller rechecks up to four review items per status pass, at least five minutes apart for each item. It can recognize verified prepared audio without resending the search.
 
+### Interrupted before a search was sent
+
+Restart the controller and leave **Search requests** open. Every minute it checks up to 16 interrupted reservations. Only when no submitter has the dispatch lock and the journal proves the command never reached transport will a first request become **Not sent**. Confirm a new search only if you still want one. A stopped scheduled retry returns to the previous confirmed **No match**, subject to the existing schedule, attempt limits and cooldown. Already charged attempts are not refunded.
+
+On a command-line-only installation, use the [same one-title command](arr-integration.md#request-from-the-command-line) with `--release-unsent` instead of `--wait-for-import`. It releases only an interrupted, never-sent first reservation. It never issues a search. If delivery is uncertain, check Arr history and use `--collect` after import. Never delete the journal or its dispatch lock file.
+
 ### Why a scheduled run is waiting
 
 Open **Server activity → This installation → Scheduled searches → Refresh search schedule**. Read the reason and last check time. After saving or resuming, allow about a minute for a current report.

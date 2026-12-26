@@ -381,6 +381,34 @@ class SchedulerTests(unittest.TestCase):
         self.step(NOW + 10 * DAY)
         self.assertEqual(self.calls, [])
 
+    def test_restart_after_admission_releases_only_the_never_sent_request_and_keeps_limits(self):
+        with patch.object(journal, "mark_dispatching", side_effect=TimeoutError()):
+            self.step()
+        self.restart()
+        ui.record_interruptions(self.db, NOW + 60)
+        self.assertEqual(self.db.execute("SELECT phase FROM search_requests").fetchone(), ("unsent",))
+        self.assertEqual(ui.meta(self.db, "scheduleUsed"), 1)
+        self.assertFalse(journal.exists(ui.search.JOURNAL_PATH, "tmdb:1", for_submission=True))
+        self.step(NOW + 9 * DAY)
+        self.assertEqual(self.calls, [])
+
+    def test_interrupted_retry_restores_only_the_prior_proven_miss(self):
+        self.step()
+        self.step(NOW + 60)
+        first = self.db.execute("SELECT command,attempt_id FROM schedule_attempts").fetchone()
+        with patch.object(journal, "mark_dispatching", side_effect=TimeoutError()):
+            self.step(NOW + 7 * DAY)
+        self.restart()
+        ui.record_interruptions(self.db, NOW + 7 * DAY + 60)
+        self.assertEqual(self.db.execute("SELECT phase FROM search_requests").fetchone(), ("no-match",))
+        self.assertEqual(
+            self.db.execute("SELECT command,attempt_id,missed,attempts FROM schedule_attempts").fetchone(),
+            (*first, 1, 2),
+        )
+        self.assertTrue(journal.exists(ui.search.JOURNAL_PATH, "tmdb:1", for_submission=True))
+        self.assertEqual(self.step(NOW + 8 * DAY)["cooldown"], 1)
+        self.assertEqual(self.calls, ["tmdb:1"])
+
     def test_bad_preflight_does_not_starve_next_item(self):
         self.add("tmdb:2")
         self.live.side_effect = [False, True]
