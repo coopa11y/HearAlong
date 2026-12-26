@@ -45,6 +45,7 @@ def schema(db):
         );
         CREATE TABLE IF NOT EXISTS search_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS search_bindings (kind TEXT PRIMARY KEY, pin TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS search_collection_history (identity TEXT PRIMARY KEY, original_pin TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS search_schedule (
           id INTEGER PRIMARY KEY, revision TEXT NOT NULL, options TEXT NOT NULL, pins TEXT NOT NULL,
           paused INTEGER NOT NULL, requested INTEGER NOT NULL
@@ -101,6 +102,18 @@ def authorize_manual(db, identity, pin):
 def set_phase(db, identity, phase, now):
     with db:
         db.execute("UPDATE search_requests SET phase=?, updated=? WHERE identity=?", (phase, now, identity))
+
+
+def publish_ready(db, identity, original_pin, active_pin, now):
+    # The server displays readiness only for the current connection. Preserve
+    # the request's original pin for every subsequent private journal check.
+    with db:
+        if original_pin != active_pin:
+            db.execute("INSERT OR IGNORE INTO search_collection_history VALUES (?,?)", (identity, original_pin))
+        db.execute(
+            "UPDATE search_requests SET phase='ready', updated=?, binding_pin=? WHERE identity=?",
+            (now, active_pin, identity),
+        )
 
 
 def published_bindings(manifest):
@@ -169,7 +182,7 @@ def preparation_phase(pair, read_receipt):
     return "preparing"
 
 
-def journal_phase(identity, pin, read_receipt):
+def journal_phase(identity, pin, read_receipt, active_pin):
     state = search.JOURNAL_PATH
     if not state.is_file() or state.is_symlink():
         return "review"
@@ -179,8 +192,9 @@ def journal_phase(identity, pin, read_receipt):
         columns = {item[1] for item in db.execute("PRAGMA table_info(submitted)")}
         if not {"handoff", "binding_pin", "command_id"} <= columns:
             return "review"
+        collected_pin = "collected_pin" if "collected_pin" in columns else "NULL"
         row = db.execute(
-            "SELECT handoff, binding_pin, command_id FROM submitted WHERE identity=?", (identity,)
+            f"SELECT handoff, binding_pin, command_id, {collected_pin} FROM submitted WHERE identity=?", (identity,)
         ).fetchone()
         if not row or row[1] != pin:
             return "review"
@@ -191,6 +205,10 @@ def journal_phase(identity, pin, read_receipt):
         if row[0] == "miss":
             return "no-match"
         if row[0] != "collected":
+            return "review"
+        # Only an explicit collection under new credentials can establish
+        # current readiness for a request dispatched on the old connection.
+        if not active_pin or active_pin not in (pin, row[3]):
             return "review"
         if not any(col[1] == "scope" for col in db.execute("PRAGMA table_info(imported)")):
             return "review"
@@ -280,13 +298,17 @@ def update_status(db, read_receipt, now, pins=None):
     for identity, created, before, pin in rows:
         historic = before in ("ready", "previously-ready")
         kind = "movie" if identity.startswith("tmdb:") else "episode"
-        if historic and pins is not None and pins.get(kind) != pin:
-            set_phase(db, identity, "previously-ready", now)
-            continue
+        active_pin = pin if pins is None else pins.get(kind)
+        if historic:
+            original = db.execute(
+                "SELECT original_pin FROM search_collection_history WHERE identity=?", (identity,)
+            ).fetchone()
+            if original:
+                pin = original[0]
         try:
             if before == "dispatching":
                 recover_acknowledgement(db, identity, pin, created)
-            phase = journal_phase(identity, pin, read_receipt)
+            phase = journal_phase(identity, pin, read_receipt, active_pin)
             if (
                 phase == "waiting-import"
                 and db.execute(
@@ -295,8 +317,6 @@ def update_status(db, read_receipt, now, pins=None):
                 ).fetchone()
             ):
                 phase = "delivery-unknown"
-            if phase == "ready" and pins is not None and pins.get(kind) != pin:
-                phase = "previously-ready"
         except OSError, sqlite3.Error:
             set_phase(db, identity, "previously-ready" if historic else before, now)
             continue
@@ -308,7 +328,10 @@ def update_status(db, read_receipt, now, pins=None):
             phase = "previously-ready"
         if phase in ("waiting-import", "delivery-unknown", "preparing") and now - created > WAIT_LIMIT:
             phase = "review"
-        set_phase(db, identity, phase, now)
+        if phase == "ready" and active_pin:
+            publish_ready(db, identity, pin, active_pin, now)
+        else:
+            set_phase(db, identity, phase, now)
 
 
 def tick(read_receipt):

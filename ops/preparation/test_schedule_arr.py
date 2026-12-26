@@ -235,7 +235,7 @@ class ScheduledRetryTests(unittest.TestCase):
         )
         self.enterContext(patch.object(search, "read_manifest_bindings", return_value=binding))
         self.enterContext(patch.object(search.journal, "binding_pin", return_value="pin"))
-        self.enterContext(patch.object(search, "verify_target", return_value=("ad_radarr", 17)))
+        self.enterContext(patch.object(search, "verify_target", return_value=("ad_radarr", 17, "scope", "records")))
         self.send = self.enterContext(patch.object(search, "_json_response", return_value={"id": 34}))
 
     def retry(self, authorize=lambda: True):

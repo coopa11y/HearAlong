@@ -50,7 +50,7 @@ class CompanionSearchTests(unittest.TestCase):
             with (
                 patch.object(search, "companion_search_enabled", return_value=True),
                 patch.object(search, "read_manifest_bindings", return_value=binding),
-                patch.object(search, "verify_target", return_value=("ad_sonarr", 17)),
+                patch.object(search, "verify_target", return_value=("ad_sonarr", 17, "scope", "records")),
                 patch.object(search.journal, "binding_pin", return_value="test-pin"),
                 patch.dict(os.environ, {"AD_SONARR_ALLOWED_ENDPOINTS": "https://ad.invalid"}),
                 patch.object(arr_client.ARR_OPENER, "open", side_effect=TimeoutError("lost response")) as post,
@@ -82,7 +82,7 @@ class CompanionSearchTests(unittest.TestCase):
             patch.dict(os.environ, env, clear=True),
             patch.object(search, "plugin_enabled", side_effect=[True, False, True, True]),
             patch.object(search, "read_manifest_bindings", return_value=binding),
-            patch.object(search, "verify_target", side_effect=[("ad_radarr", 17), ("ad_radarr", 18)]),
+            patch.object(search, "verify_target", side_effect=[("ad_radarr", i, "scope", "records") for i in (17, 18)]),
             patch.object(search.journal, "binding_pin", side_effect=["old", "old", "fresh", "fresh"]),
             patch.object(arr_client.ARR_OPENER, "open") as network,
         ):
@@ -94,7 +94,7 @@ class CompanionSearchTests(unittest.TestCase):
             network.return_value.__enter__.return_value.read.return_value = b'{"id":33}'
             result = search.submit({}, db, "movie", 90, expected_pin="fresh")
             self.assertEqual(result["commandId"], 33)
-            self.assertEqual(search.journal.check_binding(db, "tmdb:90", "fresh"), 18)
+            self.assertEqual(search.journal.check_binding(db, "tmdb:90", "fresh").record, 18)
             with self.assertRaisesRegex(RuntimeError, "already reserved"):
                 search.submit({}, db, "movie", 90)
             network.assert_called_once()
@@ -110,7 +110,7 @@ class CompanionSearchTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.dict(os.environ, {"AD_RADARR_ALLOWED_ENDPOINTS": approved}),
             patch.object(search, "companion_search_enabled", return_value=True),
-            patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
+            patch.object(search, "verify_target", return_value=("ad_radarr", 17, "scope", "records")),
             patch.object(search.journal, "binding_pin", return_value="pin"),
             patch.object(arr_client.ARR_OPENER, "open") as network,
         ):
@@ -149,7 +149,7 @@ class CompanionSearchTests(unittest.TestCase):
                 search.journal.mark_dispatching(db, identity)
             with self.assertRaisesRegex(RuntimeError, "no matching Arr binding"):
                 search.journal.check_binding(db, "tmdb:10", "different")
-            self.assertEqual(search.journal.check_binding(db, "tmdb:10", "pinned"), 1)
+            self.assertEqual(search.journal.check_binding(db, "tmdb:10", "pinned").record, 1)
 
             def collect(_, state, kind, number):
                 if number == 11:
@@ -164,6 +164,7 @@ class CompanionSearchTests(unittest.TestCase):
                     "two.mkv",
                     pin="pinned",
                     binding=("v1:" + "a" * 64, "one", "two"),
+                    reservation=search.journal.check_binding(state, f"tmdb:{number}", "pinned"),
                 )
 
             with (
@@ -193,7 +194,7 @@ class CompanionSearchTests(unittest.TestCase):
             with (
                 patch.object(search, "companion_search_enabled", return_value=True),
                 patch.object(search, "read_manifest_bindings", return_value={}),
-                patch.object(search, "verify_target", return_value=("ad_radarr", 17)),
+                patch.object(search, "verify_target", return_value=("ad_radarr", 17, "scope", "records")),
                 patch.object(search.journal, "binding_pin", side_effect=["original", "changed"]),
                 patch.object(arr_client.ARR_OPENER, "open") as network,
                 self.assertRaisesRegex(search.NotSubmitted, "changed before search"),

@@ -131,6 +131,14 @@ Restart the controller and leave **Search requests** open. Every minute it check
 
 On a command-line-only installation, use the [same one-title command](arr-integration.md#request-from-the-command-line) with `--release-unsent` instead of `--wait-for-import`. It releases only an interrupted, never-sent first reservation. It never issues a search. If delivery is uncertain, check Arr history and use `--collect` after import. Never delete the journal or its dispatch lock file.
 
+### An API key changed while a search was waiting for import
+
+Check the companion app's **History** for the original search and import. [Verify the connections](arr-integration.md#add-or-edit-a-connection-pair) with the new keys. Automatic checks put a changed connection on hold. After import, run the [one-title command](arr-integration.md#request-from-the-command-line) for the same movie or episode with `--collect` instead of `--wait-for-import 120`. This reads Arr without sending a search.
+
+`"pairPublished": true` means the original endpoints, storage, title records and imported files were verified and handed to preparation. The original command stays on record. If either file is still missing, wait for the import and repeat only `--collect`.
+
+If verification fails, leave the search in **Needs review**. Check both URLs, library roots, mount markers and record IDs. Restore the original pair if it changed. Older requests without storage and record proof cannot be matched across key changes. If the original binding cannot be verified, use [separate files you manage](companion-preparation.md) for the media. Do not delete the journal or submit a replacement search.
+
 ### Why a scheduled run is waiting
 
 Open **Server activity → This installation → Scheduled searches → Refresh search schedule**. Read the reason and last check time. After saving or resuming, allow about a minute for a current report.

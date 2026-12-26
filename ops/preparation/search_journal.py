@@ -5,6 +5,7 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from hashlib import sha256
+from typing import NamedTuple
 
 from imported_pairs import mount_identity
 
@@ -13,12 +14,23 @@ class SearchHeld(RuntimeError):
     """The reservation cannot safely run with the current Arr configuration."""
 
 
-def binding_pin(bindings, roles):
+class Reservation(NamedTuple):
+    pin: str
+    record: int
+    attempt: str | None
+    collection_scope: str | None
+    records: str | None
+
+
+def binding_pin(bindings, roles, *, credentials=True):
     proof = []
     for role in roles:
+        if role not in bindings:
+            raise SearchHeld("The original Arr pair is unavailable. Restore both connections; do not resubmit.")
         endpoint, credential_hash, root, local, marker, _ = bindings[role]
         info = local.stat()
-        proof.append([role, endpoint, credential_hash, root, str(local), marker, info.st_dev, info.st_ino])
+        digest = credential_hash if credentials else None
+        proof.append([role, endpoint, digest, root, str(local), marker, info.st_dev, info.st_ino])
     return sha256(json.dumps(proof, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -56,6 +68,9 @@ def schema(db):
         ("attempt_id", "TEXT"),
         ("previous_attempt", "TEXT"),
         ("previous_command", "INTEGER"),
+        ("collection_scope", "TEXT"),
+        ("record_ids", "TEXT"),
+        ("collected_pin", "TEXT"),
     ):
         if name not in known:
             db.execute(f"ALTER TABLE submitted ADD COLUMN {name} {definition}")
@@ -164,40 +179,55 @@ def acknowledge(path, identity, command):
         db.execute("UPDATE submitted SET command_id = ? WHERE identity = ?", (command, identity))
 
 
-def mark_dispatching(path, identity, *, retry_command=None):
+def mark_dispatching(path, identity, *, retry_command=None, collection_scope=None, records=None):
     with closing(connect(path)) as db, db:
         db.execute("PRAGMA synchronous = FULL")
         row = db.execute(
             "UPDATE submitted SET handoff='pending', command_id=NULL, next_check=0, "
-            "previous_command=NULL, previous_attempt=NULL "
+            "previous_command=NULL, previous_attempt=NULL, collection_scope=?, record_ids=? "
             "WHERE identity=? AND handoff='reserved' AND command_id IS ?",
-            (identity, retry_command),
+            (collection_scope, records, identity, retry_command),
         )
         if row.rowcount != 1:
             raise SearchHeld("The search reservation is no longer eligible to submit.")
 
 
-def check_binding(path, identity, pin):
+def check_binding(path, identity, pin, *, collection_scope=None):
     with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         schema(db)
         row = db.execute(
-            "SELECT binding_pin, arr_record, handoff FROM submitted WHERE identity = ?", (identity,)
+            """SELECT handoff, binding_pin, arr_record, attempt_id, collection_scope, record_ids
+               FROM submitted WHERE identity = ?""",
+            (identity,),
         ).fetchone()
     if not row:
         raise SearchHeld("No companion search has been reserved for this title.")
-    if row[0] != pin or type(row[1]) is not int:
+    handoff, *details = row
+    reservation = Reservation(*details)
+    if not reservation.pin or type(reservation.record) is not int:
         raise SearchHeld("The reservation has no matching Arr binding. Review it without resubmitting.")
-    if row[2] in {"reserved", "not-submitted"}:
+    if handoff in {"reserved", "not-submitted"}:
         raise SearchHeld("This search was stopped before submission. No import handoff is authorized.")
-    if row[2] == "miss":
+    if handoff == "miss":
         raise SearchHeld("The confirmed search ended without a grab. No import handoff is authorized.")
-    return row[1]
+    if handoff not in {"pending", "held", "collected"}:
+        raise SearchHeld("The search has no import handoff. Review it without resubmitting.")
+    # Only an explicit collection can accept new credentials. A legacy
+    # reservation cannot prove its original roots or both Arr record IDs.
+    if reservation.pin != pin and (
+        not collection_scope or collection_scope != reservation.collection_scope or not reservation.records
+    ):
+        raise SearchHeld(
+            "The reservation has no matching Arr binding or lacks the original storage and record proof. "
+            "Check the original connections and import; do not resubmit."
+        )
+    return reservation
 
 
 def import_binding(bindings, roles):
     # Completed imports follow the physical library, not a particular credential.
-    # Reservations and pending searches still require the stricter binding_pin.
+    # Sending searches still requires the stricter binding_pin.
     primary, companion = roles
     proof = []
     for role in (primary, companion):
@@ -219,7 +249,7 @@ def refresh_import_bindings(path, scopes):
                 db.execute("UPDATE import_bindings SET scope=? WHERE kind=?", (scopes.get(kind), kind))
 
 
-def complete(path, identity, kind, primary, companion, *, pin, binding):
+def complete(path, identity, kind, primary, companion, *, pin, binding, reservation):
     scope, primary_id, companion_id = binding
     with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -228,9 +258,10 @@ def complete(path, identity, kind, primary, companion, *, pin, binding):
         if db.execute("SELECT scope FROM import_bindings WHERE kind=?", (kind,)).fetchone() != (scope,):
             raise SearchHeld("The active library changed during collection. No pair was published.")
         changed = db.execute(
-            """UPDATE submitted SET handoff='collected'
-               WHERE identity=? AND binding_pin=? AND handoff IN ('pending','held','collected')""",
-            (identity, pin),
+            """UPDATE submitted SET handoff='collected', collected_pin=?
+               WHERE identity=? AND binding_pin=? AND arr_record=? AND attempt_id IS ?
+               AND collection_scope IS ? AND record_ids IS ? AND handoff IN ('pending','held','collected')""",
+            (pin, identity, *reservation),
         )
         if not changed.rowcount:
             raise SearchHeld("The search reservation changed during collection. No pair was published.")

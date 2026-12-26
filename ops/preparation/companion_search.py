@@ -134,8 +134,14 @@ def bound_titles(bindings, kind, external_id, season, episode):
     )
 
 
+def record_ids(primary_item, companion_item):
+    # For Sonarr, bind both series IDs as well as both episode IDs. For
+    # Radarr the title and the playable record are the same movie.
+    return json.dumps([positive_id(item, error=TitleUnavailable) for item in (*primary_item, *companion_item)])
+
+
 def verify_target(bindings, kind, external_id, season, episode):
-    _, companion_role, (series, primary), (title, companion) = bound_titles(
+    primary_role, companion_role, (series, primary), (title, companion) = bound_titles(
         bindings, kind, external_id, season, episode
     )
     if series.get("monitored") is not True or primary.get("monitored") is not True:
@@ -156,7 +162,9 @@ def verify_target(bindings, kind, external_id, season, episode):
     profile = remote_call(companion_role, bindings[companion_role], f"qualityprofile/{profile_id}")
     if not isinstance(profile, dict) or profile.get("id") != profile_id or profile.get("upgradeAllowed") is not False:
         raise TitleUnavailable("The companion quality profile must have upgrades disabled.")
-    return companion_role, positive_id(companion, error=TitleUnavailable)
+    records = record_ids((series, primary), (title, companion))
+    scope = journal.binding_pin(bindings, (primary_role, companion_role), credentials=False)
+    return companion_role, companion["id"], scope, records
 
 
 def _search_request(role, binding, target):
@@ -202,7 +210,7 @@ def submit(
         pin = journal.binding_pin(bindings, roles)
         if expected_pin is not None and pin != expected_pin:
             raise journal.SearchHeld("The Arr binding changed after confirmation. Nothing was submitted.")
-        role, target = verify_target(bindings, kind, external_id, season, episode)
+        role, target, scope, records = verify_target(bindings, kind, external_id, season, episode)
     except (OSError, RuntimeError, ValueError) as error:
         raise NotSubmitted(str(error)) from error
     with journal.submission_guard(state_path) as free:
@@ -223,7 +231,9 @@ def submit(
                 raise NotSubmitted(str(error)) from error
             raise
         # Commit before entering the transport. No error past this boundary proves non-delivery.
-        journal.mark_dispatching(state_path, identity, retry_command=retry_command)
+        journal.mark_dispatching(
+            state_path, identity, retry_command=retry_command, collection_scope=scope, records=records
+        )
     outcome = _json_response(request, role, "command", 10)
     command_id = positive_id(outcome) if isinstance(outcome, dict) else None
     if not command_id or command_id == retry_command:
@@ -269,7 +279,7 @@ def imported_relative(role, binding, title, record, kind):
     return relative.as_posix()
 
 
-def collect(manifest, state_path, kind, external_id, season=None, episode=None):
+def collect(manifest, state_path, kind, external_id, season=None, episode=None, *, reconcile=False):
     """Publish only exact, imported pairs associated with an existing search reservation."""
     if not companion_search_enabled():
         raise RuntimeError("Companion searches are disabled in this deployment.")
@@ -279,10 +289,13 @@ def collect(manifest, state_path, kind, external_id, season=None, episode=None):
     bindings = read_manifest_bindings(manifest)
     roles = target_roles(kind)
     pin = journal.binding_pin(bindings, roles)
-    expected_id = journal.check_binding(state_path, identity, pin)
+    scope = journal.binding_pin(bindings, roles, credentials=False) if reconcile else None
+    reservation = journal.check_binding(state_path, identity, pin, collection_scope=scope)
     primary, companion, primary_item, companion_item = bound_titles(bindings, kind, external_id, season, episode)
-    if positive_id(companion_item[1]) != expected_id:
-        raise journal.SearchHeld("Arr changed the companion record ID after reservation.")
+    if positive_id(companion_item[1]) != reservation.record or (
+        reservation.records is not None and record_ids(primary_item, companion_item) != reservation.records
+    ):
+        raise journal.SearchHeld("Arr changed a title or episode record after reservation. Do not resubmit.")
     left = imported_relative(primary, bindings[primary], *primary_item, kind)
     right = imported_relative(companion, bindings[companion], *companion_item, kind)
     if (bindings[primary][3] / left).samefile(bindings[companion][3] / right):
@@ -290,7 +303,7 @@ def collect(manifest, state_path, kind, external_id, season=None, episode=None):
     binding = journal.import_binding(bindings, roles)
     if journal.binding_pin(read_manifest_bindings(manifest), roles) != pin:
         raise journal.SearchHeld("The Arr binding changed during collection. No pair was published.")
-    journal.complete(state_path, identity, kind, left, right, pin=pin, binding=binding)
+    journal.complete(state_path, identity, kind, left, right, pin=pin, binding=binding, reservation=reservation)
     return {"role": companion, "identity": identity, "pairPublished": True}
 
 
@@ -334,7 +347,9 @@ def main():
     parser.add_argument("--episode", type=int)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--collect", action="store_true", help="Publish the imported pair for preparation; never submit another search."
+        "--collect",
+        action="store_true",
+        help="Verify the original records and files after import or API key rotation, without another search.",
     )
     mode.add_argument(
         "--release-unsent", action="store_true", help="Release only a stopped, never-dispatched CLI search."
@@ -365,7 +380,7 @@ def main():
         deadline = time.monotonic() + args.wait_for_import
         while True:
             try:
-                print(json.dumps(collect(*parameters)), flush=True)
+                print(json.dumps(collect(*parameters, reconcile=args.collect)), flush=True)
                 break
             except ImportPending:
                 remaining = deadline - time.monotonic()
