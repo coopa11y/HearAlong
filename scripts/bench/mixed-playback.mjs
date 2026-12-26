@@ -16,8 +16,19 @@ export function pinnedAudio(session) {
     streamIndex: String(streamIndex),
     generation: selected.generation,
   });
-  if (session.playbackTarget) query.set("playbackTarget", session.playbackTarget);
-  return { url: "/api/audio/file.m4a?" + query, etag: '"' + selected.generation + '"' };
+  const { playbackTarget } = session;
+  assert.match(playbackTarget ?? "", /^[a-f0-9]{64}$/, "Missing playback target for the selected benchmark title");
+  query.set("playbackTarget", playbackTarget);
+  return { url: "/api/audio/file.m4a?" + query, etag: '"' + selected.generation + '"', playbackTarget };
+}
+
+export async function sendControl(call, audio, command) {
+  // Never retarget a running measurement to a new title.
+  await call("/api/session/fixture-session/control", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command, playbackTarget: audio.playbackTarget }),
+  });
 }
 
 function stats(values) {
@@ -128,7 +139,9 @@ export async function exercise(
       }
       const track = await timed("session", async () => {
         const session = await (await get("/api/session?sessionId=fixture-session")).json();
-        return pinnedAudio(session);
+        const track = pinnedAudio(session);
+        assert.equal(track.playbackTarget, audio.playbackTarget, "Title changed during benchmark");
+        return track;
       });
       await timed("audioRange", async () => {
         const response = await get(track.url, { Range: "bytes=0-65535" });
@@ -144,11 +157,7 @@ export async function exercise(
     for (let step = 0; step < 4; step++) {
       await delay(seconds * 100);
       await timed("pause", async () => {
-        await call("/api/session/fixture-session/control", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: '{"command":"pause"}',
-        });
+        await sendControl(call, audio, "pause");
         await waitFor(
           "pause reaches fixture and is observed",
           async () => (await (await call("/api/session")).json()).nowPlaying?.paused,
@@ -168,11 +177,7 @@ export async function exercise(
         assert.equal(response.status, 206);
         assert.equal((await response.arrayBuffer()).byteLength, 8192);
       });
-      await call("/api/session/fixture-session/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: '{"command":"unpause"}',
-      });
+      await sendControl(call, audio, "unpause");
     }
   };
   const [playback] = await Promise.all([
