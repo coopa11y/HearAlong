@@ -1,10 +1,8 @@
 # Changelog
 
-## 1.2.0-rc.1
+## 1.2.0
 
-This is a release candidate for testing, not a stable release. Test with a copy of your configuration, not your production volumes.
-
-You can now keep a companion catalog in step with your primary library and decide separately whether to search for missing files. Both features start off.
+HearAlong can now keep your companion library in step with your primary library. You decide separately whether to search for missing tracks, when to run searches and how much work to allow. Both features are off by default. If your media already has the tracks you want, you still don't need a plugin.
 
 ### Highlights
 
@@ -18,15 +16,28 @@ You can now keep a companion catalog in step with your primary library and decid
 - **Listening:** Browse identifies matching versions by number and runtime when available. Disabled profiles and timed-out TV controls show a next step instead of leaving you waiting.
 - **Settings and Browse:** Plugin switches take effect immediately. Collapsible sections keep pending edits and show schedule limits at a glance. Browse uses a responsive grid and compact phone rows with keyboard-accessible track lists.
 
+### Fixes
+
+- **Playback:** Missing or stale player updates no longer send headphones back to the beginning. If you seek while a live stream is starting, HearAlong uses the latest confirmed position unless you requested a specific starting point.
+- **Browse:** Retry incomplete results without leaving your listening session. Large linked libraries get longer to verify access. A failed refresh keeps the previous catalog available and explains when a size limit was reached.
+- **My account:** HearAlong asks before discarding unsaved changes. Clearing your listening history prevents a delayed player update from putting old entries back.
+- **Search recovery:** A restart or paused automation no longer strands a search known not to have been sent. Retries keep their budget and cooldown. HearAlong does not replay commands with uncertain delivery. After an API key change, an operator can collect a pending import if the original servers, folders and records still match.
+- **Installation:** Pinned upgrades check each service against its release manifest, reject mixed builds and flag omitted running plugins before startup. Maintenance and recovery instructions now keep your Compose project, environment file and folder overrides together.
+
 ### Before you update
 
-- Back up [controller state, policies and search history](docs/administration.md#back-up). Use app and plugin images from the same build.
-- For pinned deployments, keep the release's `image-pins.json` beside your configuration or specify it with `--manifest`. Include every running plugin and run the [preflight check](examples/docker/README.md#run-pinned-images) before updating.
+- Stop services and [back up your configuration, controller state, policies and search history](docs/administration.md#back-up). Use app and plugin images from the same build.
+- For pinned deployments, keep the release's `image-pins.json` beside `compose.example.yaml` or specify it with `--manifest`. Include every running plugin and run the [preflight check](examples/docker/README.md#run-pinned-images) before updating.
 - Browse upgrades its local track index. To roll back, stop all services and restore the matching pre-upgrade configuration, catalogs and worker state with the previous images. Do not start the older images on upgraded state.
 - [Check folder overrides](docs/administration.md#check-folder-overrides-before-upgrading) against the new image. Two provider paths pointing at one HearAlong folder can disable the entire mapping list.
+- Preserve your provider paths, output groups and complete preparation state mount. If an older connection has no verified server ID, review the warning before confirming a reset of listener access and folder mappings.
 - Reload any open tabs after the update before using TV controls or saving the library refresh schedule. Older tabs cannot identify the playing edition or check whether another administrator changed the schedule.
 - The bundled Companion Engine is now `0.1.0+hearalong.5`. Existing verified tracks do not need to be prepared again just because the package version changed.
-- The owner manages connections, inventory settings and catalog sync. Other administrators can view inventory, request individual searches and manage the schedule. Check [the setup guide](docs/arr-integration.md) before enabling either automation feature.
+- The owner manages connections, inventory settings and catalog sync. Other administrators can view inventory, request individual searches and manage the schedule. Catalog sync never requests a search, but Radarr or Sonarr can still download monitored titles through their own RSS processing. Check [the setup guide](docs/arr-integration.md) before enabling automation.
+
+### Compatibility
+
+Remote commands depend on the receiver. This release was tested with disposable Emby and Jellyfin servers and a Plex protocol fixture. Restricted accounts on a claimed Plex server, physical receiver controls and phone lock-screen audio still need device testing. See [current limitations](docs/troubleshooting.md#current-limitations).
 
 ## 1.1.0
 

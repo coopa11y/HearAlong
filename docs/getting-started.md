@@ -18,12 +18,10 @@ For Emby and Jellyfin, create an API key in the media server's administration da
 
 ## Install
 
-**Testing 1.2.0-rc.1:** [Run the candidate beside stable](../examples/docker/README.md#test-a-release-candidate-beside-stable) instead of following the stable commands below. The candidate builds from `dev` with its own settings, storage and local port. It does not require a published tag.
-
-For an installation using published images, start from the matching stable release tag. For version 1.1.0:
+For a new installation, use the checkout that matches your published images. If you already run HearAlong, follow the [update guide](administration.md#update) instead.
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/coopa11y/HearAlong.git
+git clone --branch v1.2.0 --depth 1 https://github.com/coopa11y/HearAlong.git
 cd HearAlong
 cp .env.example .env
 ```
@@ -32,14 +30,15 @@ In PowerShell, use `Copy-Item .env.example .env` for the copy step. If you alrea
 
 Set `MEDIA_PATH` in `.env` to the library directory **on the Docker host**. It will be mounted read-only at `/media` in both HearAlong and the decoder. For trusted private HTTP to any media server, set [the exact provider origin](reference/configuration.md#network-and-proxy-requirements) before starting.
 
-**Published images:** Save the release's complete `image-pins.json` beside `compose.example.yaml` and copy its exact app reference, including the digest, to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
+**Published images:** Save [image-pins.json from the 1.2.0 release](https://github.com/coopa11y/HearAlong/releases/download/v1.2.0/image-pins.json) beside `compose.example.yaml` and copy its exact app reference, including the digest, to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
 
 ```sh
 node scripts/release/pinned-compose.mjs --check --env-file .env
+node scripts/release/pinned-compose.mjs --preflight --env-file .env
 node scripts/release/pinned-compose.mjs --env-file .env
 ```
 
-The app and decoder use the same image. For 1.1.0, follow [the tagged Docker guide](https://github.com/coopa11y/HearAlong/blob/v1.1.0/examples/docker/README.md#run-pinned-images) for optional services. That launcher does not support `--preflight` or `--manifest`. The [current pinned image checks](../examples/docker/README.md#run-pinned-images) require the 1.2 launcher or later.
+The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication, optional services and custom paths.
 
 **Stable source build:** From the tagged checkout, build and start the app and its required decoder:
 
