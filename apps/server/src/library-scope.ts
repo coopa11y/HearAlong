@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { mediaProviderName } from "@hearalong/shared";
+import { linkedProfilePolicy } from "./linked-profile.js";
 import { embyConnection, providerItemsPath, verifyProviderIdentity, type EmbyConnection } from "./emby-connection.js";
 import { plexLibraryItemIds } from "./plex.js";
 import { verifyPlexProfileConnection } from "./plex-profile.js";
@@ -24,10 +25,11 @@ const active = new Map<string, Promise<LibraryScope>>();
 
 async function profilePolicy(connection: EmbyConnection, userId: string, budget: AbortSignal) {
   const profile = await scopedGet<{ Id?: string; Policy?: { IsDisabled?: boolean } } | null>(
-    connection, "/Users/" + encodeURIComponent(userId), budget,
+    connection,
+    "/Users/" + encodeURIComponent(userId),
+    budget,
   );
-  const policy = profile?.Policy;
-  return profile?.Id === userId && policy && typeof policy === "object" && !Array.isArray(policy) && !policy.IsDisabled ? policy : null;
+  return linkedProfilePolicy(profile, userId, connection.provider);
 }
 
 async function loadScope(connection: EmbyConnection, userId: string): Promise<LibraryScope> {
@@ -42,13 +44,23 @@ async function loadScope(connection: EmbyConnection, userId: string): Promise<Li
   return libraryScope(connection.source, ids);
 }
 
-export async function canSeeLibraryArtwork(connection: EmbyConnection, userId: string, itemId: string): Promise<boolean> {
+export async function canSeeLibraryArtwork(
+  connection: EmbyConnection,
+  userId: string,
+  itemId: string,
+): Promise<boolean> {
   if (connection.provider === "plex") return false;
   if (!safeEmbyId(userId) || !safeEmbyId(itemId) || !connection.serverId) return false;
   await verifyProviderIdentity(connection);
   const budget = AbortSignal.timeout(10_000);
-  if (!await profilePolicy(connection, userId, budget)) return false;
-  const query = new URLSearchParams({ Ids: itemId, Recursive: "true", Limit: "1", EnableImages: "false", EnableUserData: "false" });
+  if (!(await profilePolicy(connection, userId, budget))) return false;
+  const query = new URLSearchParams({
+    Ids: itemId,
+    Recursive: "true",
+    Limit: "1",
+    EnableImages: "false",
+    EnableUserData: "false",
+  });
   const result = await scopedGet<{
     Items?: Array<{ Id?: string }>;
   } | null>(connection, providerItemsPath(connection, userId, query), budget);
@@ -68,7 +80,9 @@ export async function visiblePlexLibrary(shared: EmbyConnection, scoped: EmbyCon
   return concurrentScope(shared.source + ":" + scoped.source, async () => {
     await verifyPlexProfileConnection(scoped);
     const ids = await plexLibraryItemIds(scoped);
-    function* namespaced() { for (const id of ids) yield "plex:" + id; }
+    function* namespaced() {
+      for (const id of ids) yield "plex:" + id;
+    }
     return libraryScope(shared.source, namespaced());
   });
 }

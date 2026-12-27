@@ -3,15 +3,23 @@
 import os
 import sys
 
-
 # These names were shipped in the pre-0.17 worker or its Compose examples.
 _LEGACY = {
     "MAPPINGS": "HEARALONG_ADSYNC_MAPPINGS",
     "MIN_FREE_BYTES": "HEARALONG_ADSYNC_MIN_FREE_BYTES",
-    **{name: f"ADSYNC_{name}" for name in (
-        "CACHE_DIR", "COMMAND_TIMEOUT_SECONDS", "CONTROL_PATH", "DEVICE",
-        "MINIMUM_CONFIDENCE", "SCRATCH_DIR", "THREADS", "WORK_DIR",
-    )},
+    **{
+        name: f"ADSYNC_{name}"
+        for name in (
+            "CACHE_DIR",
+            "COMMAND_TIMEOUT_SECONDS",
+            "CONTROL_PATH",
+            "DEVICE",
+            "MINIMUM_CONFIDENCE",
+            "SCRATCH_DIR",
+            "THREADS",
+            "WORK_DIR",
+        )
+    },
 }
 _warned: set[str] = set()
 
@@ -36,8 +44,11 @@ def minimum_confidence() -> float:
 def engine_environment() -> dict[str, str]:
     environment = dict(os.environ)
     for name, default in (
-        ("DEVICE", "cpu"), ("CACHE_DIR", "/state/cache"), ("WORK_DIR", "/work"),
-        ("THREADS", None), ("SCRATCH_DIR", None),
+        ("DEVICE", "cpu"),
+        ("CACHE_DIR", "/state/cache"),
+        ("WORK_DIR", "/work"),
+        ("THREADS", None),
+        ("SCRATCH_DIR", None),
     ):
         value = preparation_setting(name, default)
         if value is not None:

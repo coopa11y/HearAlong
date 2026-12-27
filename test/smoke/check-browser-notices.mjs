@@ -17,16 +17,35 @@ for (const name of required) {
   assert.ok(entry?.text, `Missing bundled copyright notice for ${name}@${version}.`);
   assert.equal(entry.identifier, license, `License identifier differs for ${name}@${version}.`);
   const documents = readdirSync(packageRoot).filter(file => /^licen[cs]e(?:\.(?:md|txt))?$/i.test(file));
-  assert.ok(documents.some(file => normalize(entry.text) === normalize(readFileSync(new URL(file, packageRoot), "utf8"))),
-    `Bundled notice does not match the installed ${name}@${version} license text.`);
+  assert.ok(
+    documents.some(file => normalize(entry.text) === normalize(readFileSync(new URL(file, packageRoot), "utf8"))),
+    `Bundled notice does not match the installed ${name}@${version} license text.`,
+  );
 }
 
-const { values: { image } } = parseArgs({ options: { image: { type: "string" } } });
+const {
+  values: { image },
+} = parseArgs({ options: { image: { type: "string" } } });
 if (image) {
   for (const directory of ["/app/web", "/licenses/hearalong"]) {
-    const shipped = execFileSync("docker", ["run", "--rm", "--network", "none", "--read-only", "--entrypoint",
-      "/bin/cat", image, `${directory}/${artifact}`], { encoding: "utf8" });
+    const shipped = execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--entrypoint",
+        "/bin/cat",
+        image,
+        `${directory}/${artifact}`,
+      ],
+      { encoding: "utf8" },
+    );
     assert.equal(shipped, notices, `Notices shipped in ${directory} differ from the verified browser build.`);
   }
 }
-console.log(`Verified browser notices for ${required.length} required dependencies in ${entries.length} bundle entries${image ? " and both image paths" : ""}.`);
+console.log(
+  `Verified browser notices for ${required.length} required dependencies in ${entries.length} bundle entries${image ? " and both image paths" : ""}.`,
+);

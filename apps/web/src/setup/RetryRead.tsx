@@ -3,8 +3,18 @@ import { PendingButton } from "../components/PendingButton.js";
 
 /** Retain keyboard position during a retry. On success, continue in this section
  * only if the user hasn't already moved to another control. */
-export function RetryRead({ subject, failed, loaded, retry, destination }: {
-  subject: string; failed: boolean; loaded: boolean; retry: () => void; destination: string;
+export function RetryRead({
+  subject,
+  failed,
+  loaded,
+  retry,
+  destination,
+}: {
+  subject: string;
+  failed: boolean;
+  loaded: boolean;
+  retry: () => void;
+  destination: string;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [requested, setRequested] = useState(false);
@@ -18,6 +28,16 @@ export function RetryRead({ subject, failed, loaded, retry, destination }: {
   }, [requested, loaded, destination]);
 
   if (!failed && !requested) return null;
-  return <PendingButton ref={button} className="setup-secondary" pending={!failed} pendingLabel={`Retrying ${subject}…`}
-    onClick={() => { setRequested(true); retry(); }}>{`Retry ${subject}`}</PendingButton>;
+  return (
+    <PendingButton
+      ref={button}
+      className="setup-secondary"
+      pending={!failed}
+      pendingLabel={`Retrying ${subject}…`}
+      onClick={() => {
+        setRequested(true);
+        retry();
+      }}
+    >{`Retry ${subject}`}</PendingButton>
+  );
 }

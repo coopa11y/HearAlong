@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Self
 
 
 class WorkDir:
@@ -41,7 +42,7 @@ class WorkDir:
         if self._auto_clean and self.path.exists():
             shutil.rmtree(self.path, ignore_errors=True)
 
-    def __enter__(self) -> "WorkDir":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:

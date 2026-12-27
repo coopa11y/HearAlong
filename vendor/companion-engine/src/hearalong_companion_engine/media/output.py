@@ -48,7 +48,9 @@ def destination_publication_lock(destination: str | Path) -> Iterator[None]:
             ancestor = ancestor.parent
         volume = str(ancestor.stat().st_dev)
     local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-    root = (Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine") / "volume-locks"
+    root = (
+        Path(local) / "ADSync" if local else Path(tempfile.gettempdir()) / "hearalong_companion_engine"
+    ) / "volume-locks"
     root.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(volume.encode("utf-8")).hexdigest()
     with (root / f"{key}.lock").open("a+b") as handle:
@@ -58,6 +60,7 @@ def destination_publication_lock(destination: str | Path) -> Iterator[None]:
             handle.flush()
         if os.name == "nt":
             import msvcrt
+
             while True:
                 handle.seek(0)
                 try:
@@ -74,6 +77,7 @@ def destination_publication_lock(destination: str | Path) -> Iterator[None]:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
+
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
                 yield
@@ -88,8 +92,7 @@ class OutputPublicationError(OSError):
         self.local_path = local_path
         self.destination = destination
         super().__init__(
-            f"Could not publish output to {destination}: {cause}\n"
-            f"Completed local output retained at: {local_path}"
+            f"Could not publish output to {destination}: {cause}\nCompleted local output retained at: {local_path}"
         )
 
 
@@ -205,8 +208,9 @@ def publish_completed_file(
     return destination
 
 
-def _copy_publish(local_path: Path, destination: Path, *, expected_sha256: str | None = None,
-                  overwrite: bool = True) -> None:
+def _copy_publish(
+    local_path: Path, destination: Path, *, expected_sha256: str | None = None, overwrite: bool = True
+) -> None:
     # Hash locally before waiting for the storage lane. Only the sequential
     # destination copy and its integrity read occupy that lane.
     expected = expected_sha256 or sha256_file(local_path)
@@ -230,8 +234,7 @@ def _remove_stale_partials(folder: Path) -> None:
             log.warning("Could not remove stale partial file: %s", stale)
 
 
-def _copy_publish_locked(local_path: Path, destination: Path, expected_sha256: str,
-                         *, overwrite: bool) -> None:
+def _copy_publish_locked(local_path: Path, destination: Path, expected_sha256: str, *, overwrite: bool) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and not overwrite:
         raise FileExistsError(f"Output already exists: {destination}")

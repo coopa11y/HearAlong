@@ -1,8 +1,15 @@
 import languageAliases from "./language-aliases.json" with { type: "json" };
 
 const legacyNames: Readonly<Record<string, string>> = {
-  english: "en", spanish: "es", french: "fr", german: "de", italian: "it", portuguese: "pt",
-  japanese: "ja", chinese: "zh", korean: "ko",
+  english: "en",
+  spanish: "es",
+  french: "fr",
+  german: "de",
+  italian: "it",
+  portuguese: "pt",
+  japanese: "ja",
+  chinese: "zh",
+  korean: "ko",
 };
 const displayNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
 const aliases = new Map<string, string>();
@@ -32,7 +39,7 @@ export function languageKey(value: string | null | undefined): string {
 
 export function languageLabel(value: string | null | undefined): string {
   const key = languageKey(value);
-  return key === "und" ? "Unknown language" : displayNames.of(key) ?? key.toUpperCase();
+  return key === "und" ? "Unknown language" : (displayNames.of(key) ?? key.toUpperCase());
 }
 
 export function languageBase(value: string | null | undefined): string {

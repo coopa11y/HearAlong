@@ -2,7 +2,13 @@ import path from "node:path";
 import { readdir, rm } from "node:fs/promises";
 import { config } from "./config.js";
 import { LibraryCatalog } from "./library.js";
-import { mediaServerKey, resolveMediaServer, validMediaServerKey, withMediaServer, withoutMediaServer } from "./media-server-scope.js";
+import {
+  mediaServerKey,
+  resolveMediaServer,
+  validMediaServerKey,
+  withMediaServer,
+  withoutMediaServer,
+} from "./media-server-scope.js";
 import type { SetupStore } from "./setup/store.js";
 
 export class LibraryCatalogs {
@@ -10,11 +16,15 @@ export class LibraryCatalogs {
   private unconfigured: LibraryCatalog | undefined;
   private sweep: Promise<void> | undefined;
   private resweep = false;
-  constructor(private readonly store: SetupStore, private readonly onError: () => void) {}
+  constructor(
+    private readonly store: SetupStore,
+    private readonly onError: () => void,
+  ) {}
 
   current(): LibraryCatalog {
     const id = mediaServerKey() ?? "default";
-    if (id === "default" && !this.store.configuration.emby.url) return this.unconfigured ??= new LibraryCatalog(":memory:");
+    if (id === "default" && !this.store.configuration.emby.url)
+      return (this.unconfigured ??= new LibraryCatalog(":memory:"));
     if (id !== "default" && !resolveMediaServer(this.store, id)) throw new Error("The media server is disconnected.");
     let catalog = this.catalogs.get(id);
     if (!catalog) {
@@ -30,7 +40,8 @@ export class LibraryCatalogs {
   }
 
   private configured(id: string) {
-    return id === "default" ? Boolean(this.store.configuration.emby.url)
+    return id === "default"
+      ? Boolean(this.store.configuration.emby.url)
       : this.store.configuration.mediaServers?.some(server => server.id === id);
   }
 
@@ -65,7 +76,11 @@ export class LibraryCatalogs {
       this.resweep ||= sourcesChanged;
       return this.sweep;
     }
-    return this.sweep = this.refreshChanged().catch(this.onError).finally(() => { this.sweep = undefined; });
+    return (this.sweep = this.refreshChanged()
+      .catch(this.onError)
+      .finally(() => {
+        this.sweep = undefined;
+      }));
   }
 
   private async refreshChanged(): Promise<void> {
@@ -80,7 +95,8 @@ export class LibraryCatalogs {
     const run = async () => {
       if (!config.setupComplete) return;
       const catalog = this.current();
-      if (catalog.refreshDue(this.store.configuration.library.refreshIntervalMinutes)) await catalog.refresh(true).catch(this.onError);
+      if (catalog.refreshDue(this.store.configuration.library.refreshIntervalMinutes))
+        await catalog.refresh(true).catch(this.onError);
     };
     await withoutMediaServer(run);
     for (const server of this.store.configuration.mediaServers ?? []) {
@@ -90,6 +106,9 @@ export class LibraryCatalogs {
 
   async shutdown(): Promise<void> {
     await this.sweep;
-    await Promise.all([this.unconfigured?.shutdown(), ...[...this.catalogs.values()].map(catalog => catalog.shutdown())]);
+    await Promise.all([
+      this.unconfigured?.shutdown(),
+      ...[...this.catalogs.values()].map(catalog => catalog.shutdown()),
+    ]);
   }
 }

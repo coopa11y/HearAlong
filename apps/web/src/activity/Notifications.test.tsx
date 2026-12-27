@@ -6,11 +6,21 @@ import { Notifications } from "./Notifications.js";
 import { useNotifications } from "./useNotifications.js";
 
 const shared: ActivityNotification = {
-  id: "a".repeat(64), title: "Library refresh failed", scope: "installation", scopeLabel: "Den",
-  occurredAt: "2026-01-01T12:00:00Z", message: "Check the connection.", serverId: "den", section: "library",
+  id: "a".repeat(64),
+  title: "Library refresh failed",
+  scope: "installation",
+  scopeLabel: "Den",
+  occurredAt: "2026-01-01T12:00:00Z",
+  message: "Check the connection.",
+  serverId: "den",
+  section: "library",
 };
 const personal: ActivityNotification = {
-  ...shared, id: "b".repeat(64), title: "Review settings", scope: "personal", scopeLabel: "Your account",
+  ...shared,
+  id: "b".repeat(64),
+  title: "Review settings",
+  scope: "personal",
+  scopeLabel: "Your account",
 };
 const newer = { ...shared, id: "c".repeat(64), title: "New incident" };
 const allAdmins = "Acknowledge for all admins: Library refresh failed, Den";
@@ -20,7 +30,9 @@ const noContent = (status = 204) => new Response(null, { status });
 
 function deferred() {
   let resolve!: (value: Response) => void;
-  const promise = new Promise<Response>(finish => { resolve = finish; });
+  const promise = new Promise<Response>(finish => {
+    resolve = finish;
+  });
   return { promise, resolve };
 }
 
@@ -29,19 +41,27 @@ function Panel() {
   return <Notifications notifications={notifications} openActivity={vi.fn()} />;
 }
 
-async function openPanel(items: ActivityNotification[], post: (url: string) => Promise<Response>,
-  refresh = async () => Response.json(items)) {
+async function openPanel(
+  items: ActivityNotification[],
+  post: (url: string) => Promise<Response>,
+  refresh = async () => Response.json(items),
+) {
   let first = true;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") return post(url);
-    if (!first) return refresh();
-    first = false;
-    return Response.json(items);
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return post(url);
+      if (!first) return refresh();
+      first = false;
+      return Response.json(items);
+    }),
+  );
   render(<Panel />);
   const trigger = await screen.findByRole("button", { name: /Notifications, / });
   trigger.focus();
-  await act(async () => { fireEvent.click(trigger); });
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
   expect(action("Close")).toHaveFocus();
   return trigger;
 }
@@ -53,7 +73,10 @@ function acknowledge(name: string) {
   return button;
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it("names the audience before each action and moves to the next issue, then Close", async () => {
   const post = vi.fn(async () => noContent());
@@ -115,7 +138,11 @@ it("blocks duplicate posts without stealing focus from a user who moved on", asy
 
 it("keeps a new incident in a slow refresh without resurrecting a dismissed one", async () => {
   const read = deferred();
-  await openPanel([shared, personal], async () => noContent(), () => read.promise);
+  await openPanel(
+    [shared, personal],
+    async () => noContent(),
+    () => read.promise,
+  );
   acknowledge(allAdmins);
   await screen.findByText("Acknowledged for all administrators.");
   await act(async () => read.resolve(Response.json([newer, shared, personal])));
@@ -127,7 +154,11 @@ it("keeps a new incident in a slow refresh without resurrecting a dismissed one"
 it("follows the focused row if the list grows above it before acknowledgement", async () => {
   const read = deferred();
   const pending = deferred();
-  await openPanel([shared, personal], () => pending.promise, () => read.promise);
+  await openPanel(
+    [shared, personal],
+    () => pending.promise,
+    () => read.promise,
+  );
   acknowledge(allAdmins);
   await act(async () => read.resolve(Response.json([newer, shared, personal])));
   expect(action(allAdmins)).toHaveFocus();
@@ -138,7 +169,8 @@ it("follows the focused row if the list grows above it before acknowledgement", 
 
 it("StrictMode starts a replacement read immediately and ignores the aborted response", async () => {
   const abandoned = deferred();
-  const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => Response.json([personal]))
+  const fetcher = vi
+    .fn(async (_url: string, _options?: RequestInit) => Response.json([personal]))
     .mockReturnValueOnce(abandoned.promise);
   vi.stubGlobal("fetch", fetcher);
   const { result } = renderHook(() => useNotifications(true), { wrapper: StrictMode });

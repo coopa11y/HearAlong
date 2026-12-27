@@ -31,8 +31,13 @@ export function useSettingsSave(commit: () => Promise<void>, blocked = false) {
       setPhase(revision.current === submitted ? "saved" : "changed");
     } catch (reason) {
       setPhase("dirty");
-      setError(revision.current !== submitted ? "The earlier save failed. Your latest edits are still unsaved."
-        : reason instanceof Error ? reason.message : "Changes could not be saved. Please try again.");
+      setError(
+        revision.current !== submitted
+          ? "The earlier save failed. Your latest edits are still unsaved."
+          : reason instanceof Error
+            ? reason.message
+            : "Changes could not be saved. Please try again.",
+      );
     } finally {
       submitting.current = false;
     }
@@ -40,7 +45,9 @@ export function useSettingsSave(commit: () => Promise<void>, blocked = false) {
   const busy = phase === "saving";
   const dirty = phase === "dirty" || phase === "changed";
   return {
-    edit, reset, error,
+    edit,
+    reset,
+    error,
     form: { onSubmit: submit, onChange: edit, "data-settings-draft": busy ? "saving" : dirty ? "dirty" : undefined },
     actions: { busy, blocked, saved: phase === "saved", newerDraft: phase === "changed" },
   };

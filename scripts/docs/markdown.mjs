@@ -15,13 +15,26 @@ export const downloads = new Map([
 ]);
 
 const bySource = new Map(articles.map(article => [article.source, article.id]));
-export function resolveDocumentationSource(repository = "https://github.com/coopa11y/HearAlong", revision = `v${appPackage.version}`) {
-  if (typeof repository !== "string" || repository !== repository.trim() ||
-      !/^https:\/\/github\.com\/[a-z\d-]+\/[a-z\d_][a-z\d._-]*$/i.test(repository)) {
+export function defaultSourceRevision(version) {
+  // A prerelease checkout can be built before a tag exists. CI and pinned
+  // source builds supply the exact commit, even when building a prerelease.
+  return version.includes("-") ? "dev" : `v${version}`;
+}
+
+export function resolveDocumentationSource(repository = "https://github.com/coopa11y/HearAlong", revision) {
+  if (
+    typeof repository !== "string" ||
+    repository !== repository.trim() ||
+    !/^https:\/\/github\.com\/[a-z\d-]+\/[a-z\d_][a-z\d._-]*$/i.test(repository)
+  ) {
     throw new Error("Wiki source URL must be an HTTPS GitHub repository URL.");
   }
-  if (typeof revision !== "string" || revision !== revision.trim() ||
-      !/^(?:[a-f\d]{40}|v\d+\.\d+\.\d+(?:-[a-z\d][a-z\d.-]*)?)$/i.test(revision)) {
+  if (revision === undefined) return { repository, revision: defaultSourceRevision(appPackage.version) };
+  if (
+    typeof revision !== "string" ||
+    revision !== revision.trim() ||
+    !/^(?:[a-f\d]{40}|v\d+\.\d+\.\d+(?:-[a-z\d][a-z\d.-]*)?)$/i.test(revision)
+  ) {
     throw new Error("Wiki source revision must be a full commit SHA or release tag.");
   }
   return { repository, revision };
@@ -53,21 +66,33 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   token.attrSet("href", href ?? "#content");
   return renderer.renderToken(tokens, index, options);
 };
-markdown.renderer.rules.table_open = () => '<div class="doc-table" role="region" aria-label="Scrollable table" tabindex="0"><table>\n';
+markdown.renderer.rules.table_open = () =>
+  '<div class="doc-table" role="region" aria-label="Scrollable table" tabindex="0"><table>\n';
 markdown.renderer.rules.table_close = () => "</table></div>\n";
 markdown.renderer.rules.heading_close = (tokens, index, options, env, renderer) => {
   const heading = renderer.renderToken(tokens, index, options);
-  if (!env.embedded || env.source !== "docs/troubleshooting.md"
-    || tokens[index - 2]?.attrGet("id") !== "check-the-browser-or-the-installation") return heading;
+  if (
+    !env.embedded ||
+    env.source !== "docs/troubleshooting.md" ||
+    tokens[index - 2]?.attrGet("id") !== "check-the-browser-or-the-installation"
+  )
+    return heading;
   return heading + '<p><a href="../pwa-diagnostics.html">Check this browser and play a test sound</a></p>\n';
 };
 
 function plainText(inline) {
-  return (inline.children ?? []).map(token => ["softbreak", "hardbreak"].includes(token.type) ? " " : token.content).join("");
+  return (inline.children ?? [])
+    .map(token => (["softbreak", "hardbreak"].includes(token.type) ? " " : token.content))
+    .join("");
 }
 
 function headingId(label, taken) {
-  const base = label.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "").replace(/ /g, "-") || "section";
+  const base =
+    label
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "")
+      .replace(/ /g, "-") || "section";
   let id = base;
   for (let suffix = 1; taken.has(id); suffix++) id = `${base}-${suffix}`;
   taken.add(id);
@@ -107,5 +132,10 @@ export function renderArticle(source, content, { embedded = false, sourceRef = d
     }
     body.push(token);
   }
-  return { titleId: titleId ?? headingId("article", taken), sections, passages, html: markdown.renderer.render(body, markdown.options, env) };
+  return {
+    titleId: titleId ?? headingId("article", taken),
+    sections,
+    passages,
+    html: markdown.renderer.render(body, markdown.options, env),
+  };
 }

@@ -11,29 +11,42 @@ export class NotificationStore {
   }
 
   private key(audience: AlertAudience, administrator: string): string | null {
-    return audience.scope === "installation" ? "installation" : audience.recipient === administrator ? `account:${administrator}` : null;
+    return audience.scope === "installation"
+      ? "installation"
+      : audience.recipient === administrator
+        ? `account:${administrator}`
+        : null;
   }
 
   hidden(id: string, audience: AlertAudience, administrator: string): boolean {
     const key = this.key(audience, administrator);
-    return !key || Boolean(this.db.prepare("SELECT 1 FROM notification_ack WHERE audience = ? AND id = ?").get(key, id));
+    return (
+      !key || Boolean(this.db.prepare("SELECT 1 FROM notification_ack WHERE audience = ? AND id = ?").get(key, id))
+    );
   }
 
   acknowledge(id: string, audience: AlertAudience, administrator: string): boolean {
     const key = this.key(audience, administrator);
     if (!key) return false;
-    if (!this.db.prepare("INSERT OR IGNORE INTO notification_ack VALUES (?, ?, ?)").run(key, id, Date.now()).changes) return false;
-    this.db.exec("DELETE FROM notification_ack WHERE rowid IN (SELECT rowid FROM notification_ack ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET 4096)");
+    if (!this.db.prepare("INSERT OR IGNORE INTO notification_ack VALUES (?, ?, ?)").run(key, id, Date.now()).changes)
+      return false;
+    this.db.exec(
+      "DELETE FROM notification_ack WHERE rowid IN (SELECT rowid FROM notification_ack ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET 4096)",
+    );
     return true;
   }
 
   retainProviderConditions(keys: string[]): void {
-    this.db.prepare("DELETE FROM notification_conditions WHERE id LIKE 'provider:%' AND id NOT IN (SELECT value FROM json_each(?))")
+    this.db
+      .prepare(
+        "DELETE FROM notification_conditions WHERE id LIKE 'provider:%' AND id NOT IN (SELECT value FROM json_each(?))",
+      )
       .run(JSON.stringify(keys));
   }
 
   clearProviderConditions(slot: string): void {
-    this.db.prepare("DELETE FROM notification_conditions WHERE id = ? OR id LIKE ?")
+    this.db
+      .prepare("DELETE FROM notification_conditions WHERE id = ? OR id LIKE ?")
       .run(`provider:${slot}`, `provider:${slot}:%`);
   }
 

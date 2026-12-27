@@ -31,8 +31,10 @@ function pngParts(png: Buffer) {
     if (type === "IHDR" && offset === 8 && length === 13) header = contents;
     else if (!header) throw invalid();
     else if (type === "IDAT") data.push(contents);
-    else if (type === "IEND" && length === 0 && next === png.length) { ended = true; break; }
-    else if (!(png[offset + 4]! & 32)) throw invalid(); // Unknown critical chunk.
+    else if (type === "IEND" && length === 0 && next === png.length) {
+      ended = true;
+      break;
+    } else if (!(png[offset + 4]! & 32)) throw invalid(); // Unknown critical chunk.
     offset = next;
   }
   if (!header || !ended || !data.length) throw invalid();
@@ -43,34 +45,61 @@ function pngParts(png: Buffer) {
 export function cleanAvatar(value: unknown): Buffer {
   if (typeof value !== "string" || !value || value.length > Math.ceil(maxPngBytes / 3) * 4) throw invalid();
   const png = Buffer.from(value, "base64");
-  if (png.length > maxPngBytes || png.toString("base64") !== value || !png.subarray(0, 8).equals(signature)) throw invalid();
+  if (png.length > maxPngBytes || png.toString("base64") !== value || !png.subarray(0, 8).equals(signature))
+    throw invalid();
   const { header, data } = pngParts(png);
-  if (header.readUInt32BE(0) !== size || header.readUInt32BE(4) !== size || header[8] !== 8
-    || (header[9] !== 2 && header[9] !== 6) || header[10] || header[11] || header[12]) throw invalid();
+  if (
+    header.readUInt32BE(0) !== size ||
+    header.readUInt32BE(4) !== size ||
+    header[8] !== 8 ||
+    (header[9] !== 2 && header[9] !== 6) ||
+    header[10] ||
+    header[11] ||
+    header[12]
+  )
+    throw invalid();
   const row = size * (header[9] === 6 ? 4 : 3) + 1;
   let pixels: Buffer;
-  try { pixels = inflateSync(Buffer.concat(data), { maxOutputLength: size * row }); }
-  catch { throw invalid(); }
+  try {
+    pixels = inflateSync(Buffer.concat(data), { maxOutputLength: size * row });
+  } catch {
+    throw invalid();
+  }
   if (pixels.length !== size * row) throw invalid();
   for (let i = 0; i < pixels.length; i += row) if (pixels[i]! > 4) throw invalid();
-  return Buffer.concat([signature, chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([
+    signature,
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 export class AccountAvatars {
   constructor(private readonly db: DatabaseSync) {
-    db.exec("CREATE TABLE IF NOT EXISTS account_avatars(account_id TEXT PRIMARY KEY, version TEXT NOT NULL, png BLOB NOT NULL)");
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS account_avatars(account_id TEXT PRIMARY KEY, version TEXT NOT NULL, png BLOB NOT NULL)",
+    );
   }
   version(id: string): string | undefined {
-    return this.db.prepare("SELECT version FROM account_avatars WHERE account_id = ?").get(id)?.version as string | undefined;
+    return this.db.prepare("SELECT version FROM account_avatars WHERE account_id = ?").get(id)?.version as
+      string | undefined;
   }
   read(id: string): Uint8Array | undefined {
-    return this.db.prepare("SELECT png FROM account_avatars WHERE account_id = ?").get(id)?.png as Uint8Array | undefined;
+    return this.db.prepare("SELECT png FROM account_avatars WHERE account_id = ?").get(id)?.png as
+      Uint8Array | undefined;
   }
   save(id: string, png: Buffer): string {
     const version = randomUUID();
-    this.db.prepare(`INSERT INTO account_avatars (account_id, version, png) VALUES (?, ?, ?)
-      ON CONFLICT(account_id) DO UPDATE SET version = excluded.version, png = excluded.png`).run(id, version, png);
+    this.db
+      .prepare(
+        `INSERT INTO account_avatars (account_id, version, png) VALUES (?, ?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET version = excluded.version, png = excluded.png`,
+      )
+      .run(id, version, png);
     return version;
   }
-  remove(id: string): void { this.db.prepare("DELETE FROM account_avatars WHERE account_id = ?").run(id); }
+  remove(id: string): void {
+    this.db.prepare("DELETE FROM account_avatars WHERE account_id = ?").run(id);
+  }
 }

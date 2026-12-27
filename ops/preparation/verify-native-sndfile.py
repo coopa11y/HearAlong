@@ -1,10 +1,10 @@
 """Replace the SoundFile wheel's ELF and verify exactly what Linux maps."""
 
 import argparse
+import shutil
 from hashlib import file_digest
 from importlib.util import find_spec
 from pathlib import Path
-import shutil
 
 
 def digest(path: Path) -> str:
@@ -27,10 +27,12 @@ def verify(built: str | None) -> None:
         checksum.write_text(digest(source) + "\n", encoding="ascii")
         shutil.copyfile(source, wheel_library)
     from io import BytesIO
+
     import soundfile
 
-    mapped = {line.split(maxsplit=5)[-1] for line in Path("/proc/self/maps").read_text().splitlines()
-              if "/libsndfile" in line}
+    mapped = {
+        line.split(maxsplit=5)[-1] for line in Path("/proc/self/maps").read_text().splitlines() if "/libsndfile" in line
+    }
     if mapped != {str(wheel_library)} or digest(wheel_library) != checksum.read_text(encoding="ascii").strip():
         raise RuntimeError("SoundFile loaded an unexpected native library")
     for container, subtype in (("WAV", "FLOAT"), ("FLAC", "PCM_16")):

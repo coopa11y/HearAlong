@@ -1,7 +1,7 @@
 import unittest
 
-from preparation_track import Track, read_shared_contract, select_track
 from preparation_errors import PreparationError
+from preparation_track import Track, read_shared_contract, select_track
 
 
 class TrackMarkerContract(unittest.TestCase):
@@ -10,8 +10,12 @@ class TrackMarkerContract(unittest.TestCase):
         regular = {"index": 0, "codec_type": "audio", "tags": {"language": "spa", "title": "Español"}}
         for case in cases:
             with self.subTest(title=case["title"]):
-                candidate = {"index": 1, "codec_type": "audio", "tags": {"language": "spa", "title": case["title"]},
-                             "disposition": {"visual_impaired": int(case["flagged"]), "default": 1}}
+                candidate = {
+                    "index": 1,
+                    "codec_type": "audio",
+                    "tags": {"language": "spa", "title": case["title"]},
+                    "disposition": {"visual_impaired": int(case["flagged"]), "default": 1},
+                }
                 details = {"streams": [regular, candidate]}
                 if case["described"]:
                     self.assertEqual(select_track(details, Track("spa", "description"))["index"], 1)

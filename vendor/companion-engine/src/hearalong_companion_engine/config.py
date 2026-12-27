@@ -11,10 +11,13 @@ class SyncConfig(BaseModel):
     """All tuneable parameters for a sync run."""
 
     device: Literal["auto", "cpu", "cuda"] = Field(
-        "auto", description="Correlation backend: auto uses CUDA when available, cpu disables it, cuda requires it",
+        "auto",
+        description="Correlation backend: auto uses CUDA when available, cpu disables it, cuda requires it",
     )
     threads: int | None = Field(
-        None, ge=1, description="Per-process CPU thread budget; defaults to HEARALONG_PREPARATION_THREADS or usable CPUs",
+        None,
+        ge=1,
+        description="Per-process CPU thread budget; defaults to HEARALONG_PREPARATION_THREADS or usable CPUs",
     )
 
     # analysis
@@ -36,7 +39,9 @@ class SyncConfig(BaseModel):
     anchor_step_sec: float = Field(2.0, description="Step size for anchor search")
 
     # output
-    prepare_audio: bool = Field(False, description="Keep requested original language and prepare stereo during final mux")
+    prepare_audio: bool = Field(
+        False, description="Keep requested original language and prepare stereo during final mux"
+    )
     ad_language: str = Field("eng", description="Language tag for AD track")
     ad_title: str = Field("Audio Description", description="Title for AD track")
     ad_stream: int | None = Field(None, description="Audio stream index of the description in the AD file")
@@ -52,8 +57,12 @@ class SyncConfig(BaseModel):
     warp_lambda_jump: float = Field(2.0, ge=0.0, description="DP penalty weight for offset jumps (per second)")
     warp_lambda_curve: float = Field(5.0, ge=0.0, description="DP penalty weight for curvature (second derivative)")
     warp_lambda_speech: float = Field(0.3, ge=0.0, description="DP bonus weight for speech-rich windows")
-    warp_anchor_fraction: float = Field(0.6, ge=0.1, le=1.0, description="Fraction of decoded points used as PCHIP anchors")
-    warp_discontinuity_threshold: float = Field(2.0, ge=0.5, description="Offset jump (seconds) to declare a timing discontinuity")
+    warp_anchor_fraction: float = Field(
+        0.6, ge=0.1, le=1.0, description="Fraction of decoded points used as PCHIP anchors"
+    )
+    warp_discontinuity_threshold: float = Field(
+        2.0, ge=0.5, description="Offset jump (seconds) to declare a timing discontinuity"
+    )
     warp_search_radius: float | None = Field(
         None,
         description="Per-window video-position search radius in seconds, centred on the "
@@ -88,9 +97,13 @@ class SyncConfig(BaseModel):
         "directly on landmark matches.",
     )
     fp_anchor_min_coverage: float = Field(
-        0.5, ge=0.0, le=1.0,
+        0.5,
+        ge=0.0,
+        le=1.0,
         description="Correlation coverage below which fingerprint anchoring kicks in",
     )
 
     # mode
-    mode: Literal["auto", "offset", "drift", "piecewise", "warp"] = Field("auto", description="auto|offset|drift|piecewise|warp")
+    mode: Literal["auto", "offset", "drift", "piecewise", "warp"] = Field(
+        "auto", description="auto|offset|drift|piecewise|warp"
+    )

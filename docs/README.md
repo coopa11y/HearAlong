@@ -26,7 +26,7 @@ Type in **Search documentation** from any guide or the Wiki homepage. Use **Up/D
 - [Prepared audio storage](prepared-audio-storage.md): keep the default volume or move prepared tracks and receipts to another disk or share.
 - [Companion audio preparation](companion-preparation.md): configure the worker and alignment limits.
 - [Prepare companion audio](media-automation.md): add separate copies, tune ending rules, and review failures.
-- [Integrate Sonarr and Radarr](arr-integration.md): opt into operator-triggered searches for missing companions.
+- [Integrate Sonarr and Radarr](arr-integration.md): report missing titles, sync a companion catalog, request one title or set up [scheduled searches](arr-integration.md#7-scheduled-searches).
 
 ## Reference
 

@@ -1,11 +1,10 @@
 """Segment edges never click: holes fade, contiguous segments leave no silent samples."""
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
-
 from hearalong_companion_engine.models import SegmentMap
 from hearalong_companion_engine.rebuild.stitch import stitch_segments
 from hearalong_companion_engine.rebuild.warp_render import render_from_warp
+from scipy.interpolate import PchipInterpolator
 
 SR = 8000
 
@@ -20,9 +19,15 @@ def _largest_step(y):
 
 
 def _segment(src_start, src_end, dst_start, stretch=1.0):
-    return SegmentMap(src_start=src_start, src_end=src_end, dst_start=dst_start,
-                      dst_end=dst_start + (src_end - src_start) * stretch,
-                      offset=dst_start - src_start, stretch=stretch, confidence=0.9)
+    return SegmentMap(
+        src_start=src_start,
+        src_end=src_end,
+        dst_start=dst_start,
+        dst_end=dst_start + (src_end - src_start) * stretch,
+        offset=dst_start - src_start,
+        stretch=stretch,
+        confidence=0.9,
+    )
 
 
 def test_warp_render_fades_both_sides_of_a_hole():
@@ -49,6 +54,6 @@ def test_contiguous_stitched_segments_leave_no_silent_samples():
         segments.append(_segment(a, b, dst, stretch))
         dst = segments[-1].dst_end
     out = stitch_segments(y, sr, segments, 32.0)
-    body = out[int(1.3 * sr):int(29.9 * sr)]
+    body = out[int(1.3 * sr) : int(29.9 * sr)]
     assert np.count_nonzero(body == 0.0) == 0
     assert _largest_step(body) <= 1.25 * _largest_step(y)

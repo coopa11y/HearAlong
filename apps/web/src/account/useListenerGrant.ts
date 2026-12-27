@@ -27,5 +27,10 @@ export function useListenerGrant(plex: boolean, options: MediaConnectionResult |
     }
     return devices ? { embyDeviceId: choice.id } : { embyUserId: choice.id };
   }
-  return { blocked, selected, reset, fields: { access, onAccess: reset, options, plex, linkVersion, onVerified: setChallenge } };
+  return {
+    blocked,
+    selected,
+    reset,
+    fields: { access, onAccess: reset, options, plex, linkVersion, onVerified: setChallenge },
+  };
 }

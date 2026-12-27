@@ -36,35 +36,46 @@ export function resolveReleaseImages(env) {
     throw new Error("Public release publishing is not enabled. Set HEARALONG_PUBLISH_IMAGES=true to opt in.");
   }
   const namespace = env.HEARALONG_IMAGE_NAMESPACE || env.GITHUB_REPOSITORY_OWNER?.toLowerCase();
-  if (!isValid(namespacePattern, namespace)) throw new Error("Set HEARALONG_IMAGE_NAMESPACE to a lowercase GitHub account or organization name.");
-  return distinctImages(roles.map(role => {
-    const key = `HEARALONG_${role.toUpperCase()}_IMAGE_NAME`;
-    const name = env[key] || (isPrivate ? legacy[role] : undefined);
-    if (!isValid(packagePattern, name)) throw new Error(`Set ${key} to an untagged lowercase GHCR package name.`);
-    rejectLegacyNameForPublic(name, isPrivate);
-    return [role, `ghcr.io/${namespace}/${name}`];
-  }));
+  if (!isValid(namespacePattern, namespace))
+    throw new Error("Set HEARALONG_IMAGE_NAMESPACE to a lowercase GitHub account or organization name.");
+  return distinctImages(
+    roles.map(role => {
+      const key = `HEARALONG_${role.toUpperCase()}_IMAGE_NAME`;
+      const name = env[key] || (isPrivate ? legacy[role] : undefined);
+      if (!isValid(packagePattern, name)) throw new Error(`Set ${key} to an untagged lowercase GHCR package name.`);
+      rejectLegacyNameForPublic(name, isPrivate);
+      return [role, `ghcr.io/${namespace}/${name}`];
+    }),
+  );
 }
 
 export function resolveDeployedImages(env) {
   const isPrivate = readVisibility(env);
   const pins = roles.map(role => env[`HEARALONG_DEPLOYED_${role.toUpperCase()}_IMAGE`]);
   if (pins.some(Boolean) || !isPrivate) {
-    return distinctImages(roles.map((role, index) => {
-      const value = pins[index];
-      const match = isValid(fullPin, value) ? fullPin.exec(value) : null;
-      if (!match) throw new Error(`Set HEARALONG_DEPLOYED_${role.toUpperCase()}_IMAGE to its exact ghcr.io image@sha256 digest reference.`);
-      rejectLegacyNameForPublic(match[2], isPrivate);
-      return [role, value];
-    }));
+    return distinctImages(
+      roles.map((role, index) => {
+        const value = pins[index];
+        const match = isValid(fullPin, value) ? fullPin.exec(value) : null;
+        if (!match)
+          throw new Error(
+            `Set HEARALONG_DEPLOYED_${role.toUpperCase()}_IMAGE to its exact ghcr.io image@sha256 digest reference.`,
+          );
+        rejectLegacyNameForPublic(match[2], isPrivate);
+        return [role, value];
+      }),
+    );
   }
   const targets = resolveReleaseImages(env);
-  return distinctImages(roles.map(role => {
-    const key = `HEARALONG_DEPLOYED_${role.toUpperCase()}_DIGEST`;
-    const digest = env[key];
-    if (!isValid(digestPattern, digest)) throw new Error(`Set ${key} to its exact sha256 digest, or configure all three full image references.`);
-    return [role, `${targets[role]}@${digest}`];
-  }));
+  return distinctImages(
+    roles.map(role => {
+      const key = `HEARALONG_DEPLOYED_${role.toUpperCase()}_DIGEST`;
+      const digest = env[key];
+      if (!isValid(digestPattern, digest))
+        throw new Error(`Set ${key} to its exact sha256 digest, or configure all three full image references.`);
+      return [role, `${targets[role]}@${digest}`];
+    }),
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -73,5 +84,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (mode !== "publish" && mode !== "rescan") throw new Error("Use image-targets.mjs publish or rescan.");
     const images = mode === "publish" ? resolveReleaseImages(process.env) : resolveDeployedImages(process.env);
     for (const [role, image] of Object.entries(images)) console.log(`${role}=${image}`);
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

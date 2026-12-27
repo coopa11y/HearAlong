@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 import logging
+from collections.abc import Iterator
 
 import librosa
 import numpy as np
 from numpy.typing import NDArray
-from hearalong_companion_engine.features.framing import centered_samples
 
+from hearalong_companion_engine.features.framing import centered_samples
 from hearalong_companion_engine.models import FeatureBundle
 
 log = logging.getLogger("hearalong_companion_engine")
@@ -18,7 +18,10 @@ _FULL_MEL_BANDS = 128
 
 
 def _centered_blocks(
-    y: NDArray[np.floating], n_fft: int, hop_length: int, n_frames: int,
+    y: NDArray[np.floating],
+    n_fft: int,
+    hop_length: int,
+    n_frames: int,
 ) -> Iterator[tuple[slice, NDArray[np.floating]]]:
     """Yield contiguous frame ranges with the overlap needed by the FFT."""
     for first in range(0, n_frames, _BLOCK_FRAMES):
@@ -45,13 +48,13 @@ def extract_basic_features(
     full_mel = np.empty((_FULL_MEL_BANDS, n_frames), dtype=mel_dtype)
     # librosa infers an even FFT size from an already-computed spectrogram.
     mel_fft = 2 * (n_fft // 2)
-    filters = [
-        librosa.filters.mel(sr=sr, n_fft=mel_fft, n_mels=bands)
-        for bands in (n_mels, _FULL_MEL_BANDS)
-    ]
+    filters = [librosa.filters.mel(sr=sr, n_fft=mel_fft, n_mels=bands) for bands in (n_mels, _FULL_MEL_BANDS)]
     for columns, samples in _centered_blocks(y, n_fft, hop_length, n_frames):
         rms[columns] = librosa.feature.rms(
-            y=samples, frame_length=n_fft, hop_length=hop_length, center=False,
+            y=samples,
+            frame_length=n_fft,
+            hop_length=hop_length,
+            center=False,
         )[0]
         # Reuse one power spectrogram per block for both mel projections.
         power = np.abs(librosa.stft(samples, n_fft=n_fft, hop_length=hop_length, center=False))

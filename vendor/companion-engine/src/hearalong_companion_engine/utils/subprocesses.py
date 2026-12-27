@@ -7,7 +7,6 @@ import logging
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
 import psutil
 
@@ -41,8 +40,9 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
 def run_tool(cmd: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess[bytes]:
     """Run a tool with captured output; on any interruption the whole process tree is stopped."""
-    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, **no_window()) as proc:
+    with subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window()
+    ) as proc:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except BaseException:
@@ -55,9 +55,7 @@ def _find_binary(name: str) -> str:
     """Locate *name* on PATH or raise."""
     path = shutil.which(name)
     if path is None:
-        raise FileNotFoundError(
-            f"{name} not found on PATH. Install FFmpeg and ensure it is accessible."
-        )
+        raise FileNotFoundError(f"{name} not found on PATH. Install FFmpeg and ensure it is accessible.")
     return path
 
 
@@ -74,8 +72,7 @@ def check_dependencies() -> None:
     if missing:
         names = " and ".join(missing)
         raise FileNotFoundError(
-            f"{names} not found on PATH. "
-            "Install FFmpeg (https://ffmpeg.org) and ensure it is accessible."
+            f"{names} not found on PATH. Install FFmpeg (https://ffmpeg.org) and ensure it is accessible."
         )
 
 

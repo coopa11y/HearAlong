@@ -5,7 +5,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { arrConnectionTestStatuses, type ArrConnectionTestResult, type ArrRole } from "@hearalong/shared";
 import { readRegularJson } from "./preparation-control.js";
 import { parseArrPair } from "./arr-connections.js";
-import { ArrConnectionConflict, arrTestDeadline, controllerPulse, expireArrIntake, withArrIntake } from "./arr-intake.js";
+import {
+  ArrConnectionConflict,
+  arrTestDeadline,
+  controllerPulse,
+  expireArrIntake,
+  withArrIntake,
+} from "./arr-intake.js";
 import { atomicText, exists } from "./state-files.js";
 
 let running = false;
@@ -28,26 +34,34 @@ export async function testArrConnections(input: unknown, guard: () => void): Pro
     await withArrIntake(async () => {
       const pulse = await controllerPulse(state);
       if (!pulse) throw new ArrConnectionConflict("The Arr controller is offline.");
-      if (pulse.connectionTest !== true) throw new ArrConnectionConflict("This Arr controller does not support connection testing.");
+      if (pulse.connectionTest !== true)
+        throw new ArrConnectionConflict("This Arr controller does not support connection testing.");
       await expireArrIntake(root);
-      if (await exists(join(root, "test-handoff.json"))) throw new ArrConnectionConflict("An Arr connection test is already in progress.");
+      if (await exists(join(root, "test-handoff.json")))
+        throw new ArrConnectionConflict("An Arr connection test is already in progress.");
       try {
         await atomicText(file, JSON.stringify({ version: 1, revision, kind, roles }), 0o600, guard, true);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ArrConnectionConflict("An Arr connection test is already in progress.");
+        if ((error as NodeJS.ErrnoException).code === "EEXIST")
+          throw new ArrConnectionConflict("An Arr connection test is already in progress.");
         throw error;
       }
       published = true;
     });
     const deadline = performance.now() + arrTestDeadline;
     while (performance.now() < deadline) {
-      const result = await readRegularJson<{ revision: string; statuses: Record<string, unknown> }>(resultFile, 4096).catch(() => null);
+      const result = await readRegularJson<{ revision: string; statuses: Record<string, unknown> }>(
+        resultFile,
+        4096,
+      ).catch(() => null);
       if (result?.revision === revision) {
         guard();
-        return { results: requestedRoles.map(role => {
-          const status = arrConnectionTestStatuses.find(value => value === result.statuses?.[role]) ?? "unavailable";
-          return { role, status };
-        }) };
+        return {
+          results: requestedRoles.map(role => {
+            const status = arrConnectionTestStatuses.find(value => value === result.statuses?.[role]) ?? "unavailable";
+            return { role, status };
+          }),
+        };
       }
       await delay(250);
     }
@@ -55,10 +69,13 @@ export async function testArrConnections(input: unknown, guard: () => void): Pro
   } finally {
     try {
       // If the controller did not claim this test, discard its transient input.
-      if (published) await withArrIntake(async () => {
-        const queued = await readRegularJson<{ revision: string }>(file, 16384).catch(() => null);
-        if (queued?.revision === revision) await unlink(file).catch(() => undefined);
-      });
-    } finally { running = false; }
+      if (published)
+        await withArrIntake(async () => {
+          const queued = await readRegularJson<{ revision: string }>(file, 16384).catch(() => null);
+          if (queued?.revision === revision) await unlink(file).catch(() => undefined);
+        });
+    } finally {
+      running = false;
+    }
   }
 }

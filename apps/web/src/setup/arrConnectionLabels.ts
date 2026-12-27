@@ -19,7 +19,7 @@ export const arrIntegrations = [
   { kind: "sonarr", name: "Sonarr", media: "TV", roles: ["primary_sonarr", "ad_sonarr"] },
 ] as const;
 
-export type ArrIntegration = typeof arrIntegrations[number];
+export type ArrIntegration = (typeof arrIntegrations)[number];
 
 export function manageArrLabel(integration: ArrIntegration, action = "Manage"): string {
   return `${action} ${integration.name} (${integration.media})`;

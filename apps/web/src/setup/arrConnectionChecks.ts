@@ -8,11 +8,20 @@ export function savedArrConnectionChecks(connections: ArrConnectionInfo[]): Conn
     const primary = connections.find(row => row.role === roles[0]);
     const companion = connections.find(row => row.role === roles[1]);
     if (!primary || !companion) return [];
-    const saved: ArrConnectionEdits = Object.fromEntries([primary, companion].map(({ role, endpoint, libraryRoot }) =>
-      [role, { endpoint, libraryRoot, key: "" }]));
-    return [{ name, check: async signal => {
-      const result = await setupApi.testArrConnections({ kind, roles: saved }, signal);
-      return result.results.map(({ role, status }) => ({ name: arrRoleLabels[role], message: arrConnectionTestLabels[status] }));
-    } }];
+    const saved: ArrConnectionEdits = Object.fromEntries(
+      [primary, companion].map(({ role, endpoint, libraryRoot }) => [role, { endpoint, libraryRoot, key: "" }]),
+    );
+    return [
+      {
+        name,
+        check: async signal => {
+          const result = await setupApi.testArrConnections({ kind, roles: saved }, signal);
+          return result.results.map(({ role, status }) => ({
+            name: arrRoleLabels[role],
+            message: arrConnectionTestLabels[status],
+          }));
+        },
+      },
+    ];
   });
 }

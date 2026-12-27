@@ -3,7 +3,6 @@
 from arr_client import _request_api
 from arr_topology import canonical_absolute, verify_remote
 
-
 BATCH_SIZES = {"movie": 128, "series": 8}
 ROLE_SUFFIX = {"movie": "radarr", "series": "sonarr"}
 
@@ -33,9 +32,14 @@ def title_identity(row, field):
 
 def episode_identity(row, series_id):
     season, episode = row.get("seasonNumber"), row.get("episodeNumber")
-    if (not positive_id(row.get("seriesId")) or row["seriesId"] != series_id or
-            type(season) is not int or not 0 <= season <= 999 or
-            type(episode) is not int or not 1 <= episode <= 9999):
+    if (
+        not positive_id(row.get("seriesId"))
+        or row["seriesId"] != series_id
+        or type(season) is not int
+        or not 0 <= season <= 999
+        or type(episode) is not int
+        or not 1 <= episode <= 9999
+    ):
         raise ValueError("Arr returned an invalid episode identity.")
     return season, episode
 
@@ -48,17 +52,26 @@ def media_state(title, item, kind):
     if kind == "movie":
         present = item.get("hasFile")
         if type(present) is not bool:
-            raise ValueError("Arr returned an ambiguous movie file state.")
+            return "unknown"
     else:
         file_id = item.get("episodeFileId")
         if type(file_id) is not int or file_id < 0:
-            raise ValueError("Arr returned an ambiguous episode file state.")
+            return "unknown"
         present = file_id > 0
     if present:
         return "imported"
     if title.get("monitored") is not True or item.get("monitored") is not True:
         return "not-monitored"
     return "missing"
+
+
+def observation(primary, item, companion, candidate, kind):
+    if primary.get("monitored") is not True or item.get("monitored") is not True:
+        return "ineligible"
+    state = media_state(primary, item, kind)
+    if state == "imported":
+        return media_state(companion, candidate, kind)
+    return "unknown" if state == "unknown" else "ineligible"
 
 
 def display_title(row):
@@ -82,11 +95,22 @@ class Catalog:
 
     def get(self, role, resource, query=None):
         endpoint, *_, key = self.bindings[role]
-        return _request_api(role, endpoint, resource, "GET", query=query, timeout=6, credential=key)
+        return _request_api(
+            role,
+            endpoint,
+            resource,
+            "GET",
+            query=query,
+            timeout=6,
+            credential=key,
+            catalog=resource == self.kind and query is None,
+        )
 
     def titles(self, role):
         field = "tmdbId" if self.kind == "movie" else "tvdbId"
-        return row_index(self.get(role, self.kind), lambda row: title_identity(row, field))
+        rows = self.get(role, self.kind)
+        row_index(rows, lambda row: title_identity(row, "id"))
+        return row_index(rows, lambda row: title_identity(row, field))
 
     def episodes(self, role, title):
         if title is None:
@@ -94,8 +118,9 @@ class Catalog:
         series_id = title.get("id")
         if not positive_id(series_id):
             raise ValueError("Arr returned an invalid series ID.")
-        return row_index(self.get(role, "episode", {"seriesId": series_id}),
-                         lambda row: episode_identity(row, series_id))
+        return row_index(
+            self.get(role, "episode", {"seriesId": series_id}), lambda row: episode_identity(row, series_id)
+        )
 
     def validate_path(self, role, title):
         folder = canonical_absolute(title.get("path"))
@@ -107,26 +132,23 @@ class Catalog:
         self.validate_path(self.primary, primary)
         if companion:
             self.validate_path(self.companion, companion)
+        return self.observed_media(external_id, primary, companion)
+
+    def observed_media(self, external_id, primary, companion):
+        """Read-only observations for a previously path-checked inventory view."""
         title = display_title(primary)
         if self.kind == "movie":
-            eligible = primary.get("monitored") is True and media_state(primary, primary, "movie") == "imported"
-            state = media_state(companion, companion, "movie") if eligible else "ineligible"
+            state = observation(primary, primary, companion, companion, "movie")
             return [(f"tmdb:{external_id}", state, title)]
         if primary.get("monitored") is not True:
             return []
         left = self.episodes(self.primary, primary)
         right = self.episodes(self.companion, companion)
-        return [(f"tvdb:{external_id}:{season}:{episode}",
-                 media_state(companion, right.get((season, episode)), "series")
-                 if row.get("monitored") is True and media_state(primary, row, "series") == "imported" else "ineligible",
-                 f"{title} · S{season:02d}E{episode:02d}" if title else "")
-                for (season, episode), row in left.items()]
-
-    def batch(self, after):
-        left, right = self.titles(self.primary), self.titles(self.companion)
-        ids = sorted(key for key in left if key > after)
-        batch_size = BATCH_SIZES[self.kind]
-        batch = ids[:batch_size]
-        rows = [observation for key in batch for observation in self.observations(key, left[key], right.get(key))]
-        done = len(ids) <= batch_size
-        return rows, 0 if done else batch[-1], done
+        return [
+            (
+                f"tvdb:{external_id}:{season}:{episode}",
+                observation(primary, row, companion, right.get((season, episode)), "series"),
+                f"{title} · S{season:02d}E{episode:02d}" if title else "",
+            )
+            for (season, episode), row in left.items()
+        ]

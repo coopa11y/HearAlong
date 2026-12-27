@@ -7,11 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
-
 from hearalong_companion_engine.cli import app
 from hearalong_companion_engine.models import SyncReport
 from hearalong_companion_engine.utils.subprocesses import _find_binary
+from typer.testing import CliRunner
 
 
 @pytest.fixture(scope="module")
@@ -19,18 +18,49 @@ def media(tmp_path_factory):
     folder = tmp_path_factory.mktemp("output-media")
     video, audio = folder / "episode.mkv", folder / "ad.wav"
     binary = _find_binary("ffmpeg")
-    subprocess.run([
-        binary, "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "lavfi", "-i", "color=c=black:s=32x32:d=0.3",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.3",
-        "-c:v", "mpeg4", "-c:a", "pcm_s16le", "-metadata:s:a:0", "language=eng",
-        "-shortest", str(video),
-    ], check=True, capture_output=True)
-    subprocess.run([
-        binary, "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=0.3",
-        str(audio),
-    ], check=True, capture_output=True)
+    subprocess.run(
+        [
+            binary,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=32x32:d=0.3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=0.3",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "pcm_s16le",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-shortest",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [
+            binary,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:sample_rate=48000:duration=0.3",
+            str(audio),
+        ],
+        check=True,
+        capture_output=True,
+    )
     return video, audio
 
 
@@ -107,11 +137,12 @@ def test_cli_publication_failure_reports_recoverable_file(command, media, tmp_pa
 def test_mux_track_failure_preserves_prior_destination(media, tmp_path):
     import numpy as np
     from hearalong_companion_engine.media.mux import mux_ad_track
+    from hearalong_companion_engine.utils.subprocesses import FFmpegError
 
     video, _ = media
     destination = tmp_path / "existing.mkv"
     destination.write_bytes(b"previous complete media")
-    with pytest.raises(Exception):
+    with pytest.raises(FFmpegError):
         mux_ad_track(video, np.ones(4800), 48000, destination, codec="no_such_encoder")
     assert destination.read_bytes() == b"previous complete media"
 
@@ -215,7 +246,9 @@ def test_mux_conversion_failure_reaps_child_before_cleaning_staging(media, tmp_p
         )
         process = subprocess.Popen(
             [sys.executable, "-c", code, args[-1]],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         started.append((process, Path(args[-1])))
         assert process.stdout.readline().rstrip(b"\r\n") == b"ready"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import NDArray
@@ -52,14 +52,12 @@ def estimate_drift(
         vid = _ds(y_vid).astype(np.float64)
         ad = _ds(y_ad).astype(np.float64)
         sec_per_sample = 1.0 / ds_sr
-        use_raw = True
     else:
         vid = video_features.onset.astype(np.float64)
         ad = ad_features.onset.astype(np.float64)
         hop = video_features.hop_length
         sr = video_features.sr
         sec_per_sample = hop / sr
-        use_raw = False
 
     vid_dur = len(vid) * sec_per_sample
     ad_dur = len(ad) * sec_per_sample
@@ -83,12 +81,22 @@ def estimate_drift(
         if on_progress is not None:
             on_progress(i, n_test_points)
         anchor = _local_offset(
-            vid, ad, float(t), sec_per_sample, window_sec, search_sec,
-            hint_frames=hint_samples, compute=compute,
+            vid,
+            ad,
+            float(t),
+            sec_per_sample,
+            window_sec,
+            search_sec,
+            hint_frames=hint_samples,
+            compute=compute,
         )
         if anchor is not None:
             anchors.append(anchor)
 
+    return _fit_linear_drift(anchors)
+
+
+def _fit_linear_drift(anchors: list[Anchor]) -> tuple[float, float, list[Anchor], float]:
     if len(anchors) < 3:
         log.warning("Too few anchors (%d) for drift estimation", len(anchors))
         return 0.0, 0.0, anchors, 0.0
@@ -104,7 +112,10 @@ def estimate_drift(
     for i, a in enumerate(anchors):
         log.info(
             "  Anchor %2d: AD t=%7.1fs  offset=%+.4fs  score=%.3f",
-            i + 1, a.target_time, a.source_time - a.target_time, a.score,
+            i + 1,
+            a.target_time,
+            a.source_time - a.target_time,
+            a.score,
         )
     weights = np.array([a.score for a in anchors])
 
@@ -145,18 +156,24 @@ def estimate_drift(
         log.warning(
             "Mean residual %.2f s far exceeds linear model — "
             "forcing low confidence (%.3f) to trigger piecewise fallback.",
-            mean_residual, confidence,
+            mean_residual,
+            confidence,
         )
 
     log.info(
         "Drift: %.1f ppm (slope=%.6f, intercept=%.3f s), mean residual=%.4f s, conf=%.3f",
-        drift_ppm, slope, intercept, mean_residual, confidence,
+        drift_ppm,
+        slope,
+        intercept,
+        mean_residual,
+        confidence,
     )
     return drift_ppm, confidence, anchors, intercept
 
 
 def _local_offset(
-    vid: NDArray, ad: NDArray,
+    vid: NDArray,
+    ad: NDArray,
     center_sec: float,
     sec_per_frame: float,
     window_sec: float,
@@ -182,7 +199,7 @@ def _local_offset(
 
     v_seg = vid[v_start:v_end].copy()
     v_seg -= np.mean(v_seg)
-    v_norm = np.sqrt(np.sum(v_seg ** 2))
+    v_norm = np.sqrt(np.sum(v_seg**2))
     if v_norm < 1e-10:
         return None
 

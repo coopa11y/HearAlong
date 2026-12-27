@@ -30,7 +30,17 @@ export async function profilePicture(file: File): Promise<string> {
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("This browser could not prepare the picture.");
-  context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+  context.drawImage(
+    image,
+    (image.naturalWidth - side) / 2,
+    (image.naturalHeight - side) / 2,
+    side,
+    side,
+    0,
+    0,
+    size,
+    size,
+  );
   const prefix = "data:image/png;base64,";
   const data = canvas.toDataURL("image/png");
   if (!data.startsWith(prefix)) throw new Error("This browser could not prepare the picture.");

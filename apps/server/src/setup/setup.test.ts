@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SetupService } from "./service.js";
+import { MediaServerReplacementRequired } from "./provider-identity.js";
 import { SetupStore } from "./store.js";
 import { config } from "../config.js";
 import { verifyAccountPassword } from "./crypto.js";
@@ -26,14 +27,20 @@ async function temporaryRoot(): Promise<string> {
 }
 
 function mockEmby(): void {
-  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-    const url = String(input);
-    const value = url.endsWith("/System/Info") ? { ServerName: "Home Emby", Id: "fixture-emby-id" }
-      : url.endsWith("/Users") ? [{ Id: "owner", Name: "Owner", Policy: { IsDisabled: false } }]
-        : url.endsWith("/Sessions") ? [{ Id: "session", DeviceId: "apple", DeviceName: "Apple TV", Client: "Emby" }]
-          : [{ Name: "Movies", Locations: ["/mnt/Movies"] }];
-    return new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      const value = url.endsWith("/System/Info")
+        ? { ServerName: "Home Emby", Id: "fixture-emby-id" }
+        : url.endsWith("/Users")
+          ? [{ Id: "owner", Name: "Owner", Policy: { IsDisabled: false } }]
+          : url.endsWith("/Sessions")
+            ? [{ Id: "session", DeviceId: "apple", DeviceName: "Apple TV", Client: "Emby" }]
+            : [{ Name: "Movies", Locations: ["/mnt/Movies"] }];
+      return new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
 }
 
 describe("persistent owner setup", () => {
@@ -93,10 +100,17 @@ describe("persistent owner setup", () => {
     store.applyRuntime();
     await store.publishWorkerPolicy();
     const payload = await readFile(filename, "utf8");
-    expect(JSON.parse(payload)).toEqual({ version: 2, revision: expect.any(String),
+    expect(JSON.parse(payload)).toEqual({
+      version: 2,
+      revision: expect.any(String),
       preparation: { minimumConfidence: 0.9, processingDevice: "cpu", track: { language: "eng", kind: "description" } },
-      arrIntegration: { ...store.configuration.arrIntegration, enabled: false, minimumConfidence: 0.9,
-      receiptMappings: [{ canonicalRoot: "/library/movies", outputGroup: "movies" }] } });
+      arrIntegration: {
+        ...store.configuration.arrIntegration,
+        enabled: false,
+        minimumConfidence: 0.9,
+        receiptMappings: [{ canonicalRoot: "/library/movies", outputGroup: "movies" }],
+      },
+    });
     expect(payload).not.toContain("fixture-key-must-stay-private");
     await store.publishWorkerPolicy();
     expect(await readFile(filename, "utf8")).toBe(payload);
@@ -107,7 +121,8 @@ describe("persistent owner setup", () => {
     store.configuration.companionAudio.preparationTrack = { language: "spa", kind: "standard" };
     await store.publishWorkerPolicy();
     expect(JSON.parse(await readFile(filename, "utf8"))).toMatchObject({
-      version: 2, preparation: { track: { language: "spa", kind: "standard" } },
+      version: 2,
+      preparation: { track: { language: "spa", kind: "standard" } },
     });
   });
 
@@ -117,29 +132,54 @@ describe("persistent owner setup", () => {
     await store.initialize(logger);
     store.configuration.emby = { url: "http://emby.test", serverName: "Emby" };
     store.configuration.access.userId = "old-profile";
-    store.configuration.setup = { completed: true, currentStep: "review", completedSteps: ["security", "emby", "access", "media", "companion-audio", "review"] };
+    store.configuration.setup = {
+      completed: true,
+      currentStep: "review",
+      completedSteps: ["security", "emby", "access", "media", "companion-audio", "review"],
+    };
     store.secrets.embyApiKey = "old-api-key";
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL(String(input));
       expect(new Headers(init?.headers).get("Authorization")).toContain('Token="new-api-key"');
       expect(new Headers(init?.headers).has("X-Emby-Token")).toBe(false);
       expect(pathname).toMatch(/^\/jellyfin\//);
-      return Response.json(pathname.endsWith("/System/Info") ? { ServerName: "Fixture Jellyfin", ProductName: "Jellyfin Server", Id: "fixture-jellyfin-id" } : []);
+      return Response.json(
+        pathname.endsWith("/System/Info")
+          ? { ServerName: "Fixture Jellyfin", ProductName: "Jellyfin Server", Id: "fixture-jellyfin-id" }
+          : [],
+      );
     });
     vi.stubGlobal("fetch", fetcher);
     const service = new SetupService(store);
     await expect(service.testEmby("http://jellyfin.test/jellyfin", "", "jellyfin")).rejects.toThrow("API key");
     expect(fetcher).not.toHaveBeenCalled();
-    await service.emby("http://jellyfin.test/jellyfin", "new-api-key", "jellyfin");
-    expect(store.configuration.setup).toMatchObject({ completed: false, currentStep: "access", completedSteps: ["security", "emby", "companion-audio"] });
+    const replace = (confirmation?: string) =>
+      service.emby("http://jellyfin.test/jellyfin", "new-api-key", "jellyfin", undefined, confirmation);
+    const pending = await replace().catch((error: unknown) => error);
+    if (!(pending instanceof MediaServerReplacementRequired)) throw new Error("Expected a replacement confirmation");
+    expect(store.configuration.access.userId).toBe("old-profile");
+    expect(store.secrets.embyApiKey).toBe("old-api-key");
+    await replace(pending.confirmation);
+    expect(store.configuration.setup).toMatchObject({
+      completed: false,
+      currentStep: "access",
+      completedSteps: ["security", "emby", "companion-audio"],
+    });
     expect(store.configuration.access.userId).toBe("");
     expect(config.mediaProvider).toBe("jellyfin");
     const tested = await service.testEmby("http://jellyfin.test/jellyfin", "", "jellyfin");
     expect(tested.serverIdentity).toMatch(/^[a-f0-9]{64}$/);
-    expect(service.status(false).draft.emby).toEqual({ provider: "jellyfin", url: "http://jellyfin.test/jellyfin",
-      serverName: "Fixture Jellyfin", apiKeyConfigured: true, serverIdentity: tested.serverIdentity });
+    expect(service.status(false).draft.emby).toEqual({
+      provider: "jellyfin",
+      url: "http://jellyfin.test/jellyfin",
+      serverName: "Fixture Jellyfin",
+      apiKeyConfigured: true,
+      serverIdentity: tested.serverIdentity,
+    });
     await expect(service.finish()).rejects.toThrow("Save all required settings before enabling playback.");
-    expect(JSON.stringify(JSON.parse(await readFile(store.statePath, "utf8")).configuration)).not.toContain("new-api-key");
+    expect(JSON.stringify(JSON.parse(await readFile(store.statePath, "utf8")).configuration)).not.toContain(
+      "new-api-key",
+    );
   });
 
   it("completes every phase and keeps credentials outside the public configuration object", async () => {
@@ -156,7 +196,12 @@ describe("persistent owner setup", () => {
     await service.access({ userId: "owner", allowAllDevices: false, allowedDevices: ["apple"] });
     await service.library({ refreshIntervalMinutes: 60 });
     await service.mediaPaths([{ embyPath: "/mnt/Movies", containerPath: normal }]);
-    await service.saveCompanionAudio({ source: "separate-library", pathMappings: [{ normalPath: normal, companionPath: described }], processingDevice: "cpu", minimumConfidence: 0.9 });
+    await service.saveCompanionAudio({
+      source: "separate-library",
+      pathMappings: [{ normalPath: normal, companionPath: described }],
+      processingDevice: "cpu",
+      minimumConfidence: 0.9,
+    });
     await service.finish();
 
     const pair = JSON.parse(await readFile(store.statePath, "utf8"));
@@ -164,7 +209,14 @@ describe("persistent owner setup", () => {
     const secrets = JSON.stringify(pair.secrets);
     expect(store.configuration.setup.completed).toBe(true);
     expect(store.configuration.library).toEqual({ refreshIntervalMinutes: 60 });
-    expect(store.configuration.setup.completedSteps).toEqual(["security", "emby", "access", "media", "companion-audio", "review"]);
+    expect(store.configuration.setup.completedSteps).toEqual([
+      "security",
+      "emby",
+      "access",
+      "media",
+      "companion-audio",
+      "review",
+    ]);
     expect(configuration).not.toContain("dedicated-api-key");
     expect(configuration).not.toContain("correct horse battery staple");
     expect(secrets).toContain("dedicated-api-key");
@@ -181,6 +233,13 @@ describe("persistent owner setup", () => {
     vi.stubEnv("ALIGNED_AUDIO_ROOT", prepared);
     const mapping = { embyPath: "/provider/videos", containerPath: library };
     await service.mediaPaths([{ ...mapping, alignedAudioGroup: "Movies" }]);
+    await expect(
+      service.mediaPaths([mapping, { embyPath: "/provider/videos/", containerPath: prepared }]),
+    ).rejects.toThrow("duplicate folder");
+    await expect(
+      service.mediaPaths([mapping, { embyPath: "/provider/films", containerPath: library + "/" }]),
+    ).rejects.toThrow("duplicate folder");
+    expect(serviceStore.configuration.mediaPaths).toHaveLength(1);
     const primary = path.join(library, "Fixture.mkv");
     const audio = Buffer.from("synthetic prepared audio");
     const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -189,12 +248,24 @@ describe("persistent owner setup", () => {
     await writeFile(primary, "synthetic primary");
     await writeFile(path.join(folder, "Fixture.mka"), audio);
     const primaryStat = await stat(primary, { bigint: true });
-    await writeFile(path.join(folder, "Fixture.hearalong.json"), JSON.stringify({
-      version: 1, state: "ready", sourcePath: "/provider/videos/Fixture.mkv", audioFile: "Fixture.mka",
-      streamTitle: "English Audio Description", confidence: 0.98, adsyncRevision: PREPARATION_ENGINE_REVISION,
-      sourceSha256: digest("synthetic primary"), adSourceSha256: digest("synthetic companion"), audioSha256: digest(audio),
-      generatedAt: new Date().toISOString(), sourceSize: String(primaryStat.size), sourceMtimeNs: String(primaryStat.mtimeNs),
-    }));
+    await writeFile(
+      path.join(folder, "Fixture.hearalong.json"),
+      JSON.stringify({
+        version: 1,
+        state: "ready",
+        sourcePath: "/provider/videos/Fixture.mkv",
+        audioFile: "Fixture.mka",
+        streamTitle: "English Audio Description",
+        confidence: 0.98,
+        adsyncRevision: PREPARATION_ENGINE_REVISION,
+        sourceSha256: digest("synthetic primary"),
+        adSourceSha256: digest("synthetic companion"),
+        audioSha256: digest(audio),
+        generatedAt: new Date().toISOString(),
+        sourceSize: String(primaryStat.size),
+        sourceMtimeNs: String(primaryStat.mtimeNs),
+      }),
+    );
     const resolve = () => loadAlignedAudioReceipt(primary, prepared, 0.9, serviceStore.configuration.mediaPaths);
     expect((await resolve()).status).toBe("ready");
     await service.mediaPaths([mapping]);
@@ -202,7 +273,9 @@ describe("persistent owner setup", () => {
     expect((await resolve()).status).toBe("ready");
     expect(service.status(false).draft.companionAudio.preparedAudioPath).toBe(prepared);
     expect(service.status(true).draft.companionAudio.preparedAudioPath).toBeUndefined();
-    await expect(service.mediaPaths([{ ...mapping, alignedAudioGroup: "../wrong" }])).rejects.toThrow("single directory name");
+    await expect(service.mediaPaths([{ ...mapping, alignedAudioGroup: "../wrong" }])).rejects.toThrow(
+      "single directory name",
+    );
     expect((await resolve()).status).toBe("ready");
     await service.mediaPaths([{ ...mapping, alignedAudioGroup: "" }]);
     expect(serviceStore.configuration.mediaPaths[0]?.alignedAudioGroup).toBeUndefined();
@@ -257,7 +330,10 @@ describe("persistent owner setup", () => {
       await expect(recoverOwner(root, backup, "recovered-fixture-password")).rejects.toThrow(/volume is in use/);
       expect(await readFile(store.statePath, "utf8")).toBe(original);
       expect(accounts.session(token)).not.toBeNull();
-    } finally { release(); accounts.close(); }
+    } finally {
+      release();
+      accounts.close();
+    }
 
     const blocker = path.join(root, "policy-blocker");
     await writeFile(blocker, "fixture");
@@ -269,9 +345,12 @@ describe("persistent owner setup", () => {
     await recoverOwner(root, backup, "recovered-fixture-password");
     const reopened = new SetupStore(root);
     await reopened.initialize(logger);
-    expect(await verifyAccountPassword("recovered-fixture-password", {
-      hash: reopened.secrets.ownerPasswordHash, salt: reopened.secrets.ownerPasswordSalt,
-    })).toBe(true);
+    expect(
+      await verifyAccountPassword("recovered-fixture-password", {
+        hash: reopened.secrets.ownerPasswordHash,
+        salt: reopened.secrets.ownerPasswordSalt,
+      }),
+    ).toBe(true);
     expect(reviewOwnerRecovery(root)).toMatchObject({ activeSessions: 0 });
   });
 
@@ -295,9 +374,18 @@ describe("persistent owner setup", () => {
     const database = (root: string) => path.join(root, "accounts.sqlite");
     const accounts = new AccountStore(database(source));
     const digest = { salt: store.secrets.ownerPasswordSalt, hash: store.secrets.ownerPasswordHash };
-    const admin = accounts.create("Delegated admin", "admin", { embyUserId: null, embyDeviceId: null, grantSource: null }, digest);
-    const listener = accounts.create("Shared listener", "listener",
-      { embyUserId: null, embyDeviceId: "device", grantSource: "fixture-server" }, digest);
+    const admin = accounts.create(
+      "Delegated admin",
+      "admin",
+      { embyUserId: null, embyDeviceId: null, grantSource: null },
+      digest,
+    );
+    const listener = accounts.create(
+      "Shared listener",
+      "listener",
+      { embyUserId: null, embyDeviceId: "device", grantSource: "fixture-server" },
+      digest,
+    );
     const cookie = accounts.issueSession(listener.id, Date.now() + 60_000, true);
     const ownerCookie = accounts.issueSession(OWNER_ID, Date.now() + 60_000, true);
     accounts.close();
@@ -311,15 +399,24 @@ describe("persistent owner setup", () => {
 
     await expect(beginRestore(source)).rejects.toThrow("empty configuration volume");
     await beginRestore(restored);
-    for (const name of ["setup-state.json", "accounts.sqlite"]) await copyFile(path.join(archive, name), path.join(restored, name));
+    for (const name of ["setup-state.json", "accounts.sqlite"])
+      await copyFile(path.join(archive, name), path.join(restored, name));
     vi.stubEnv("HEARALONG_CONFIG_DIR", restored);
     await expect(createApp()).rejects.toThrow("Backup restore is pending");
-    expect(reviewOwnerRecovery(restored)).toMatchObject({ activeSessions: 2, grants: [{ username: "Shared listener", device: "device" }] });
+    expect(reviewOwnerRecovery(restored)).toMatchObject({
+      activeSessions: 2,
+      grants: [{ username: "Shared listener", device: "device" }],
+    });
     await expect(finishRestore(restored, "archived-owner-test-password")).rejects.toThrow("different owner password");
 
-    const interrupted = vi.spyOn(SetupStore.prototype, "update").mockRejectedValueOnce(new Error("interrupted fixture write"));
-    try { await expect(finishRestore(restored, "fresh-restore-test-password")).rejects.toThrow("interrupted fixture write"); }
-    finally { interrupted.mockRestore(); }
+    const interrupted = vi
+      .spyOn(SetupStore.prototype, "update")
+      .mockRejectedValueOnce(new Error("interrupted fixture write"));
+    try {
+      await expect(finishRestore(restored, "fresh-restore-test-password")).rejects.toThrow("interrupted fixture write");
+    } finally {
+      interrupted.mockRestore();
+    }
     expect(await pendingRestore(restored)).toBe(true);
     await expect(createApp()).rejects.toThrow("Backup restore is pending");
     await finishRestore(restored, "fresh-restore-test-password");
@@ -327,9 +424,12 @@ describe("persistent owner setup", () => {
 
     const fresh = new SetupStore(restored);
     await fresh.initialize(logger);
-    expect(await verifyAccountPassword("fresh-restore-test-password", {
-      salt: fresh.secrets.ownerPasswordSalt, hash: fresh.secrets.ownerPasswordHash,
-    })).toBe(true);
+    expect(
+      await verifyAccountPassword("fresh-restore-test-password", {
+        salt: fresh.secrets.ownerPasswordSalt,
+        hash: fresh.secrets.ownerPasswordHash,
+      }),
+    ).toBe(true);
     expect(fresh.secrets.ownerSessionSigningKey).not.toBe(store.secrets.ownerSessionSigningKey);
     const reopened = new AccountStore(database(restored));
     try {
@@ -337,10 +437,14 @@ describe("persistent owner setup", () => {
       expect(reopened.session(ownerCookie)).toBeNull();
       expect(reopened.account(admin.id)?.enabled).toBe(false);
       expect(reopened.account(listener.id)?.enabled).toBe(false);
-      expect(await verifyAccountPassword("archived-owner-test-password", reopened.credentials(listener.username)!.digest)).toBe(false);
+      expect(
+        await verifyAccountPassword("archived-owner-test-password", reopened.credentials(listener.username)!.digest),
+      ).toBe(false);
       reopened.changeManagedAccount(listener.id, { digest, enabled: true });
       expect(reopened.forMediaServer(reopened.account(listener.id)!, "fixture-server").embyDeviceId).toBeNull();
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
   });
 
   it("does not leak a denied candidate into memory, the next save or a restart", async () => {
@@ -348,8 +452,15 @@ describe("persistent owner setup", () => {
     const store = new SetupStore(root);
     await store.initialize(logger);
     const before = await readFile(store.statePath, "utf8");
-    const guard = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw new Error("Lost authorization at commit"); });
-    await expect(new SetupService(store).security("Uncommitted owner", "generated-fixture-value", guard)).rejects.toThrow("Lost authorization");
+    const guard = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error("Lost authorization at commit");
+      });
+    await expect(
+      new SetupService(store).security("Uncommitted owner", "generated-fixture-value", guard),
+    ).rejects.toThrow("Lost authorization");
     expect(store.configuration.owner.name).not.toBe("Uncommitted owner");
     expect(await readFile(store.statePath, "utf8")).toBe(before);
     await new SetupService(store).library({ refreshIntervalMinutes: 60 });
@@ -375,33 +486,57 @@ describe("persistent owner setup", () => {
     });
     const databasePath = path.join(root, "accounts.sqlite");
     const db = new AccountStore(databasePath);
-    const profile = db.create("Fixture listener", "listener", { embyUserId: "listener", embyDeviceId: null, grantSource: "fixture-profile" },
-      { salt: store.secrets.ownerPasswordSalt, hash: store.secrets.ownerPasswordHash });
+    const profile = db.create(
+      "Fixture listener",
+      "listener",
+      { embyUserId: "listener", embyDeviceId: null, grantSource: "fixture-profile" },
+      { salt: store.secrets.ownerPasswordSalt, hash: store.secrets.ownerPasswordHash },
+    );
     const expiry = Date.now() + 60_000;
     const owner = db.issueSession("owner:formerly-valid", expiry);
     const listener = db.issueSession(profile.id, expiry);
     db.close();
     const before = JSON.parse(await readFile(store.statePath, "utf8"));
     const stop = acquireConfigLease(root);
-    try { await expect(resetOwnerPassword(root, "fresh-fixture-password")).rejects.toThrow("volume is in use"); }
-    finally { stop(); }
+    try {
+      await expect(resetOwnerPassword(root, "fresh-fixture-password")).rejects.toThrow("volume is in use");
+    } finally {
+      stop();
+    }
     expect(JSON.parse(await readFile(store.statePath, "utf8"))).toEqual(before);
     await resetOwnerPassword(root, "fresh-fixture-password");
     const after = JSON.parse(await readFile(store.statePath, "utf8"));
     expect({ ...after.configuration, generation: before.configuration.generation }).toEqual(before.configuration);
-    const { ownerPasswordHash, ownerPasswordSalt, ownerSessionSigningKey, generation: _generation, ...unchanged } = after.secrets;
-    expect({ ...unchanged, generation: before.secrets.generation, ownerPasswordHash: before.secrets.ownerPasswordHash,
-      ownerPasswordSalt: before.secrets.ownerPasswordSalt, ownerSessionSigningKey: before.secrets.ownerSessionSigningKey }).toEqual(before.secrets);
+    const {
+      ownerPasswordHash,
+      ownerPasswordSalt,
+      ownerSessionSigningKey,
+      generation: _generation,
+      ...unchanged
+    } = after.secrets;
+    expect({
+      ...unchanged,
+      generation: before.secrets.generation,
+      ownerPasswordHash: before.secrets.ownerPasswordHash,
+      ownerPasswordSalt: before.secrets.ownerPasswordSalt,
+      ownerSessionSigningKey: before.secrets.ownerSessionSigningKey,
+    }).toEqual(before.secrets);
     expect(ownerSessionSigningKey).not.toBe(before.secrets.ownerSessionSigningKey);
-    expect(await verifyAccountPassword("previous-fixture-password", { hash: ownerPasswordHash, salt: ownerPasswordSalt })).toBe(false);
-    expect(await verifyAccountPassword("fresh-fixture-password", { hash: ownerPasswordHash, salt: ownerPasswordSalt })).toBe(true);
+    expect(
+      await verifyAccountPassword("previous-fixture-password", { hash: ownerPasswordHash, salt: ownerPasswordSalt }),
+    ).toBe(false);
+    expect(
+      await verifyAccountPassword("fresh-fixture-password", { hash: ownerPasswordHash, salt: ownerPasswordSalt }),
+    ).toBe(true);
     const reopened = new AccountStore(databasePath);
     try {
       expect(reopened.session(owner)).toBeNull();
       expect(reopened.session(listener)?.accountId).toBe(profile.id);
       expect(reopened.forMediaServer(profile, "fixture-profile").embyUserId).toBe("listener");
       expect(reopened.recentSecurityEvents()).toMatchObject([{ action: "offline-owner-reset", target: OWNER_ID }]);
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
   });
 
   it("refuses pre-release setup state without rewriting it", async () => {
@@ -428,10 +563,13 @@ describe("persistent owner setup", () => {
     vi.stubEnv("EMBY_URL", "http://emby");
     vi.stubEnv("EMBY_API_KEY", "key");
     vi.stubEnv("EMBY_USER_ID", "user");
-    vi.stubEnv("HEARALONG_COMPANION_PATH_MAPPINGS", JSON.stringify([
-      { normalPath: "/media/movies", companionPath: "/media/movies-ad" },
-      { normalPath: "/media/tv", companionPath: "/media/tv-ad" },
-    ]));
+    vi.stubEnv(
+      "HEARALONG_COMPANION_PATH_MAPPINGS",
+      JSON.stringify([
+        { normalPath: "/media/movies", companionPath: "/media/movies-ad" },
+        { normalPath: "/media/tv", companionPath: "/media/tv-ad" },
+      ]),
+    );
 
     const store = new SetupStore(root);
     await store.initialize(logger);

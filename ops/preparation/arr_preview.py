@@ -1,13 +1,12 @@
 """Read-only preview of companion candidates; never dispatches a search."""
 
-from argparse import ArgumentParser
-from dataclasses import dataclass
 import json
 import sys
+from argparse import ArgumentParser
+from dataclasses import dataclass
 
 from arr_topology import canonical_absolute, load_manifest, read_manifest_bindings, verify_remote
 from companion_search import MANIFEST_PATH, positive_id, remote_call, search_identity, target_roles
-
 
 MAX_TARGETS = 20
 
@@ -68,8 +67,10 @@ class Preview:
     def lookup(self, role, target):
         movie = target.kind == "movie"
         resource, external_field = ("movie", "tmdbId") if movie else ("series", "tvdbId")
-        title = match(self.read(role, resource, **{external_field: target.external_id}),
-                      lambda row: integer_matches(row, external_field, target.external_id))
+        title = match(
+            self.read(role, resource, **{external_field: target.external_id}),
+            lambda row: integer_matches(row, external_field, target.external_id),
+        )
         if title is None:
             return None, None
         path = canonical_absolute(title.get("path"))
@@ -80,8 +81,10 @@ class Preview:
         if movie:
             return title, title
         coordinates = (("seriesId", title_id), ("seasonNumber", target.season), ("episodeNumber", target.episode))
-        return title, match(self.read(role, "episode", seriesId=title_id),
-                            lambda row: all(integer_matches(row, field, value) for field, value in coordinates))
+        return title, match(
+            self.read(role, "episode", seriesId=title_id),
+            lambda row: all(integer_matches(row, field, value) for field, value in coordinates),
+        )
 
     def classify(self, target):
         primary_role, companion_role = target_roles(target.kind)
@@ -100,7 +103,11 @@ class Preview:
             return state
         profile_id = positive_id(companion, "qualityProfileId")
         profile = self.read(companion_role, f"qualityprofile/{profile_id}")
-        if not isinstance(profile, dict) or not integer_matches(profile, "id", profile_id) or profile.get("upgradeAllowed") is not False:
+        if (
+            not isinstance(profile, dict)
+            or not integer_matches(profile, "id", profile_id)
+            or profile.get("upgradeAllowed") is not False
+        ):
             return "companion-profile-not-eligible"
         return "missing-monitored-companion"
 
@@ -138,8 +145,10 @@ def preview(manifest, targets):
     if len(set(identities)) != len(identities):
         raise ValueError("Preview targets must be distinct.")
     inspection = Preview(read_manifest_bindings(manifest))
-    return [{"identity": identity, "state": inspection.classify(target)}
-            for identity, target in zip(identities, targets, strict=True)]
+    return [
+        {"identity": identity, "state": inspection.classify(target)}
+        for identity, target in zip(identities, targets, strict=True)
+    ]
 
 
 def main():

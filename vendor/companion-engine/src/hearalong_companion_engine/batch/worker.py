@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import sys
-import traceback
+from pathlib import Path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,8 +15,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     spec = json.loads(Path(args[0]).read_text(encoding="utf-8"))
     threads = int(spec["threads"])
-    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-                 "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
+    for name in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "BLIS_NUM_THREADS",
+    ):
         os.environ[name] = str(max(1, threads // 2))
     os.environ["HEARALONG_PREPARATION_THREADS"] = str(threads)
 
@@ -28,23 +33,30 @@ def main(argv: list[str] | None = None) -> int:
     from hearalong_companion_engine.logging import setup_logging
     from hearalong_companion_engine.media.output import OutputPublicationError
 
-    setup_logging()
+    log = setup_logging()
     payload = {"attempt_id": spec["attempt_id"], "status": "failed"}
     code = 2
     try:
         config = SyncConfig.model_validate({**spec["config"], "prepare_audio": spec.get("prepare", True)})
         from hearalong_companion_engine.quality import verify_media_sync, verify_video_preservation
-        payload.update(execute_transaction(spec, config, run_pipeline=run_pipeline,
-                                           verify_media_sync=verify_media_sync,
-                                           verify_video_preservation=verify_video_preservation))
+
+        payload.update(
+            execute_transaction(
+                spec,
+                config,
+                run_pipeline=run_pipeline,
+                verify_media_sync=verify_media_sync,
+                verify_video_preservation=verify_video_preservation,
+            )
+        )
         code = 0 if payload["status"] == "completed" else 1
     except OutputPublicationError as exc:
         payload["error"] = str(exc)
         payload["retained_local_path"] = str(exc.local_path)
-        traceback.print_exc()
+        log.exception("Episode publication failed; local output retained")
     except Exception as exc:
         payload["error"] = f"{type(exc).__name__}: {exc}"
-        traceback.print_exc()
+        log.exception("Episode processing failed")
     # A report/receipt write can fail after rendering just like a transfer can.
     # Keep the local artifact and journal for both kinds of failure.
     progress = read_record(spec.get("progress_path", ""))

@@ -8,9 +8,10 @@ their existing NumPy/SciPy implementations.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
-from typing import Callable
+from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -33,8 +34,8 @@ def sliding_window_energy(xp, region, length: int):
     npos = region.size - length + 1
     cumulative = xp.empty(region.size + 1, dtype=xp.float64)
     cumulative[0] = 0.0
-    xp.cumsum(region ** 2, out=cumulative[1:])
-    energy = cumulative[length:length + npos] - cumulative[:npos]
+    xp.cumsum(region**2, out=cumulative[1:])
+    energy = cumulative[length : length + npos] - cumulative[:npos]
     tolerance = 4 * np.finfo(np.float64).eps * region.size * float(cumulative[-1])
     return energy, energy > max(tolerance, 1e-20)
 
@@ -46,7 +47,9 @@ def _normalize(xp, raw, region, length: int, template_energy: float):
 
 
 def _cpu_normalized(
-    region: NDArray, template: NDArray, template_energy: float,
+    region: NDArray,
+    template: NDArray,
+    template_energy: float,
 ) -> NDArray:
     raw = scipy_fftconvolve(region, template[::-1], mode="valid")
     return _normalize(np, raw, region, len(template), template_energy)
@@ -72,16 +75,21 @@ class _CudaEngine:
             # Probe the actual FFT, normalization kernels, and host transfer.
             # Device enumeration alone misses absent CUDA DLLs / NVRTC errors.
             result = self.normalized_correlation(
-                np.array([1., 2., 3.]), np.array([1., 2.]), np.sqrt(5.),
+                np.array([1.0, 2.0, 3.0]),
+                np.array([1.0, 2.0]),
+                np.sqrt(5.0),
             )
-            if not np.allclose(result, [1., 8. / np.sqrt(65.)], atol=1e-12):
+            if not np.allclose(result, [1.0, 8.0 / np.sqrt(65.0)], atol=1e-12):
                 raise RuntimeError("CUDA correlation self-check returned incorrect values")
         except Exception:
             self.close()
             raise
 
     def normalized_correlation(
-        self, region: NDArray, template: NDArray, template_energy: float,
+        self,
+        region: NDArray,
+        template: NDArray,
+        template_energy: float,
     ) -> NDArray:
         cp = self.cp
         with self._device, self._stream, cp.cuda.using_allocator(self._pool.malloc):
@@ -97,7 +105,9 @@ class _CudaEngine:
         cp = self.cp
         with self._device, self._stream, cp.cuda.using_allocator(self._pool.malloc):
             result = self._fftconvolve(
-                cp.asarray(a, dtype=cp.float64), cp.asarray(b, dtype=cp.float64), mode=mode,
+                cp.asarray(a, dtype=cp.float64),
+                cp.asarray(b, dtype=cp.float64),
+                mode=mode,
             )
             return cp.asnumpy(result, blocking=True)
 
@@ -155,6 +165,7 @@ class CorrelationBackend:
             try:
                 self._cuda = self._executor.submit(_load_cuda).result()
             except Exception as exc:
+                log.debug("CUDA load or device self-check failed", exc_info=True)
                 self._executor.shutdown(wait=True)
                 self._executor = None
                 self._failure(exc)
@@ -184,12 +195,13 @@ class CorrelationBackend:
     def prefers_cuda(self, region_samples: int, template_samples: int) -> bool:
         """Whether these dimensions merit GPU execution for this run."""
         return self.active_backend == "cuda" and (
-            self.requested_backend == "cuda"
-            or region_samples + template_samples >= self._min_cuda_samples
+            self.requested_backend == "cuda" or region_samples + template_samples >= self._min_cuda_samples
         )
 
     def _execute(
-        self, samples: tuple[int, int], cpu_fn: Callable[[], NDArray],
+        self,
+        samples: tuple[int, int],
+        cpu_fn: Callable[[], NDArray],
         gpu_fn: Callable[[_CudaEngine], NDArray],
     ) -> NDArray:
         if self._closed:
@@ -205,6 +217,7 @@ class CorrelationBackend:
                         if not np.isfinite(result).all():
                             raise RuntimeError("CUDA correlation returned nonfinite values")
                     except Exception as exc:
+                        log.debug("CUDA execution failed for input sizes %s", samples, exc_info=True)
                         self._failure(exc)
                     else:
                         self.gpu_calls += 1
@@ -215,7 +228,11 @@ class CorrelationBackend:
         return result
 
     def normalized_correlation(
-        self, region: NDArray, template: NDArray, *, template_energy: float | None = None,
+        self,
+        region: NDArray,
+        template: NDArray,
+        *,
+        template_energy: float | None = None,
     ) -> NDArray:
         """Valid-mode sliding dot products divided by per-position energy.
 
@@ -230,7 +247,7 @@ class CorrelationBackend:
         if template.size == 0 or region.size < template.size:
             return np.empty(0, dtype=np.float64)
         if template_energy is None:
-            template_energy = float(np.sqrt(np.sum(template ** 2)))
+            template_energy = float(np.sqrt(np.sum(template**2)))
         if template_energy < 1e-10:
             return np.zeros(region.size - template.size + 1, dtype=np.float64)
         return self._execute(
@@ -266,7 +283,7 @@ class CorrelationBackend:
                 raise RuntimeError("CUDA backend is not active")
             return self._executor.submit(self._cuda.memory_info).result()
 
-    def __enter__(self) -> CorrelationBackend:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc_info) -> None:

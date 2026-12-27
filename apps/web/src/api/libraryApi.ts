@@ -1,22 +1,46 @@
-import type { LibraryResponse, LibraryScanStatus } from "@hearalong/shared";
-import { hearAlongFetch } from "./request.js";
+import type { LibraryResponse, LibraryScanStatus, SetupStatus } from "@hearalong/shared";
+import { request, body, SetupRequestError } from "./settingsRequest.js";
 
-interface ApiError { error?: string }
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await hearAlongFetch(url, { ...init, cache: "no-store" });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as ApiError | null;
-    throw new Error(body?.error ?? "HearAlong could not load the library.");
+async function saveSchedule(refreshIntervalMinutes: number, previous: number) {
+  try {
+    return await request<SetupStatus>("/api/setup/library", {
+      method: "POST",
+      headers: { "If-Match": `"library-${previous}"` },
+      body: body({ refreshIntervalMinutes }),
+    });
+  } catch (error) {
+    if (!(error instanceof SetupRequestError) || error.code !== "outcome_unknown") throw error;
+    const latest = await request<SetupStatus>("/api/setup/status").catch(() => null);
+    if (
+      latest &&
+      latest.account?.role === "admin" &&
+      latest.draft.library.refreshIntervalMinutes === refreshIntervalMinutes
+    )
+      return latest;
+    throw error;
   }
-  return response.json() as Promise<T>;
 }
 
-const scoped = (route: string, server?: string) => server === undefined ? route : `${route}?server=${encodeURIComponent(server)}`;
+const scoped = (route: string, server?: string) =>
+  server === undefined ? route : `${route}?server=${encodeURIComponent(server)}`;
 
 export const libraryApi = {
-  languageOptions: (signal: AbortSignal) => request<Pick<LibraryResponse, "primaryLanguages" | "companionLanguages" | "scanning">>("/api/library?limit=1", { signal }),
-  browse: (filters: { primaryLanguage: string; companion: string; trackType: string; mediaType: string; search: string; offset?: number }, signal?: AbortSignal) => {
+  saveSchedule,
+  languageOptions: (signal: AbortSignal) =>
+    request<Pick<LibraryResponse, "primaryLanguages" | "companionLanguages" | "scanning">>("/api/library?limit=1", {
+      signal,
+    }),
+  browse: (
+    filters: {
+      primaryLanguage: string;
+      companion: string;
+      trackType: string;
+      mediaType: string;
+      search: string;
+      offset?: number;
+    },
+    signal?: AbortSignal,
+  ) => {
     const query = new URLSearchParams();
     if (filters.primaryLanguage) query.set("primaryLanguage", filters.primaryLanguage);
     if (filters.companion !== "any") query.set("companion", filters.companion);
@@ -27,7 +51,11 @@ export const libraryApi = {
     query.set("limit", "100");
     return request<LibraryResponse>(`/api/library?${query}`, signal ? { signal } : undefined);
   },
-  refresh: (server?: string, signal?: AbortSignal) => request<{ status: string }>(scoped("/api/library/refresh", server),
-    { method: "POST", ...(signal ? { signal } : {}) }),
-  scanStatus: (signal: AbortSignal, server?: string) => request<LibraryScanStatus>(scoped("/api/library/scan-status", server), { signal }),
+  refresh: (server?: string, signal?: AbortSignal) =>
+    request<{ status: string }>(scoped("/api/library/refresh", server), {
+      method: "POST",
+      ...(signal ? { signal } : {}),
+    }),
+  scanStatus: (signal: AbortSignal, server?: string) =>
+    request<LibraryScanStatus>(scoped("/api/library/scan-status", server), { signal }),
 };

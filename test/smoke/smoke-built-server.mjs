@@ -25,7 +25,29 @@ try {
   assert.equal((await response.json()).mode, "setup");
   const shell = await fetch(origin + "/", { signal: AbortSignal.timeout(5000) });
   assert.equal(shell.status, 200);
-  assert.match(await shell.text(), /<title>HearAlong<\/title>/);
+  const html = await shell.text();
+  assert.match(html, /<title>HearAlong<\/title>/);
+  const scripts = [...html.matchAll(/\b(?:src|href)="(\/assets\/[\w-]+\.js)"/g)].map(match => match[1]);
+  assert.ok(scripts.length, "No production entry scripts found");
+  const sizes = { identity: 0, gzip: 0, br: 0 };
+  for (const path of scripts) {
+    let original;
+    for (const encoding of Object.keys(sizes)) {
+      const asset = await fetch(origin + path, {
+        headers: { "accept-encoding": encoding },
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(asset.status, 200);
+      assert.equal(asset.headers.get("content-encoding"), encoding === "identity" ? null : encoding);
+      const bytes = await asset.bytes();
+      original ??= bytes;
+      assert.deepEqual(bytes, original);
+      const length = Number(asset.headers.get("content-length"));
+      assert.ok(length > 0);
+      sizes[encoding] += length;
+    }
+  }
+  console.log("Production entry scripts, total encoded bytes:", sizes);
   console.log("Built server started and served setup JSON and the production web shell.");
 } finally {
   await app?.close();

@@ -4,12 +4,22 @@ import { ConnectionTestBatch } from "./ConnectionTestBatch.js";
 
 it("releases the parent and ignores late results when a test batch is removed", async () => {
   let resolveResult!: (rows: []) => void;
-  const delayed = new Promise<[]>(resolve => { resolveResult = resolve; });
+  const delayed = new Promise<[]>(resolve => {
+    resolveResult = resolve;
+  });
   const first = vi.fn((_signal: AbortSignal) => delayed);
   const next = vi.fn(async () => []);
   const running = vi.fn();
-  const { unmount } = render(<ConnectionTestBatch label="Test connections" onRunningChange={running}
-    jobs={[{ name: "First", check: first }, { name: "Next", check: next }]} />);
+  const { unmount } = render(
+    <ConnectionTestBatch
+      label="Test connections"
+      onRunningChange={running}
+      jobs={[
+        { name: "First", check: first },
+        { name: "Next", check: next },
+      ]}
+    />,
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Test connections" }));
   expect(running.mock.calls).toEqual([[true]]);

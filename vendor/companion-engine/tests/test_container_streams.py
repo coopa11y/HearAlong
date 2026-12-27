@@ -5,7 +5,6 @@ import subprocess
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.media.mux import mux_ad_track
 from hearalong_companion_engine.media.prep import prep_video
 from hearalong_companion_engine.utils.subprocesses import _find_binary
@@ -14,16 +13,27 @@ from hearalong_companion_engine.utils.subprocesses import _find_binary
 def _ffmpeg(*args):
     subprocess.run(
         [_find_binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
 def _streams(path):
     raw = subprocess.run(
-        [_find_binary("ffprobe"), "-v", "error", "-show_entries",
-         "stream=index,codec_type,codec_name:stream_disposition=attached_pic:stream_tags=filename",
-         "-of", "json", str(path)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        [
+            _find_binary("ffprobe"),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=index,codec_type,codec_name:stream_disposition=attached_pic:stream_tags=filename",
+            "-of",
+            "json",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     ).stdout
     return json.loads(raw.decode("utf-8"))["streams"]
 
@@ -35,10 +45,33 @@ def web_mp4(tmp_path_factory):
     subtitle.write_text("1\n00:00:00,100 --> 00:00:00,900\nFixture caption\n", encoding="utf-8")
     source = folder / "episode.mp4"
     # A web-download style MP4: mov_text captions and a timecode data track.
-    _ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=1",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-i", subtitle,
-            "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "mpeg4", "-c:a", "aac", "-c:s", "mov_text",
-            "-timecode", "00:00:00:00", source)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=32x32:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=1",
+        "-i",
+        subtitle,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:s",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "aac",
+        "-c:s",
+        "mov_text",
+        "-timecode",
+        "00:00:00:00",
+        source,
+    )
     assert [s["codec_type"] for s in _streams(source)].count("data") == 1
     return source
 
@@ -49,11 +82,31 @@ def covered_mkv(tmp_path_factory):
     cover = folder / "cover.jpg"
     _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=64x64:duration=1", "-frames:v", "1", cover)
     source = folder / "movie.mkv"
-    _ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=1",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
-            "-map", "0:v", "-map", "1:a", "-c:v", "ffv1", "-c:a", "flac",
-            "-attach", cover, "-metadata:s:t:0", "mimetype=image/jpeg", "-metadata:s:t:0", "filename=cover.jpg",
-            source)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=32x32:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=1",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        "-attach",
+        cover,
+        "-metadata:s:t:0",
+        "mimetype=image/jpeg",
+        "-metadata:s:t:0",
+        "filename=cover.jpg",
+        source,
+    )
     return source
 
 

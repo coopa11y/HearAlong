@@ -2,9 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.cache import ArtifactCache, content_key
-from test_pipeline_regressions import pipeline_case
 
 
 def test_pipeline_reuses_analysis_and_recomputes_only_changed_source(pipeline_case, monkeypatch, tmp_path):
@@ -28,8 +26,9 @@ def test_season_content_check_decode_is_reused_by_the_pipeline(pipeline_case, mo
     monkeypatch.setenv("HEARALONG_PREPARATION_CACHE_DIR", str(tmp_path / "artifacts"))
     Path("video.mkv").write_bytes(b"video source")
     Path("ad.wav").write_bytes(b"audio source")
-    config = SyncConfig(mode="offset", analysis_sr=pipeline_case.sr, fingerprint=False,
-                        speed_detect=False, device="cpu")
+    config = SyncConfig(
+        mode="offset", analysis_sr=pipeline_case.sr, fingerprint=False, speed_detect=False, device="cpu"
+    )
     for name, video in (("video.mkv", True), ("ad.wav", False)):
         info = probe(Path(name))
         audio = load_analysis_audio(Path(name), info, analysis_stream(info, config) if video else None, config)
@@ -46,15 +45,23 @@ def test_source_mutation_during_decode_cannot_poison_audio_cache(pipeline_case, 
     monkeypatch.setenv("HEARALONG_PREPARATION_CACHE_DIR", str(cache_root))
     Path("video.mkv").write_bytes(b"video source")
     Path("ad.wav").write_bytes(b"old recording")
-    options = {"kind": "preprocessed-audio", "stream": None, "sr": 8000,
-               "mono": True, "highpass_hz": 80.0, "trim_silence": False}
+    options = {
+        "kind": "preprocessed-audio",
+        "stream": None,
+        "sr": 8000,
+        "mono": True,
+        "highpass_hz": 80.0,
+        "trim_silence": False,
+    }
     original_key = content_key(Path("ad.wav"), options)
     original_decode = extract.decode_audio
+
     def changing_decode(info, **kwargs):
         result = original_decode(info, **kwargs)
         if Path(info.path).name == "ad.wav":
             Path("ad.wav").write_bytes(b"new recording")
         return result
+
     monkeypatch.setattr(extract, "decode_audio", changing_decode)
     with pytest.raises(RuntimeError, match="Source changed"):
         pipeline_case.run()
@@ -63,8 +70,10 @@ def test_source_mutation_during_decode_cannot_poison_audio_cache(pipeline_case, 
 
 def test_cache_write_and_cleanup_failures_do_not_abort_processing(tmp_path, monkeypatch):
     cache = ArtifactCache(tmp_path)
+
     def unavailable(*args, **kwargs):
         raise OSError("Cache disconnected")
+
     monkeypatch.setattr("hearalong_companion_engine.cache.os.replace", unavailable)
     monkeypatch.setattr(Path, "unlink", unavailable)
     cache.put("d" * 64, {"audio": np.zeros(4)})

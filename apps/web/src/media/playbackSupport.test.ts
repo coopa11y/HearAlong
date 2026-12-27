@@ -3,9 +3,10 @@ import { expect, it } from "vitest";
 import { headphonePositionSeconds, headphonePrerollMs } from "./playbackSupport.js";
 
 it("uses listener-relative timing at pause for later, earlier, reset and boundaries", () => {
-  const paused = (positionMs: number) => ({
-    nowPlaying: { id: "fixture", positionMs, durationMs: 20_000, paused: true },
-  }) as SessionStatus;
+  const paused = (positionMs: number) =>
+    ({
+      nowPlaying: { id: "fixture", positionMs, durationMs: 20_000, paused: true },
+    }) as SessionStatus;
   expect(headphonePositionSeconds(paused(10_000), 500)).toBe(9.5);
   expect(headphonePositionSeconds(paused(10_000), -500)).toBe(10.5);
   expect(headphonePositionSeconds(paused(10_000), 0)).toBe(10);

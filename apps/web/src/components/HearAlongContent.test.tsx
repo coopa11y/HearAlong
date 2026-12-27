@@ -8,7 +8,12 @@ describe("companion audio recovery notice", () => {
 
   it("offers resume without stealing focus or repeating the playback announcement", () => {
     const repairPlayback = vi.fn(async () => undefined);
-    render(<PlaybackRecoveryNotice hearAlong={{ resumeRequired: true, repairPlayback } as never} returnFocusRef={createRef()} />);
+    render(
+      <PlaybackRecoveryNotice
+        hearAlong={{ resumeRequired: true, repairPlayback } as never}
+        returnFocusRef={createRef()}
+      />,
+    );
 
     const resume = screen.getByRole("button", { name: "Resume headphone audio" });
     expect(resume).not.toHaveFocus();
@@ -20,10 +25,16 @@ describe("companion audio recovery notice", () => {
   it.each([false, true])("keeps or restores focus after a keyboard resume (moved=%s)", moved => {
     const repairPlayback = vi.fn(async () => undefined);
     const returnFocusRef = createRef<HTMLButtonElement>();
-    const view = (resumeRequired: boolean, recovering = false) => <>
-      <PlaybackRecoveryNotice hearAlong={{ resumeRequired, recovering, repairPlayback } as never} returnFocusRef={returnFocusRef} />
-      <button>Browse</button><button ref={returnFocusRef}>Audio options</button>
-    </>;
+    const view = (resumeRequired: boolean, recovering = false) => (
+      <>
+        <PlaybackRecoveryNotice
+          hearAlong={{ resumeRequired, recovering, repairPlayback } as never}
+          returnFocusRef={returnFocusRef}
+        />
+        <button>Browse</button>
+        <button ref={returnFocusRef}>Audio options</button>
+      </>
+    );
     const { rerender } = render(view(true));
     screen.getByRole("button", { name: "Resume headphone audio" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Resume headphone audio" }));
@@ -44,14 +55,28 @@ describe("primary playback controls", () => {
 
   it("reports the outstanding TV command until the request settles without activating a duplicate", async () => {
     let resolve!: () => void;
-    const result = new Promise<void>(done => { resolve = done; });
+    const result = new Promise<void>(done => {
+      resolve = done;
+    });
     const toggle = vi.fn(() => result);
-    const view = (paused: boolean) => <ActivePlayback
-      playing={{ paused, title: "Demo program" } as never}
-      hearAlong={{ joined: true, driftMs: 0, toggleTvPlayback: toggle, status: {
-        companionAudio: { available: true, streams: [] }, televisionAudio: { streams: [] },
-      } } as never}
-      onOpenAudioOptions={() => undefined} audioOptionsButtonRef={createRef()} />;
+    const view = (paused: boolean) => (
+      <ActivePlayback
+        playing={{ paused, title: "Demo program" } as never}
+        hearAlong={
+          {
+            joined: true,
+            driftMs: 0,
+            toggleTvPlayback: toggle,
+            status: {
+              companionAudio: { available: true, streams: [] },
+              televisionAudio: { streams: [] },
+            },
+          } as never
+        }
+        onOpenAudioOptions={() => undefined}
+        audioOptionsButtonRef={createRef()}
+      />
+    );
     const { rerender } = render(view(false));
     const pause = screen.getByRole("button", { name: "Pause TV" });
     pause.focus();

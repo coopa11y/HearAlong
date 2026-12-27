@@ -1,4 +1,12 @@
-import type { CompanionAudioPathMapping, CompanionAudioSource, CompanionAudioSources, MediaPathMapping, MediaProvider, PreparationTrack, SetupStep } from "@hearalong/shared";
+import type {
+  CompanionAudioPathMapping,
+  CompanionAudioSource,
+  CompanionAudioSources,
+  MediaPathMapping,
+  MediaProvider,
+  PreparationTrack,
+  SetupStep,
+} from "@hearalong/shared";
 
 export const CONFIG_SCHEMA_VERSION = 9;
 

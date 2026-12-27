@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Self
 
 log = logging.getLogger("hearalong_companion_engine")
 
@@ -22,7 +23,7 @@ class Progress:
     def __init__(self) -> None:
         self.tasks: list[_Task] = []
 
-    def __enter__(self) -> Progress:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> None:
@@ -33,8 +34,7 @@ class Progress:
         self.tasks.append(_Task(description, total))
         return task_id
 
-    def update(self, task_id: int, *, completed: int | None = None,
-               total: int | None = None) -> None:
+    def update(self, task_id: int, *, completed: int | None = None, total: int | None = None) -> None:
         task = self.tasks[task_id]
         if total is not None:
             task.total = total

@@ -1,12 +1,11 @@
-from contextlib import closing
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
-import test_mappings
 import library_links
 
 
@@ -26,13 +25,17 @@ class LibraryLinkTests(unittest.TestCase):
             (root / "manual.mkv").write_text("leave intact")
             relative = Path("media.mkv")
             initial = {relative: Path("/primary/one.mkv"), Path("manual.mkv"): Path("/primary/manual.mkv")}
-            self.assertEqual(library_links.reconcile_plan(db, root, initial, apply=False),
-                             {"matching": 1, "new": 0, "updated": 0, "conflict": 1})
+            self.assertEqual(
+                library_links.reconcile_plan(db, root, initial, apply=False),
+                {"matching": 1, "new": 0, "updated": 0, "conflict": 1},
+            )
             self.assertEqual(db.execute("SELECT COUNT(*) FROM managed").fetchone()[0], 0)
             library_links.reconcile_plan(db, root, initial, apply=True)
             final = {relative: Path("/companion/one.mkv"), Path("new/two.mkv"): Path("/primary/two.mkv")}
-            self.assertEqual(library_links.reconcile_plan(db, root, final, apply=True),
-                             {"matching": 0, "new": 1, "updated": 1, "conflict": 0})
+            self.assertEqual(
+                library_links.reconcile_plan(db, root, final, apply=True),
+                {"matching": 0, "new": 1, "updated": 1, "conflict": 0},
+            )
             self.assertEqual(os.readlink(root / relative), "/companion/one.mkv")
             self.assertEqual((root / "manual.mkv").read_text(), "leave intact")
             (root / "escape").symlink_to(root / "new")

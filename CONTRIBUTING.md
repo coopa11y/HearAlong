@@ -6,7 +6,7 @@ Thank you for helping make companion audio easier to use.
 
 Search existing issues and open a focused issue before beginning a large feature, provider integration, new write-capable integration, or major interface redesign. Small fixes and documentation improvements can go directly to a pull request.
 
-Do not include media, audio tracks, credentials, private server addresses, personal library data, or generated test artifacts.
+Do not include library media, companion tracks, credentials, private server addresses, personal library data, or generated test artifacts. Prefer synthetic fixtures. A recorded test sample must have a documented reason, source and redistribution rights, and stay out of production images. See the [timing test fixture](vendor/companion-engine/tests/fixtures/README.md).
 
 ## Development workflow
 
@@ -31,6 +31,7 @@ Keep changes narrow. Avoid mixing broad refactors with a behavior change unless 
 ## Code expectations
 
 - Use strict TypeScript and the existing lint rules.
+- For shell scripts, install ShellCheck and shfmt (tested with 0.10.0 and 3.8.0). Run `pnpm lint:shell` and `pnpm format:shell:check` separately. Apply the shared two-space style with `pnpm format:shell:write`, optionally followed by individual script paths.
 - Keep network calls behind typed API modules and browser behavior behind the media layer.
 - Prefer small functions, pure policy modules, and durable state transitions.
 - Fail closed around authentication, filesystem paths, prepared-media receipts, and Arr search reservations.

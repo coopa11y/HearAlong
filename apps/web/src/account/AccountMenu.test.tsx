@@ -10,8 +10,18 @@ describe("Account and settings disclosure", () => {
   afterEach(cleanup);
 
   it("dismisses with Escape, restores focus, and does not strand keyboard focus outside the disclosure", () => {
-    render(<><AccountMenu account={account} current="playback" onNavigate={vi.fn()}
-      onOpenSettings={vi.fn()} onSignOut={vi.fn()} /><button>Outside</button></>);
+    render(
+      <>
+        <AccountMenu
+          account={account}
+          current="playback"
+          onNavigate={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+        <button>Outside</button>
+      </>,
+    );
     expect(trigger()).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(trigger());
     expect(trigger()).toHaveAttribute("aria-expanded", "true");
@@ -27,8 +37,15 @@ describe("Account and settings disclosure", () => {
   it("keeps admin actions out of the listener disclosure and reports a sign-out failure", async () => {
     const signOut = vi.fn().mockRejectedValue(new Error("Fixture is offline."));
     const navigate = vi.fn();
-    render(<AccountMenu account={{ ...account, role: "listener", owner: false }} current="playback"
-      onNavigate={navigate} onOpenSettings={vi.fn()} onSignOut={signOut} />);
+    render(
+      <AccountMenu
+        account={{ ...account, role: "listener", owner: false }}
+        current="playback"
+        onNavigate={navigate}
+        onOpenSettings={vi.fn()}
+        onSignOut={signOut}
+      />,
+    );
     fireEvent.click(trigger());
     expect(screen.queryByRole("link", { name: "Admin settings" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Wiki (opens in a new tab)" })).toBeVisible();
@@ -41,8 +58,15 @@ describe("Account and settings disclosure", () => {
 
   it("opens the bundled wiki directly in a new tab without navigating the app", () => {
     const navigate = vi.fn();
-    render(<AccountMenu account={account} current="playback" onNavigate={navigate}
-      onOpenSettings={vi.fn()} onSignOut={vi.fn()} />);
+    render(
+      <AccountMenu
+        account={account}
+        current="playback"
+        onNavigate={navigate}
+        onOpenSettings={vi.fn()}
+        onSignOut={vi.fn()}
+      />,
+    );
     fireEvent.click(trigger());
     const wiki = screen.getByRole("link", { name: "Wiki (opens in a new tab)" });
     expect(wiki).toHaveAttribute("href", "/docs/index.html");
@@ -56,8 +80,21 @@ describe("Account and settings disclosure", () => {
 
   it("announces pending sign-out immediately, suppresses duplicates and keeps the action focused on failure", async () => {
     let reject!: (reason: Error) => void;
-    const signOut = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
-    render(<AccountMenu account={account} current="playback" onNavigate={vi.fn()} onOpenSettings={vi.fn()} onSignOut={signOut} />);
+    const signOut = vi.fn(
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    render(
+      <AccountMenu
+        account={account}
+        current="playback"
+        onNavigate={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSignOut={signOut}
+      />,
+    );
     fireEvent.click(trigger());
     const action = item("Sign out");
     action.focus();

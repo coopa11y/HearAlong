@@ -1,8 +1,8 @@
-from base64 import b64decode
 import json
+import unittest
+from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from plugin_runtime import read_plugin_policy
 

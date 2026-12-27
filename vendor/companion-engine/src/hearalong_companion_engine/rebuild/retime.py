@@ -39,7 +39,7 @@ def retime_segment(
         lo, hi = max(first, 0), min(first + length, y.shape[-1])
         out[...] = 0.0
         if hi > lo:
-            out[..., lo - first:hi - first] = y[..., lo:hi]
+            out[..., lo - first : hi - first] = y[..., lo:hi]
         return out
 
     log.debug("Resampling [%.1f–%.1f] stretch=%.6f (%d samples)", seg.src_start, seg.src_end, seg.stretch, length)

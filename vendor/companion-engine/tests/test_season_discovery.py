@@ -14,11 +14,14 @@ def _files(root, *names):
     return root
 
 
-@pytest.mark.parametrize("video_name,ad_name", [
-    ("Show.S01E02.1080p.mkv", "[S01.E02] Episode.mp3"),
-    ("Show.1x02.mp4", "show.s1e2.m4a"),
-    ("Show.S00E03.mkv", "[S00.E03] Special.flac"),
-])
+@pytest.mark.parametrize(
+    "video_name,ad_name",
+    [
+        ("Show.S01E02.1080p.mkv", "[S01.E02] Episode.mp3"),
+        ("Show.1x02.mp4", "show.s1e2.m4a"),
+        ("Show.S00E03.mkv", "[S00.E03] Special.flac"),
+    ],
+)
 def test_explicit_tags_pair_across_formats_without_touching_media(tmp_path, video_name, ad_name):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -36,6 +39,16 @@ def test_explicit_tags_pair_across_formats_without_touching_media(tmp_path, vide
     assert not (tmp_path / "output").exists()
 
 
+def test_bracketed_episode_tags_match_exact_numbers_case_insensitively(tmp_path):
+    from hearalong_companion_engine.batch.discovery import discover_season
+
+    video = _files(tmp_path / "video", "Show.S03E03.mkv")
+    audio = _files(tmp_path / "audio", "[S03.E02] Other.mp3", "[S03.E030] Other.mp3", "[s03.e03] Correct.mp3")
+    (audio / "[S03.E03] Metadata.mp3").mkdir()
+    result = discover_season(video, audio, tmp_path / "output")
+    assert [pair.ad_path for pair in result.pairs] == [audio / "[s03.e03] Correct.mp3"]
+
+
 def test_season_folders_supply_context_for_episode_only_names(tmp_path):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -49,7 +62,14 @@ def test_season_folders_supply_context_for_episode_only_names(tmp_path):
 def test_missing_and_duplicate_matches_are_reported_without_arbitrary_selection(tmp_path):
     from hearalong_companion_engine.batch.discovery import discover_season
 
-    video = _files(tmp_path / "video", "Show.S01E01.mkv", "Show.S01E02.mkv", "A/Show.S01E03.mkv", "B/Show.S01E03.mp4", "Show.S01E05.mkv")
+    video = _files(
+        tmp_path / "video",
+        "Show.S01E01.mkv",
+        "Show.S01E02.mkv",
+        "A/Show.S01E03.mkv",
+        "B/Show.S01E03.mp4",
+        "Show.S01E05.mkv",
+    )
     audio = _files(tmp_path / "audio", "S01E01.mp3", "S01E03.mp3", "S01E04.mp3", "A/S01E05.mp3", "B/S01E05.flac")
     result = discover_season(video, audio, tmp_path / "output")
     assert [pair.key.label for pair in result.pairs] == ["S01E01"]
@@ -63,7 +83,9 @@ def test_missing_and_duplicate_matches_are_reported_without_arbitrary_selection(
     assert audio / "B/S01E05.flac" in by_key["S01E05"].paths
 
 
-@pytest.mark.parametrize("multi_name", ["Show.S01E01E02.mkv", "Show.S01E01-E02.mkv", "Show.1x01-02.mkv", "Show.S01E01.S01E02.mkv"])
+@pytest.mark.parametrize(
+    "multi_name", ["Show.S01E01E02.mkv", "Show.S01E01-E02.mkv", "Show.1x01-02.mkv", "Show.S01E01.S01E02.mkv"]
+)
 def test_multi_episode_video_blocks_every_identified_episode(tmp_path, multi_name):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -87,7 +109,15 @@ def test_filter_excludes_other_seasons_and_their_missing_matches(tmp_path):
 def test_generated_files_destination_and_state_directories_are_excluded(tmp_path):
     from hearalong_companion_engine.batch.discovery import discover_season
 
-    video = _files(tmp_path / "video", "S01E01.mkv", "S01E01.synced.mkv", "S01E01.prepped.mkv", "S01E01.AD.mkv", "output/S01E02.mkv", "state/S01E03.mkv")
+    video = _files(
+        tmp_path / "video",
+        "S01E01.mkv",
+        "S01E01.synced.mkv",
+        "S01E01.prepped.mkv",
+        "S01E01.AD.mkv",
+        "output/S01E02.mkv",
+        "state/S01E03.mkv",
+    )
     audio = _files(tmp_path / "audio", "S01E01.mp3")
     result = discover_season(video, audio, video / "output", excluded_dirs=[video / "state"])
     assert not result.issues
@@ -109,10 +139,7 @@ def test_symlink_directory_loop_is_not_followed(tmp_path):
 
     video = _files(tmp_path / "video", "S01E01.mkv")
     audio = _files(tmp_path / "audio", "S01E01.mp3")
-    try:
-        (video / "loop").symlink_to(video, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"Directory symlinks unavailable: {exc}")
+    (video / "loop").symlink_to(video, target_is_directory=True)
     result = discover_season(video, audio, tmp_path / "output")
     assert len(result.pairs) == 1
     assert not result.issues
@@ -128,11 +155,14 @@ def test_single_season_filter_provides_numbered_filename_context(tmp_path):
     assert [pair.key.label for pair in result.pairs] == ["S04E02"]
 
 
-@pytest.mark.parametrize("video_names,ad_names", [
-    (["Episode 1.mkv", "Episode 2.mkv", "Episode 4.mkv"], ["ad 1.mp3", "ad 2.mp3", "ad 3.mp3"]),
-    (["Show 01.mkv", "Show 02.mkv", "Show 04.mkv"], ["Track 01.mp3", "Track 02.mp3", "Track 03.mp3"]),
-    (["01 - Pilot.mkv", "02 - Return.mkv", "04 - Finale.mkv"], ["1.mp3", "2.mp3", "3.mp3"]),
-])
+@pytest.mark.parametrize(
+    "video_names,ad_names",
+    [
+        (["Episode 1.mkv", "Episode 2.mkv", "Episode 4.mkv"], ["ad 1.mp3", "ad 2.mp3", "ad 3.mp3"]),
+        (["Show 01.mkv", "Show 02.mkv", "Show 04.mkv"], ["Track 01.mp3", "Track 02.mp3", "Track 03.mp3"]),
+        (["01 - Pilot.mkv", "02 - Return.mkv", "04 - Finale.mkv"], ["1.mp3", "2.mp3", "3.mp3"]),
+    ],
+)
 def test_consistent_numeric_evidence_infers_season_one_and_preserves_gaps(tmp_path, video_names, ad_names):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -145,15 +175,18 @@ def test_consistent_numeric_evidence_infers_season_one_and_preserves_gaps(tmp_pa
     assert "Season 01" in result.notes[0] and "--season" in result.notes[0]
 
 
-@pytest.mark.parametrize("video_names,ad_names", [
-    (["1917.mkv", "2001 A Space Odyssey.mkv"], ["1917.mp3", "2001 A Space Odyssey.mp3"]),
-    (["720.mkv", "1080.mkv"], ["720.mp3", "1080.mp3"]),
-    (["Episode 1.mkv"], ["ad 1.mp3"]),
-    (["Episode 1.mkv", "Episode 2.mkv"], ["ad 2.mp3", "ad 3.mp3"]),
-    (["Film One 1.mkv", "Other Film 2.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
-    (["Show x264.mkv", "Show h265.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
-    (["Show v1.mkv", "Show v2.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
-])
+@pytest.mark.parametrize(
+    "video_names,ad_names",
+    [
+        (["1917.mkv", "2001 A Space Odyssey.mkv"], ["1917.mp3", "2001 A Space Odyssey.mp3"]),
+        (["720.mkv", "1080.mkv"], ["720.mp3", "1080.mp3"]),
+        (["Episode 1.mkv"], ["ad 1.mp3"]),
+        (["Episode 1.mkv", "Episode 2.mkv"], ["ad 2.mp3", "ad 3.mp3"]),
+        (["Film One 1.mkv", "Other Film 2.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
+        (["Show x264.mkv", "Show h265.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
+        (["Show v1.mkv", "Show v2.mkv"], ["Track 1.mp3", "Track 2.mp3"]),
+    ],
+)
 def test_ambiguous_numeric_evidence_never_pairs_by_file_order(tmp_path, video_names, ad_names):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -254,6 +287,7 @@ def test_numeric_duplicates_remain_ambiguous_after_inference(tmp_path):
 
 def test_unreadable_subdirectory_becomes_issue_without_hiding_readable_pairs(tmp_path, monkeypatch):
     import os
+
     from hearalong_companion_engine.batch.discovery import discover_season
 
     video = _files(tmp_path / "video", "S01E01.mkv", "unreadable/S01E02.mkv")
@@ -321,12 +355,15 @@ def test_multiple_known_seasons_do_not_supply_cross_folder_numeric_context(tmp_p
     assert not explicit.issues
 
 
-@pytest.mark.parametrize("video_names,audio_names", [
-    (["S03E01.mkv", "S03E02.mkv"], ["ad 2.mp3", "ad 3.mp3"]),
-    (["S03E01.mkv", "S03E02.mkv"], ["Film One 1.mp3", "Other Film 2.mp3"]),
-    (["A/S03E01.mkv", "B/S03E01.mkv", "S03E02.mkv"], ["ad 1.mp3", "ad 2.mp3"]),
-    (["S03E01.mkv", "S03E02.mkv"], ["ad 1.mp3", "ad 1 version 2.mp3", "ad 2.mp3"]),
-])
+@pytest.mark.parametrize(
+    "video_names,audio_names",
+    [
+        (["S03E01.mkv", "S03E02.mkv"], ["ad 2.mp3", "ad 3.mp3"]),
+        (["S03E01.mkv", "S03E02.mkv"], ["Film One 1.mp3", "Other Film 2.mp3"]),
+        (["A/S03E01.mkv", "B/S03E01.mkv", "S03E02.mkv"], ["ad 1.mp3", "ad 2.mp3"]),
+        (["S03E01.mkv", "S03E02.mkv"], ["ad 1.mp3", "ad 1 version 2.mp3", "ad 2.mp3"]),
+    ],
+)
 def test_cross_folder_season_inference_requires_two_unambiguous_number_matches(tmp_path, video_names, audio_names):
     from hearalong_companion_engine.batch.discovery import discover_season
 
@@ -397,10 +434,18 @@ def test_dotted_label_without_a_season_folder_is_not_interpreted_as_an_episode(t
     assert not result.pairs
 
 
-@pytest.mark.parametrize("name", [
-    "1.5 Decimal.mp3", "1.01.mp3", "1.01.2 Version.mp3", "1.01 v2.mp3",
-    "2024.01 January.mp3", "1.01Beta.mp3", "1.01 1080p.mp3",
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "1.5 Decimal.mp3",
+        "1.01.mp3",
+        "1.01.2 Version.mp3",
+        "1.01 v2.mp3",
+        "2024.01 January.mp3",
+        "1.01Beta.mp3",
+        "1.01 1080p.mp3",
+    ],
+)
 def test_decimals_versions_years_are_not_dotted_episode_tags(tmp_path, name):
     from hearalong_companion_engine.batch.discovery import discover_season
 

@@ -1,6 +1,10 @@
 import type { AudioStreamOption, CompanionStatus } from "@hearalong/shared";
 
-export interface CompanionInput { path: string; streamIndex: number }
+export interface CompanionInput {
+  path: string;
+  streamIndex: number;
+  generation?: string;
+}
 export interface ResolvedAudio {
   available: boolean;
   reason: string | null;
@@ -13,6 +17,7 @@ export interface ResolvedAudio {
 }
 
 interface TrackGroup {
+  generation?: string;
   kind: "prepared" | "embedded" | "separate";
   path: string;
   preferred: number;
@@ -20,9 +25,17 @@ interface TrackGroup {
   streams: AudioStreamOption[];
 }
 
-const groups = { prepared: [0, "Prepared"], embedded: [100_000, "In media file"], separate: [200_000, "Separate file"] } as const;
+const groups = {
+  prepared: [0, "Prepared"],
+  embedded: [100_000, "In media file"],
+  separate: [200_000, "Separate file"],
+} as const;
 
-export function combineCompanionInputs(candidates: TrackGroup[], failure: string, outcome: Exclude<CompanionStatus, "ready"> = "missing"): ResolvedAudio {
+export function combineCompanionInputs(
+  candidates: TrackGroup[],
+  failure: string,
+  outcome: Exclude<CompanionStatus, "ready"> = "missing",
+): ResolvedAudio {
   const inputs = new Map<number, CompanionInput>();
   const streams: AudioStreamOption[] = [];
   let selected: { index: number; group: TrackGroup } | undefined;
@@ -32,14 +45,27 @@ export function combineCompanionInputs(candidates: TrackGroup[], failure: string
       if (!Number.isInteger(option.index) || option.index < 0 || option.index >= 100_000) continue;
       const index = offset + option.index;
       if (inputs.has(index)) continue;
-      inputs.set(index, { path: group.path, streamIndex: option.index });
+      inputs.set(index, {
+        path: group.path,
+        streamIndex: option.index,
+        ...(group.generation ? { generation: group.generation } : {}),
+      });
       streams.push({ ...option, index, label: candidates.length === 1 ? option.label : `${option.label} (${label})` });
       if (!selected && group.preferred === option.index) selected = { index, group };
     }
   }
-  return selected ? { available: true, outcome: "ready", reason: null, path: selected.group.path, streamIndex: selected.index,
-    streamTitle: selected.group.title, streams, inputs } :
-    { available: false, outcome, reason: failure, path: null, streamIndex: null, streamTitle: null, streams: [] };
+  return selected
+    ? {
+        available: true,
+        outcome: "ready",
+        reason: null,
+        path: selected.group.path,
+        streamIndex: selected.index,
+        streamTitle: selected.group.title,
+        streams,
+        inputs,
+      }
+    : { available: false, outcome, reason: failure, path: null, streamIndex: null, streamTitle: null, streams: [] };
 }
 
 export function companionInput(source: ResolvedAudio, requested?: number): CompanionInput | undefined {

@@ -1,12 +1,23 @@
 import { randomUUID } from "node:crypto";
+import type { SearchScheduleAction } from "@hearalong/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { SetupAuth } from "./auth.js";
 import { validMediaServerKey } from "../media-server-scope.js";
 import { routeAudience } from "./route-audience.js";
 
-export const securityAction = (action: string, scope?: "media-server" | "revision", audience?: Parameters<typeof routeAudience>[0]) =>
-  ({ config: { securityAction: { action, scope }, ...(audience ? { audience } : {}) } });
-export type SecurityEvent = { actor: string | null; target: string | null; action: string; correlation: string; serverId: string | null; revision: string | null };
+export const securityAction = (
+  action: string,
+  scope?: "media-server" | "revision",
+  audience?: Parameters<typeof routeAudience>[0],
+) => ({ config: { securityAction: { action, scope }, ...(audience ? { audience } : {}) } });
+export type SecurityEvent = {
+  actor: string | null;
+  target: string | null;
+  action: string;
+  correlation: string;
+  serverId: string | null;
+  revision: string | null;
+};
 type Event = SecurityEvent & { operations?: readonly string[] };
 const events = new WeakMap<FastifyRequest, Event>();
 const uuid = (value: unknown): value is string => typeof value === "string" && validMediaServerKey(value);
@@ -19,6 +30,11 @@ export function securityRevision(request: FastifyRequest, revision: string): voi
 export function securityTarget(request: FastifyRequest, id: string): void {
   const event = events.get(request);
   if (event) event.target = id;
+}
+
+export function identifyScheduleAction(request: FastifyRequest, action: SearchScheduleAction): void {
+  const event = events.get(request);
+  if (event?.action === "control-search-schedule") event.action = action + "-search-schedule";
 }
 
 export function identifyManagedAccountChanges(request: FastifyRequest): void {
@@ -42,15 +58,28 @@ export function recordVerifiedSignIn(request: FastifyRequest, id: string): void 
 
 export function registerSecurityAudit(app: FastifyInstance, auth: SetupAuth): void {
   app.addHook("onRequest", (request, _reply, done) => {
-    const metadata = (request.routeOptions.config as { securityAction?: { action: string; scope?: string } }).securityAction;
+    const metadata = (request.routeOptions.config as { securityAction?: { action: string; scope?: string } })
+      .securityAction;
     const action = metadata?.action;
     if (action) {
       const params = request.params as { id?: string; revision?: string } | undefined;
       const server = (request.query as { server?: unknown } | undefined)?.server;
-      const account = action === "sign-in" ? null : auth.account(request)?.id ?? null;
-      events.set(request, { action, actor: account, target: uuid(params?.id) ? params.id : null, correlation: randomUUID(),
-        serverId: metadata?.scope === "media-server" ? (server === undefined || server === "default" ? "default" : uuid(server) ? server : null) : null,
-        revision: metadata?.scope === "revision" && uuid(params?.revision) ? params.revision : null });
+      const account = action === "sign-in" ? null : (auth.account(request)?.id ?? null);
+      events.set(request, {
+        action,
+        actor: account,
+        target: uuid(params?.id) ? params.id : null,
+        correlation: randomUUID(),
+        serverId:
+          metadata?.scope === "media-server"
+            ? server === undefined || server === "default"
+              ? "default"
+              : uuid(server)
+                ? server
+                : null
+            : null,
+        revision: metadata?.scope === "revision" && uuid(params?.revision) ? params.revision : null,
+      });
     }
     done();
   });
@@ -58,9 +87,14 @@ export function registerSecurityAudit(app: FastifyInstance, auth: SetupAuth): vo
     const event = events.get(request);
     if (event) {
       try {
-        for (const action of event.operations ?? [event.action]) auth.accounts.audit({ ...event, action }, reply.statusCode);
+        for (const action of event.operations ?? [event.action])
+          auth.accounts.audit({ ...event, action }, reply.statusCode);
+      } catch {
+        request.log.error(
+          { auditAction: event.action, correlation: event.correlation },
+          "Unable to record a security event",
+        );
       }
-      catch { request.log.error({ auditAction: event.action, correlation: event.correlation }, "Unable to record a security event"); }
     }
     done();
   });

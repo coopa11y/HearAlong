@@ -27,7 +27,7 @@ Use the current Unix time in milliseconds, a capability of `preparation` or `arr
 ## Keep the capability isolated
 
 - **Preparation:** Follow the [audio and receipt handoff](../companion-preparation.md) and [configuration reference](../reference/configuration.md). Mount source media read-only, keep the service off the network, and publish audio and verified receipts without modifying originals. Do not receive Arr credentials.
-- **Arr:** Follow the [connection, journal, and import handoff contract](../arr-integration.md). Keep active credentials on a controller-only volume. Do not give the web app or preparation worker access to it. Approval to run the plugin is not approval to switch on search or inventory features.
+- **Arr:** Follow the [connection, journal, and import handoff contract](../arr-integration.md). Keep active credentials on a controller-only volume. Do not give the web app or preparation worker access to it. Approval to run the plugin is not approval for new catalog sync, search or inventory permissions. Preserve explicit revocation and check it before dispatch.
 
 Use the [shipped Compose file](../../compose.example.yaml) for the reference mounts. States must be separate per capability and per installation. The bundled app/decoder, worker, and controller release under [one version and source commit](releases.md#deploy-images-built-by-github-actions); use a matching set when testing replacements.
 

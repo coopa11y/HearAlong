@@ -16,10 +16,16 @@ test("accepts a hashed wheel pin and rejects empty or unpinned inventories", () 
 
 test("reports advisories and fails closed on a partial or malformed response", () => {
   assert.deepEqual(collectAdvisories(queries, { results: [{}] }), []);
-  assert.deepEqual(collectAdvisories(queries, { results: [{ vulns: [{ id: "TEST-1" }] }] }),
-    ["example==1.2.3: TEST-1"]);
-  for (const invalid of [{}, { results: [] }, { results: [null] },
-    { results: [{ next_page_token: "more" }] }, { results: [{ vulns: [{}] }] }]) {
+  assert.deepEqual(collectAdvisories(queries, { results: [{ vulns: [{ id: "TEST-1" }] }] }), [
+    "example==1.2.3: TEST-1",
+  ]);
+  for (const invalid of [
+    {},
+    { results: [] },
+    { results: [null] },
+    { results: [{ next_page_token: "more" }] },
+    { results: [{ vulns: [{}] }] },
+  ]) {
     assert.throws(() => collectAdvisories(queries, invalid), /OSV/);
   }
 });

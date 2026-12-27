@@ -13,7 +13,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
-from hearalong_companion_engine.utils.subprocesses import FFmpegError, decode_output, ffmpeg_command, kill_tree, no_window
+from hearalong_companion_engine.utils.subprocesses import (
+    FFmpegError,
+    decode_output,
+    ffmpeg_command,
+    kill_tree,
+    no_window,
+)
 
 log = logging.getLogger("hearalong_companion_engine")
 
@@ -45,12 +51,29 @@ def decode_audio(
     stream = _select_stream(info, stream_index)
     codec, dtype = _SAMPLE_FORMATS[sample_fmt]
     args = [
-        "-v", "error", "-i", info.path, "-map", f"0:{stream.index}", "-af", "aresample=async=1",
-        "-ar", str(sr), *(["-ac", "1"] if mono else []), "-c:a", codec, "-f", "wav", "pipe:1",
+        "-v",
+        "error",
+        "-i",
+        info.path,
+        "-map",
+        f"0:{stream.index}",
+        "-af",
+        "aresample=async=1",
+        "-ar",
+        str(sr),
+        *(["-ac", "1"] if mono else []),
+        "-c:a",
+        codec,
+        "-f",
+        "wav",
+        "pipe:1",
     ]
     proc = subprocess.Popen(
         ffmpeg_command(args, threads=threads),
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **no_window(),
     )
     errors: list[bytes] = []
     drain = threading.Thread(target=lambda: errors.append(proc.stderr.read()), daemon=True)
@@ -76,8 +99,12 @@ def decode_audio(
         raise ValueError(f"ffmpeg decoded no audio from {info.path}")
     problems = decode_output(b"".join(errors)).strip().splitlines()
     if problems:
-        log.warning("ffmpeg reported %d problem(s) decoding %s; first: %s",
-                    len(problems), Path(info.path).name, problems[0].strip())
+        log.warning(
+            "ffmpeg reported %d problem(s) decoding %s; first: %s",
+            len(problems),
+            Path(info.path).name,
+            problems[0].strip(),
+        )
 
     samples = raw[: raw.size - raw.size % (channels * dtype.itemsize)].view(dtype)
     if sample_fmt == "s16":
@@ -89,7 +116,10 @@ def decode_audio(
         samples = _stretch(samples, speed_ratio)
     log.info(
         "Decoded %s stream %d: %d Hz, %d ch%s",
-        Path(info.path).name, stream.index, sr, channels,
+        Path(info.path).name,
+        stream.index,
+        sr,
+        channels,
         f", speed x{speed_ratio:.6f}" if speed_ratio else "",
     )
     return samples
@@ -148,7 +178,7 @@ def _read_to_end(stream: BinaryIO, size_hint: int, *, lead_bytes: int = 0) -> ND
             grown[:filled] = buf
             buf = grown
         # Bounded reads: Windows pipe reads cost time in proportion to the requested size, not the bytes returned.
-        count = stream.readinto(memoryview(buf)[filled:filled + _READ_CHUNK])
+        count = stream.readinto(memoryview(buf)[filled : filled + _READ_CHUNK])
         if not count:
             break
         filled += count

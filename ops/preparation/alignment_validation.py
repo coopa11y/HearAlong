@@ -1,14 +1,27 @@
 """Validate companion-alignment evidence without invoking the engine or touching artifacts."""
+
 import math
 
 from ending_policy import ending_cutoff
 from preparation_errors import PreparationDeferred, PreparationError
 
 
+class LowConfidence(PreparationError):
+    """A different timing model may produce stronger evidence."""
+
+
+class MissingSpan(PreparationError):
+    """Only a bounded terminal gap may qualify for a second analysis."""
+
+
 def substantial_unmatched_spans(report: dict[str, object]) -> list[tuple[float, float]]:
     unmatched = report.get("fingerprint_unmatched")
     spans: list[tuple[float, float]] = []
-    if isinstance(unmatched, list) and len(unmatched) == 2 and all(isinstance(value, (int, float)) for value in unmatched):
+    if (
+        isinstance(unmatched, list)
+        and len(unmatched) == 2
+        and all(isinstance(value, (int, float)) for value in unmatched)
+    ):
         spans = [(float(unmatched[0]), float(unmatched[1]))]
     elif isinstance(unmatched, list):
         for value in unmatched:
@@ -18,7 +31,9 @@ def substantial_unmatched_spans(report: dict[str, object]) -> list[tuple[float, 
 
 
 def equal_runtime_terminal_candidate(
-    spans: list[tuple[float, float]], video_duration: float | None, companion_duration: float | None,
+    spans: list[tuple[float, float]],
+    video_duration: float | None,
+    companion_duration: float | None,
 ) -> bool:
     return (
         len(spans) == 1
@@ -40,7 +55,7 @@ def validate_alignment_report(
     confidence = float(report.get("confidence", 0))
     identity = report.get("identity_check", {})
     if not math.isfinite(confidence) or confidence < minimum_confidence:
-        raise PreparationError(f"Alignment confidence {confidence:.3f} is below {minimum_confidence:.3f}.")
+        raise LowConfidence(f"Alignment confidence {confidence:.3f} is below {minimum_confidence:.3f}.")
     if not isinstance(identity, dict) or identity.get("status") != "pass":
         raise PreparationError("The alignment engine could not verify matching content.")
     residual = report.get("fp_residual_p95_ms")
@@ -70,7 +85,7 @@ def validate_alignment_report(
         substantial = []
     if substantial:
         summary = ", ".join(f"{start:.0f}-{end:.0f}s" for start, end in substantial)
-        raise PreparationError(f"Fingerprint evidence is missing for a substantial span ({summary}).")
+        raise MissingSpan(f"Fingerprint evidence is missing for a substantial span ({summary}).")
     return confidence
 
 
@@ -81,15 +96,23 @@ def review_assessment(report):
     confidence = report.get("confidence") if isinstance(report, dict) else None
     coverage = identity.get("coverage") if isinstance(identity, dict) else None
     known_failure = (
-        isinstance(identity, dict) and identity.get("status") == "fail"
-        and identity.get("policy_revision") == "distributed-identity-local-signal-v6+bounded-local-uncertainty-v1+raw-local-offset-targets-v1"
-        and type(confidence) in (float, int) and 0 <= confidence <= 1
-        and type(coverage) in (float, int) and 0 <= coverage <= 1
-        and type(identity.get("match_count")) is int and identity["match_count"] >= 0
+        isinstance(identity, dict)
+        and identity.get("status") == "fail"
+        and identity.get("policy_revision")
+        == "distributed-identity-local-signal-v6+bounded-local-uncertainty-v1+raw-local-offset-targets-v1"
+        and type(confidence) in (float, int)
+        and 0 <= confidence <= 1
+        and type(coverage) in (float, int)
+        and 0 <= coverage <= 1
+        and type(identity.get("match_count")) is int
+        and identity["match_count"] >= 0
         and isinstance(identity.get("supported_ranges"), list)
     )
-    return {"version": 1, "verdict": "review-only",
-            "reasonCode": "identity-not-established" if known_failure else "preparation-inconclusive"}
+    return {
+        "version": 1,
+        "verdict": "review-only",
+        "reasonCode": "identity-not-established" if known_failure else "preparation-inconclusive",
+    }
 
 
 def validate_linear_fingerprint(report: dict) -> None:
@@ -104,4 +127,6 @@ def validate_linear_fingerprint(report: dict) -> None:
         center = (span["ad_start"] + span["ad_end"]) / 2
         predicted = segment["dst_start"] + (center - segment["src_start"]) * segment["stretch"] - center
         if abs(predicted - span["offset"]) > 0.25:
-            raise PreparationDeferred("The linear alignment disagrees with local fingerprint evidence; warp needs review.")
+            raise PreparationDeferred(
+                "The linear alignment disagrees with local fingerprint evidence; warp needs review."
+            )

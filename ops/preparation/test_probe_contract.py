@@ -3,7 +3,6 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-import test_mappings
 import monitor
 from probe_contract import av_duration, verify_audio_timeline, verify_full_timeline
 
@@ -12,10 +11,14 @@ class ProbeTests(TestCase):
     def test_explicit_preparation_confidence_is_read_from_versioned_policy(self):
         with TemporaryDirectory() as root:
             target = Path(root) / "policy.json"
-            target.write_text('{"version":2,"preparation":{"minimumConfidence":0.96,"track":{"language":"eng","kind":"description"}}}')
+            target.write_text(
+                '{"version":2,"preparation":{"minimumConfidence":0.96,"track":{"language":"eng","kind":"description"}}}'
+            )
             with patch.object(monitor, "CONFIG_PATH", target):
                 self.assertEqual(monitor.preparation_confidence(), 0.96)
-                target.write_text('{"version":2,"preparation":{"minimumConfidence":0.95,"track":{"language":"spa","kind":"standard"}}}')
+                target.write_text(
+                    '{"version":2,"preparation":{"minimumConfidence":0.95,"track":{"language":"spa","kind":"standard"}}}'
+                )
                 self.assertEqual(monitor.preparation_confidence(), 0.95)
                 target.write_text('{"version":3,"preparation":{"minimumConfidence":0.96}}')
                 with self.assertRaisesRegex(RuntimeError, "unsupported"):

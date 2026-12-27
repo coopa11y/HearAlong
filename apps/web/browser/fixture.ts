@@ -7,7 +7,8 @@ export const test = base.extend({
     page.on("pageerror", error => issues.push(error.message));
     page.on("console", message => {
       // The suite disables service workers to intercept API calls; Playwright logs this itself.
-      if (message.type() === "warning" && message.text() === "Service Worker registration blocked by Playwright") return;
+      if (message.type() === "warning" && message.text() === "Service Worker registration blocked by Playwright")
+        return;
       if (message.type() === "error" || message.type() === "warning") issues.push(message.text());
     });
     page.on("response", response => {
@@ -31,19 +32,20 @@ export async function verifyField(page: Page, selector: string) {
   const contrast = await field.evaluate(element => {
     const style = getComputedStyle(element);
     const luminance = (css: string) => {
-      const [r,g,b] = css.match(/[0-9.]+/g)!.map(value => {
+      const [r, g, b] = css.match(/[0-9.]+/g)!.map(value => {
         const c = Number(value) / 255;
-        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
       });
       if (r === undefined || g === undefined || b === undefined) throw new Error("Expected an RGB field color: " + css);
-      return .2126 * r + .7152 * g + .0722 * b;
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     const edge = luminance(style.borderTopColor);
     let parent = element.parentElement!;
-    while (parent.parentElement && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)") parent = parent.parentElement;
+    while (parent.parentElement && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)")
+      parent = parent.parentElement;
     return [style.backgroundColor, getComputedStyle(parent).backgroundColor].map(color => {
       const surface = luminance(color);
-      return (Math.max(surface, edge) + .05) / (Math.min(surface, edge) + .05);
+      return (Math.max(surface, edge) + 0.05) / (Math.min(surface, edge) + 0.05);
     });
   });
   expect(Math.min(...contrast)).toBeGreaterThanOrEqual(4.5);

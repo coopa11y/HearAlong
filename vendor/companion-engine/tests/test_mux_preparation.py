@@ -1,13 +1,11 @@
 """Single-pass main-audio preparation preserves copied media and AD signal."""
 
 import json
-from pathlib import Path
 import subprocess
 import wave
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.media.mux import mux_ad_file, mux_ad_track
 from hearalong_companion_engine.media.prep import pick_audio_stream, prep_video
 from hearalong_companion_engine.media.probe import probe
@@ -17,7 +15,8 @@ from hearalong_companion_engine.utils.subprocesses import _find_binary
 def _ffmpeg(*args):
     return subprocess.run(
         [_find_binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True,
+        check=True,
+        capture_output=True,
     ).stdout
 
 
@@ -28,42 +27,98 @@ def source_media(tmp_path_factory, request):
     subtitle.write_text("1\n00:00:00,000 --> 00:00:00,800\nFixture caption\n", encoding="utf-8")
     metadata = folder / "chapters.txt"
     metadata.write_text(
-        ";FFMETADATA1\ntitle=Fixture title\n[CHAPTER]\nTIMEBASE=1/1000\n"
-        "START=0\nEND=1000\ntitle=Chapter One\n", encoding="utf-8",
+        ";FFMETADATA1\ntitle=Fixture title\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Chapter One\n",
+        encoding="utf-8",
     )
     attachment = folder / "fixture.ttf"
     attachment.write_bytes(b"Fixture font attachment")
     components = [
-        "0.06*sin(2*PI*310*t)", "0.05*sin(2*PI*410*t)",
-        "0.09*sin(2*PI*510*t)", "0.04*sin(2*PI*610*t)",
-        "0.03*sin(2*PI*710*t)", "0.02*sin(2*PI*810*t)",
-    ][:request.param]
+        "0.06*sin(2*PI*310*t)",
+        "0.05*sin(2*PI*410*t)",
+        "0.09*sin(2*PI*510*t)",
+        "0.04*sin(2*PI*610*t)",
+        "0.03*sin(2*PI*710*t)",
+        "0.02*sin(2*PI*810*t)",
+    ][: request.param]
     layout = "stereo" if request.param == 2 else "5.1"
     main_audio = "aevalsrc=" + "|".join(components) + f":s=48000:d=1:c={layout}"
     source = folder / "source.mkv"
     _ffmpeg(
-        "-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=1",
-        "-f", "lavfi", "-i", "sine=frequency=200:sample_rate=48000:duration=1",
-        "-f", "lavfi", "-i", main_audio,
-        "-f", "srt", "-i", subtitle, "-f", "ffmetadata", "-i", metadata,
-        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
-        "-map_metadata", "4", "-map_chapters", "4",
-        "-c:v", "ffv1", "-c:a", "flac", "-c:s", "srt",
-        "-metadata:s:a:0", "language=dan", "-metadata:s:a:1", "language=eng",
-        "-metadata:s:a:1", "title=Main English",
-        "-disposition:a:0", "default", "-disposition:a:1", "0",
-        "-attach", attachment, "-metadata:s:t:0", "mimetype=application/x-truetype-font",
-        "-metadata:s:t:0", "filename=fixture.ttf",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=32x32:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=200:sample_rate=48000:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        main_audio,
+        "-f",
+        "srt",
+        "-i",
+        subtitle,
+        "-f",
+        "ffmetadata",
+        "-i",
+        metadata,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        "-map",
+        "3:s",
+        "-map_metadata",
+        "4",
+        "-map_chapters",
+        "4",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        "-c:s",
+        "srt",
+        "-metadata:s:a:0",
+        "language=dan",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-metadata:s:a:1",
+        "title=Main English",
+        "-disposition:a:0",
+        "default",
+        "-disposition:a:1",
+        "0",
+        "-attach",
+        attachment,
+        "-metadata:s:t:0",
+        "mimetype=application/x-truetype-font",
+        "-metadata:s:t:0",
+        "filename=fixture.ttf",
         source,
     )
     return source, request.param
 
 
 def _structure(path):
-    result = subprocess.run([
-        _find_binary("ffprobe"), "-v", "quiet", "-show_streams", "-show_chapters",
-        "-show_format", "-of", "json", str(path),
-    ], check=True, capture_output=True)
+    result = subprocess.run(
+        [
+            _find_binary("ffprobe"),
+            "-v",
+            "quiet",
+            "-show_streams",
+            "-show_chapters",
+            "-show_format",
+            "-of",
+            "json",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
     return json.loads(result.stdout)
 
 
@@ -126,22 +181,30 @@ def test_selected_main_stream_count_overrides_old_audio_count(source_media, tmp_
     source, _ = source_media
     picked = pick_audio_stream(probe(source), language="eng")
     result = mux_ad_track(
-        source, np.zeros(48000, np.float32), 48000, tmp_path / "selected.mkv",
-        original_audio=picked, n_existing_audio=99, threads=1,
+        source,
+        np.zeros(48000, np.float32),
+        48000,
+        tmp_path / "selected.mkv",
+        original_audio=picked,
+        n_existing_audio=99,
+        threads=1,
     )
     info = probe(result)
     assert len(info.audio_streams) == 2
     assert info.audio_streams[1].codec_name == "opus"
 
 
+@pytest.mark.parametrize("source_media", [6], indirect=True, scope="module")
 def test_unknown_layout_still_downmixes_only_main_audio(source_media, tmp_path):
-    source, channels = source_media
-    if channels != 6:
-        pytest.skip("Unknown multichannel layout case")
+    source, _ = source_media
     picked = pick_audio_stream(probe(source), language="eng").model_copy(update={"channel_layout": None})
     result = mux_ad_track(
-        source, np.zeros(48000, np.float32), 48000, tmp_path / "unknown-layout.mkv",
-        original_audio=picked, threads=1,
+        source,
+        np.zeros(48000, np.float32),
+        48000,
+        tmp_path / "unknown-layout.mkv",
+        original_audio=picked,
+        threads=1,
     )
     assert [stream.channels for stream in probe(result).audio_streams] == [2, 1]
 

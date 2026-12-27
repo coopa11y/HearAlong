@@ -12,8 +12,9 @@ it("probes one file generation once for simultaneous and warm reads; retries a b
     await writeFile(filename, "media-generation-one");
     const cache = new ProbeMetadataCache<number>();
     const decoder = vi.fn(async () => 4);
-    expect(await Promise.all(Array.from({ length: 6 }, () => cache.read(filename, "profile-a", decoder))))
-      .toEqual([4, 4, 4, 4, 4, 4]);
+    expect(await Promise.all(Array.from({ length: 6 }, () => cache.read(filename, "profile-a", decoder)))).toEqual([
+      4, 4, 4, 4, 4, 4,
+    ]);
     await cache.read(filename, "profile-a", decoder);
     expect(decoder).toHaveBeenCalledTimes(1);
     const replacement = filename + ".new";
@@ -24,7 +25,9 @@ it("probes one file generation once for simultaneous and warm reads; retries a b
     expect(await cache.read(filename, "profile-a", decoder)).toBe(7);
     await cache.read(filename, "profile-b", decoder);
     expect(decoder).toHaveBeenCalledTimes(4);
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 it("evicts least recently used metadata and does not extend the lifetime of warm entries", async () => {
@@ -45,5 +48,7 @@ it("evicts least recently used metadata and does not extend the lifetime of warm
     now = 106;
     await short.read(filename, "a", decoder);
     expect(decoder).toHaveBeenCalledTimes(6);
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 });

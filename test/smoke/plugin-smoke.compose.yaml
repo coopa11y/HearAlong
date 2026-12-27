@@ -7,6 +7,24 @@ services:
     cpus: 1.0
     healthcheck:
       interval: 1s
+  preparation-tools:
+    image: ${HEARALONG_SMOKE_WORKER:-hearalong-worker:test}
+    cpus: 1.0
+  # Initializes new test-project volumes only. No binds, credentials or network.
+  permission-fixture:
+    profiles: ["permission-test"]
+    image: ${HEARALONG_SMOKE_APP:-hearalong:test}
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    volumes:
+      - fixture-primary:/media
+      - fixture-companion:/media-companion
+      - fixture-secrets:/fixture-secrets
+      - aligned-audio:/output
+      - preparation-state:/state
+      - preparation-control:/control
+      - preparation-work:/work
   preparation-worker:
     image: ${HEARALONG_SMOKE_WORKER:-hearalong-worker:test}
     cpus: 1.0
@@ -17,6 +35,10 @@ services:
     volumes:
       - ${HEARALONG_SMOKE_CONTROLLER_POLICY_VOLUME:-worker-policy}:/worker-policy:ro
 volumes:
+  fixture-primary:
+  fixture-companion:
+  fixture-overlay:
+  fixture-secrets:
   wrong-worker-policy:
 networks:
   media:

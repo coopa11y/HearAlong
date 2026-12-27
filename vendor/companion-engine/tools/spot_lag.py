@@ -12,13 +12,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import numpy as np
+from hearalong_companion_engine.features.load import load_wav
 from scipy.signal import fftconvolve
 
-from hearalong_companion_engine.features.load import load_wav
-
 SR = 16000
-WIN = 10.0      # AD window length (s)
-SEARCH = 25.0   # +/- search in film audio (s)
+WIN = 10.0  # AD window length (s)
+SEARCH = 25.0  # +/- search in film audio (s)
 
 mkv = Path(sys.argv[1])
 centers = [float(a) for a in sys.argv[2:]]
@@ -28,8 +27,22 @@ with tempfile.TemporaryDirectory() as td:
     ad_p = Path(td) / "ad.wav"
     for stream, out in (("a:0", film_p), ("a:1", ad_p)):
         subprocess.run(
-            ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(mkv),
-             "-map", f"0:{stream}", "-ac", "1", "-ar", str(SR), str(out)],
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(mkv),
+                "-map",
+                f"0:{stream}",
+                "-ac",
+                "1",
+                "-ar",
+                str(SR),
+                str(out),
+            ],
             check=True,
         )
     film, _ = load_wav(film_p, sr=SR)
@@ -45,8 +58,8 @@ for c in centers:
     reg = film[f0:f1].astype(np.float64)
     reg -= reg.mean()
     corr = fftconvolve(reg, seg[::-1], mode="valid")
-    seg_e = np.sqrt(np.sum(seg ** 2))
-    cs = np.concatenate(([0.0], np.cumsum(reg ** 2)))
+    seg_e = np.sqrt(np.sum(seg**2))
+    cs = np.concatenate(([0.0], np.cumsum(reg**2)))
     n = len(seg)
     reg_e = np.sqrt(np.maximum(cs[n:] - cs[:-n], 1e-20))[: len(corr)]
     ncorr = corr / (seg_e * reg_e)
@@ -59,6 +72,5 @@ for c in centers:
     z1 = min(len(ncorr), zero_idx + int(0.05 * SR))
     corr_zero = float(np.max(ncorr[z0:z1])) if z1 > z0 else float("nan")
     print(
-        f"video t={c:7.1f}s  best lag {lag * 1000:+8.1f} ms (corr {ncorr[best]:.3f})   "
-        f"corr at lag 0: {corr_zero:.3f}"
+        f"video t={c:7.1f}s  best lag {lag * 1000:+8.1f} ms (corr {ncorr[best]:.3f})   corr at lag 0: {corr_zero:.3f}"
     )

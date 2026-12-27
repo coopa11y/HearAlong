@@ -18,7 +18,14 @@ test("release notes, workspace packages and local images identify the same relea
   for (const match of defaults) assert.equal(match[1], version, "Compose image or build argument");
 
   assert.equal(source("CHANGELOG.md").match(/^## (\d+\.\d+\.\d+\S*)/m)?.[1], version, "Latest changelog entry");
-  assert.ok(source("docs/getting-started.md").includes("git clone --branch v" + version + " "), "Install example");
+  const install = source("docs/getting-started.md");
+  if (version.includes("-")) {
+    assert.ok(install.includes(`**Testing ${version}:**`), "Candidate source instructions");
+    assert.match(install, /git clone --branch v\d+\.\d+\.\d+ /, "Stable install example");
+  } else {
+    assert.ok(install.includes("git clone --branch v" + version + " "), "Install example");
+    assert.doesNotMatch(install, /\*\*Testing \d+\.\d+\.\d+-/, "Remove candidate-only instructions");
+  }
 });
 
 test("the development, CI and container Node versions match", () => {

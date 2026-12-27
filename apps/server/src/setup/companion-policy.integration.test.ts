@@ -44,13 +44,28 @@ async function fixture() {
   await new SetupService(store).security("Owner", password);
   await writeFile(plugins, JSON.stringify({ version: 1, installationId, enabled: { preparation: true, arr: false } }));
   await writeFile(state, JSON.stringify({ records: { "/title.mkv": { reviewRequired: true } } }));
-  const heartbeat = (online: boolean) => writeFile(pulse, JSON.stringify({ version: 1, capability: "preparation",
-    id: "hearalong.preparation", timestamp: Date.now() - (online ? 0 : 60_000), policyMode: "managed", installationId }));
+  const heartbeat = (online: boolean) =>
+    writeFile(
+      pulse,
+      JSON.stringify({
+        version: 1,
+        capability: "preparation",
+        id: "hearalong.preparation",
+        timestamp: Date.now() - (online ? 0 : 60_000),
+        policyMode: "managed",
+        installationId,
+      }),
+    );
   await heartbeat(true);
 
   const db = new AccountStore(":memory:");
   const session = (role: "admin" | "listener") => {
-    const account = db.create("Fixture " + role, role, { embyUserId: null, embyDeviceId: null }, { hash: "fixture", salt: "fixture" });
+    const account = db.create(
+      "Fixture " + role,
+      role,
+      { embyUserId: null, embyDeviceId: null },
+      { hash: "fixture", salt: "fixture" },
+    );
     return "hearalong_owner=" + db.issueSession(account.id, Date.now() + 60_000);
   };
   const app = Fastify();
@@ -66,12 +81,43 @@ async function fixture() {
   return { app, store, heartbeat, owner, admin: session("admin"), listener: session("listener"), send, workerFile };
 }
 
+it("only lets the owner page ending titles for a connected and enabled preparation plugin", async () => {
+  const { app, heartbeat, owner, admin, listener, send } = await fixture();
+  try {
+    const search = (cookie: string, offset = 0) =>
+      app.inject({
+        method: "POST",
+        url: sources + "/endings/search",
+        headers: { cookie },
+        payload: { filter: "title", offset },
+      });
+    const result = await search(owner);
+    expect(result.statusCode).toBe(200);
+    expect(result.json().titles).toHaveLength(1);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect((await search(owner, 1)).statusCode).toBe(400);
+    expect((await search(admin)).statusCode).toBe(403);
+    expect((await search(listener)).statusCode).toBe(403);
+    await heartbeat(false);
+    expect((await search(owner)).statusCode).toBe(409);
+    await heartbeat(true);
+    expect((await send(owner, "/api/setup/plugins/preparation", { enabled: false })).statusCode).toBe(200);
+    expect((await search(owner)).statusCode).toBe(409);
+  } finally {
+    await app.close();
+  }
+});
+
 it("separates owner policy, admin retries and ordinary source edits across roles and plugin outages", async () => {
   const { app, store, heartbeat, owner, admin, listener, send, workerFile } = await fixture();
   try {
     const rule = { rule: { mode: "percentage", value: 92 } };
-    const edit = { source: "embedded", minimumConfidence: 0.72, processingDevice: "cuda",
-      preparationTrack: { language: "eng", kind: "description" } };
+    const edit = {
+      source: "embedded",
+      minimumConfidence: 0.72,
+      processingDevice: "cuda",
+      preparationTrack: { language: "eng", kind: "description" },
+    };
     expect((await send(owner, policy, preferences)).statusCode).toBe(200);
     const published = await readFile(workerFile, "utf8");
     for (const online of [true, false]) {
@@ -86,15 +132,21 @@ it("separates owner policy, admin retries and ordinary source edits across roles
         expect(saved.json().draft.companionAudio).toMatchObject({ ...preferences, processingDevice: "cpu" });
         expect((await send(authorized, retry)).statusCode).toBe(online ? 202 : 409);
       }
-      for (const [cookie, denied] of [[listener, 403], ["", 401]] as const) {
-        for (const url of [sources, ending, policy, retry]) expect((await send(cookie, url, edit)).statusCode).toBe(denied);
+      for (const [cookie, denied] of [
+        [listener, 403],
+        ["", 401],
+      ] as const) {
+        for (const url of [sources, ending, policy, retry])
+          expect((await send(cookie, url, edit)).statusCode).toBe(denied);
       }
     }
     const reopened = new SetupStore(store.root);
     await reopened.initialize(logger);
     expect(reopened.configuration.companionAudio).toMatchObject(preferences);
     expect(await readFile(workerFile, "utf8")).toBe(published);
-  } finally { await app.close(); }
+  } finally {
+    await app.close();
+  }
 });
 
 it("rejects a missing managed policy target without claiming adoption or blocking unrelated configurations", async () => {
@@ -126,7 +178,9 @@ it("rejects a missing managed policy target without claiming adoption or blockin
     vi.stubEnv("HEARALONG_PLUGIN_POLICY_PATH", undefined);
     await reopened.reconcileWorkerPolicy();
     expect(reopened.workerPolicyPending).toBe(false);
-  } finally { await app.close(); }
+  } finally {
+    await app.close();
+  }
 });
 
 it("acknowledges a durable local save even if the worker file cannot be published, then reconciles exactly once", async () => {
@@ -157,5 +211,7 @@ it("acknowledges a durable local save even if the worker file cannot be publishe
     await recovered.reconcileWorkerPolicy();
     expect(await readFile(workerFile, "utf8")).toBe(published);
     expect(recovered.configuration.generation).toBe(store.configuration.generation);
-  } finally { await app.close(); }
+  } finally {
+    await app.close();
+  }
 });

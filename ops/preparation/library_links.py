@@ -1,19 +1,18 @@
 """Preview or reconcile links under a separately mounted, dedicated overlay."""
 
-from argparse import ArgumentParser
-from contextlib import closing
 import json
 import os
-from pathlib import Path
 import sqlite3
 import stat
+from argparse import ArgumentParser
+from contextlib import closing
+from pathlib import Path
 from uuid import uuid4
 
 from arr_topology import load_manifest, overlaps, read_manifest_bindings
 from library_link_plan import plan_library_links
 from path_safety import open_parent
 from prepare import MAPPINGS
-
 
 STATE = Path("/state/library-links.sqlite")
 PREVIEW_ROOT = Path("/overlay")
@@ -70,7 +69,7 @@ def reconcile_link(destination, target, owned, *, apply):
 
 
 def reconcile_plan(db, root, desired, *, apply):
-    counts = dict(matching=0, new=0, updated=0, conflict=0)
+    counts = {"matching": 0, "new": 0, "updated": 0, "conflict": 0}
     updates = []
     for relative, target in desired.items():
         if relative.is_absolute() or not relative.parts or ".." in relative.parts:
@@ -88,14 +87,18 @@ def reconcile_plan(db, root, desired, *, apply):
 
 
 def run_library_links(*, apply=False):
-    if apply and (os.environ.get("HEARALONG_CONTROLLER_ONLY") != "1" or os.environ.get("HEARALONG_MANAGE_LIBRARY_LINKS") != "1"):
+    if apply and (
+        os.environ.get("HEARALONG_CONTROLLER_ONLY") != "1" or os.environ.get("HEARALONG_MANAGE_LIBRARY_LINKS") != "1"
+    ):
         raise ValueError("Library link writes are not enabled in this deployment.")
     root = WRITE_ROOT if apply else PREVIEW_ROOT
     if not root.is_dir() or root.resolve(strict=True) != root or (apply and not os.path.ismount(root)):
         raise ValueError("The dedicated library link mount is unavailable.")
     bindings = read_manifest_bindings(load_manifest("/secrets/bindings.json"))
     if apply and (not root.samefile(PREVIEW_ROOT) or any(overlaps(root, binding[3]) for binding in bindings.values())):
-        raise ValueError("The writable link mount must match the read-only overlay and stay separate from source media.")
+        raise ValueError(
+            "The writable link mount must match the read-only overlay and stay separate from source media."
+        )
     desired = {}
     for mapping in MAPPINGS:
         suffix = "radarr" if mapping.media_type == "movie" else "sonarr"

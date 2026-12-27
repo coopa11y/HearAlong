@@ -8,10 +8,9 @@ matching, following the same pattern as ``drift.py`` and
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.signal import fftconvolve
 
 from hearalong_companion_engine.compute import sliding_window_energy
@@ -56,7 +55,7 @@ def find_anchors(
             on_progress(step_i, total_windows)
         ad_seg = ad[ad_start : ad_start + win_frames].copy()
         ad_seg -= np.mean(ad_seg)
-        ad_energy = np.sqrt(np.sum(ad_seg ** 2))
+        ad_energy = np.sqrt(np.sum(ad_seg**2))
         if ad_energy < 1e-10:
             continue
 
@@ -104,12 +103,14 @@ def find_anchors(
 
         best_vid_start = search_start + peak_idx + sub
         vid_center_sec = (best_vid_start + win_frames / 2) * spf
-        raw_anchors.append(Anchor(
-            source_time=ad_center_sec,
-            target_time=vid_center_sec,
-            score=best_score,
-            window=window_sec,
-        ))
+        raw_anchors.append(
+            Anchor(
+                source_time=ad_center_sec,
+                target_time=vid_center_sec,
+                score=best_score,
+                window=window_sec,
+            )
+        )
 
     # Filter: keep only forward-moving, monotonic anchors
     anchors = _monotonic_filter(raw_anchors)

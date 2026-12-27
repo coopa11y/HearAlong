@@ -22,7 +22,7 @@ cleanup() {
   for part in app provider decoder; do
     local container="$name-$part"
     if [[ "$(docker inspect --format '{{index .Config.Labels "io.hearalong.fixture"}}' "$container" 2>/dev/null || true)" == "$name" ]]; then
-      if (( result != 0 )); then
+      if ((result != 0)); then
         docker inspect --format '{{.Name}}: {{.State.Status}} (exit {{.State.ExitCode}}) {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" >&2 || true
         docker logs --tail 35 "$container" >&2 || true
       fi

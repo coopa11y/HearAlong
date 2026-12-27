@@ -16,21 +16,39 @@ const lockedStatus: SetupStatus = {
     access: { userId: "", userName: "", allowAllDevices: false, allowedDevices: [] },
     mediaPaths: [],
     companionAudio: { source: "embedded", pathMappings: [], processingDevice: "cpu", minimumConfidence: 0.9 },
-    arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
+    arrIntegration: {
+      enabled: false,
+      sourcePolicy: "keep",
+      retentionDays: 7,
+      automaticRepair: false,
+      companionCandidateLimit: 3,
+      replaceUnhealthyPrimary: false,
+    },
     playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
     library: { refreshIntervalMinutes: 360 },
   },
 };
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("owner sign in", () => {
   it("signs in once with password-manager friendly fields and no accessibility violations", async () => {
     const authenticated = { ...lockedStatus, locked: false };
     const onAuthenticated = vi.fn();
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input).endsWith("/api/setup/login")
-      ? new Response(null, { status: 204 })
-      : new Response(JSON.stringify(authenticated), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith("/api/setup/login")
+          ? new Response(null, { status: 204 })
+          : new Response(JSON.stringify(authenticated), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+      ),
+    );
     const { container } = render(<OwnerLogin status={lockedStatus} standalone onAuthenticated={onAuthenticated} />);
 
     const username = screen.getByRole("textbox", { name: "Username" });
@@ -46,7 +64,16 @@ describe("owner sign in", () => {
   });
 
   it("announces a rejected password and returns focus to the password field", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "The owner password is incorrect." }), { status: 401, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "The owner password is incorrect." }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
     render(<OwnerLogin status={lockedStatus} standalone onAuthenticated={vi.fn()} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Username" }), { target: { value: "Listener" } });
     const password = screen.getByLabelText("Password");

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import librosa
 import numpy as np
-
 from hearalong_companion_engine.align.candidate_lattice import _compute_speech_score, build_candidate_lattice
 from hearalong_companion_engine.features.extract_basic import extract_basic_features
 
@@ -30,7 +29,12 @@ def _score(y: np.ndarray, center: float = 6.0, window: float = 8.0) -> float:
     feat = extract_basic_features(y.astype(np.float32), SR, n_mels=N_MELS)
     lo, hi = _narration_band()
     return _compute_speech_score(
-        feat.mel, feat.hop_length / feat.sr, center, window, lo, hi,
+        feat.mel,
+        feat.hop_length / feat.sr,
+        center,
+        window,
+        lo,
+        hi,
     )
 
 
@@ -86,8 +90,13 @@ def test_bounds_and_silent_windows() -> None:
     y[: 10 * SR] = _harmonic_stack(200.0, dur=10.0)
     feat = extract_basic_features(y, SR, n_mels=N_MELS)
     lattice = build_candidate_lattice(
-        feat, feat, y_vid=y, y_ad=y, audio_sr=SR,
-        search_radius_sec=5.0, multiband=False,
+        feat,
+        feat,
+        y_vid=y,
+        y_ad=y,
+        audio_sr=SR,
+        search_radius_sec=5.0,
+        multiband=False,
     )
     tail = [w for w in lattice if w.source_center > 16.0]
     assert tail and all(w.speech_score == 0.0 for w in tail)
@@ -101,12 +110,17 @@ def test_lattice_windows_carry_varying_scores() -> None:
     n = int(dur * SR)
     y = 0.15 * rng.normal(size=n).astype(np.float32)
     seg = _harmonic_stack(160.0, dur=10.0)
-    y[10 * SR:20 * SR] = seg[: 10 * SR]
+    y[10 * SR : 20 * SR] = seg[: 10 * SR]
 
     feat = extract_basic_features(y, SR, n_mels=N_MELS)
     lattice = build_candidate_lattice(
-        feat, feat, y_vid=y, y_ad=y, audio_sr=SR,
-        search_radius_sec=5.0, multiband=False,
+        feat,
+        feat,
+        y_vid=y,
+        y_ad=y,
+        audio_sr=SR,
+        search_radius_sec=5.0,
+        multiband=False,
     )
     scores = [w.speech_score for w in lattice if w.candidates]
     assert scores
@@ -115,5 +129,6 @@ def test_lattice_windows_carry_varying_scores() -> None:
     speech_windows = [w.speech_score for w in lattice if 12.0 <= w.source_center <= 18.0]
     noise_windows = [w.speech_score for w in lattice if w.source_center <= 8.0 or w.source_center >= 24.0]
     assert np.mean(speech_windows) > np.mean(noise_windows), (
-        np.mean(speech_windows), np.mean(noise_windows),
+        np.mean(speech_windows),
+        np.mean(noise_windows),
     )

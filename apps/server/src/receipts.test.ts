@@ -6,7 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import revisions from "../../../packages/shared/src/preparation-engine-revisions.json" with { type: "json" };
 import parity from "../../../test/fixtures/prepared-receipt-cases.json" with { type: "json" };
-import { PREPARATION_ENGINE_REVISION, canonicalMediaPath, loadAlignedAudioReceipt, receiptPathFor, validateReceipt } from "./receipts.js";
+import {
+  PREPARATION_ENGINE_REVISION,
+  canonicalMediaPath,
+  loadAlignedAudioReceipt,
+  receiptPathFor,
+  validateReceipt,
+} from "./receipts.js";
 
 const hash = "a".repeat(64);
 const mappings = [
@@ -37,25 +43,34 @@ describe("aligned-audio receipts", () => {
     expect(controller).toContain("COPY ops/preparation/engine-revision.txt");
   });
   it("maps normal and overlay paths to the same canonical source", () => {
-    expect(canonicalMediaPath("/media/Animals (2026)/Animals.mkv", mappings))
-      .toBe("/library/Animals (2026)/Animals.mkv");
-    expect(canonicalMediaPath("/media-ad/Animals (2026)/Animals.mkv", mappings))
-      .toBe("/library/Animals (2026)/Animals.mkv");
+    expect(canonicalMediaPath("/media/Animals (2026)/Animals.mkv", mappings)).toBe(
+      "/library/Animals (2026)/Animals.mkv",
+    );
+    expect(canonicalMediaPath("/media-ad/Animals (2026)/Animals.mkv", mappings)).toBe(
+      "/library/Animals (2026)/Animals.mkv",
+    );
   });
 
   it("uses a deterministic receipt path without trusting media extensions", () => {
-    expect(receiptPathFor("/media/Lioness/Season 03/Episode 01.mkv", "/aligned", mappings))
-      .toBe("/aligned/library/Lioness/Season 03/Episode 01.hearalong.json");
+    const key = createHash("sha256").update("/library/Lioness/Season 03/Episode 01.mkv").digest("hex");
+    expect(receiptPathFor("/media/Lioness/Season 03/Episode 01.mkv", "/aligned", mappings)).toBe(
+      `/aligned/library/Lioness/Season 03/v2-${key}.hearalong.json`,
+    );
   });
 
   it("uses the ADSync output group when it differs from the Emby root name", () => {
-    const grouped = [{ embyPath: "/mnt/TV_Shows", containerPath: "/media/tv", alignedAudioGroup: "TV Shows", readable: true }];
-    expect(receiptPathFor("/media/tv/Lioness/Season 3/Episode 01.mkv", "/aligned", grouped))
-      .toBe("/aligned/TV Shows/Lioness/Season 3/Episode 01.hearalong.json");
+    const grouped = [
+      { embyPath: "/mnt/TV_Shows", containerPath: "/media/tv", alignedAudioGroup: "TV Shows", readable: true },
+    ];
+    expect(receiptPathFor("/media/tv/Lioness/Season 3/Episode 01.mkv", "/aligned", grouped, true)).toBe(
+      "/aligned/TV Shows/Lioness/Season 3/Episode 01.hearalong.json",
+    );
   });
 
   it("rejects an unsafe ADSync output group", () => {
-    const grouped = [{ embyPath: "/library", containerPath: "/media", alignedAudioGroup: "../secrets", readable: true }];
+    const grouped = [
+      { embyPath: "/library", containerPath: "/media", alignedAudioGroup: "../secrets", readable: true },
+    ];
     expect(receiptPathFor("/media/Lioness/Episode 01.mkv", "/aligned", grouped)).toBeNull();
   });
 
@@ -73,7 +88,9 @@ describe("aligned-audio receipts", () => {
     expect(validateReceipt({ ...readyReceipt, confidence: 0.75 }, readyReceipt.sourcePath, 0.9)).toBeNull();
     expect(validateReceipt(readyReceipt, "/mnt/Movies/Other.mkv", 0.9)).toBeNull();
     expect(validateReceipt({ ...readyReceipt, audioSha256: "abc" }, readyReceipt.sourcePath, 0.9)).toBeNull();
-    expect(validateReceipt({ ...readyReceipt, adsyncRevision: "b".repeat(40) }, readyReceipt.sourcePath, 0.9)).toBeNull();
+    expect(
+      validateReceipt({ ...readyReceipt, adsyncRevision: "b".repeat(40) }, readyReceipt.sourcePath, 0.9),
+    ).toBeNull();
   });
 
   it.each(parity.cases)("agrees with the worker for $name audio", async fixture => {
@@ -88,14 +105,30 @@ describe("aligned-audio receipts", () => {
       await writeFile(source, parity.primaryBytes);
       await writeFile(artifact, fixture.damaged ? parity.corruptAudioBytes : parity.audioBytes);
       const info = await stat(source, { bigint: true });
-      const adsyncRevision = fixture.revision === "current" ? PREPARATION_ENGINE_REVISION
-        : fixture.revision === "legacy" ? revisions.legacy[0] : "1".repeat(40);
-      await writeFile(metadata, JSON.stringify({ ...readyReceipt, sourcePath: "/library/movie.mkv", audioFile: "ready.mka",
-        adsyncRevision, generatedAt: new Date(Date.now() + 10_000).toISOString(),
-        ...(fixture.statFields ? { sourceSize: String(info.size), sourceMtimeNs: String(info.mtimeNs) } : {}),
-        audioSha256: createHash("sha256").update(parity.audioBytes).digest("hex") }));
-      expect((await loadAlignedAudioReceipt(source, root, 0.9, rules)).status).toBe(fixture.ready ? "ready" : "invalid");
-    } finally { await rm(dir, { force: true, recursive: true }); }
+      const adsyncRevision =
+        fixture.revision === "current"
+          ? PREPARATION_ENGINE_REVISION
+          : fixture.revision === "legacy"
+            ? revisions.legacy[0]
+            : "1".repeat(40);
+      await writeFile(
+        metadata,
+        JSON.stringify({
+          ...readyReceipt,
+          sourcePath: "/library/movie.mkv",
+          audioFile: "ready.mka",
+          adsyncRevision,
+          generatedAt: new Date(Date.now() + 10_000).toISOString(),
+          ...(fixture.statFields ? { sourceSize: String(info.size), sourceMtimeNs: String(info.mtimeNs) } : {}),
+          audioSha256: createHash("sha256").update(parity.audioBytes).digest("hex"),
+        }),
+      );
+      expect((await loadAlignedAudioReceipt(source, root, 0.9, rules)).status).toBe(
+        fixture.ready ? "ready" : "invalid",
+      );
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
   });
 
   it("rechecks bytes and the primary file generation before adopting prepared audio", async () => {
@@ -110,9 +143,17 @@ describe("aligned-audio receipts", () => {
       await writeFile(source, "original primary");
       await writeFile(artifact, "verified audio");
       const info = await stat(source, { bigint: true });
-      await writeFile(metadata, JSON.stringify({ ...readyReceipt, sourcePath: "/library/movie.mkv", audioFile: "ready.mka",
-        sourceSize: String(info.size), sourceMtimeNs: String(info.mtimeNs),
-        audioSha256: createHash("sha256").update("verified audio").digest("hex") }));
+      await writeFile(
+        metadata,
+        JSON.stringify({
+          ...readyReceipt,
+          sourcePath: "/library/movie.mkv",
+          audioFile: "ready.mka",
+          sourceSize: String(info.size),
+          sourceMtimeNs: String(info.mtimeNs),
+          audioSha256: createHash("sha256").update("verified audio").digest("hex"),
+        }),
+      );
       const load = () => loadAlignedAudioReceipt(source, root, 0.9, rules);
       expect((await load()).status).toBe("ready");
       await writeFile(artifact, "tampered audio");
@@ -125,6 +166,8 @@ describe("aligned-audio receipts", () => {
         await symlink(source, metadata);
         expect((await load()).status).toBe("invalid");
       }
-    } finally { await rm(dir, { force: true, recursive: true }); }
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
   });
 });

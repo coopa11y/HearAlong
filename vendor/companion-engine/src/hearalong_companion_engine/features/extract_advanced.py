@@ -34,12 +34,20 @@ def extract_fine_window(
         segment = np.pad(segment, (0, n_fft - len(segment)))
 
     mel = librosa.feature.melspectrogram(
-        y=segment, sr=sr, n_fft=n_fft, hop_length=hop_length, n_mels=n_mels,
+        y=segment,
+        sr=sr,
+        n_fft=n_fft,
+        hop_length=hop_length,
+        n_mels=n_mels,
     )
     mel_db = librosa.power_to_db(mel, ref=np.max)
 
     mfcc = librosa.feature.mfcc(
-        y=segment, sr=sr, n_mfcc=n_mfcc, hop_length=hop_length, n_fft=n_fft,
+        y=segment,
+        sr=sr,
+        n_mfcc=n_mfcc,
+        hop_length=hop_length,
+        n_fft=n_fft,
     )
 
     onset = librosa.onset.onset_strength(y=segment, sr=sr, hop_length=hop_length)

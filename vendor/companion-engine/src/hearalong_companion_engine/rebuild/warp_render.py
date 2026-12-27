@@ -28,14 +28,14 @@ log = logging.getLogger("hearalong_companion_engine")
 _BLOCK_SECONDS = 30
 
 # ── Pitch preservation (WSOLA) ───────────────────────────────────────────────
-_SLOPE_TOL = 0.005            # ≈ 9 cents — engage WSOLA beyond this deviation
-_SLOPE_SCAN_STEP = 0.25       # seconds between slope samples when scanning
-_REGION_MARGIN = 0.4          # seconds of padding around detected regions
-_REGION_MERGE_GAP = 1.0       # seconds — merge regions closer than this
-_WSOLA_WIN_MS = 40            # analysis/synthesis window
-_WSOLA_SEARCH_MS = 10         # ± similarity search tolerance
-_WSOLA_SPAN_SECONDS = 120     # bounded sub-spans for long regions
-_EDGE_XFADE_MS = 30           # crossfade between varispeed and WSOLA renders
+_SLOPE_TOL = 0.005  # ≈ 9 cents — engage WSOLA beyond this deviation
+_SLOPE_SCAN_STEP = 0.25  # seconds between slope samples when scanning
+_REGION_MARGIN = 0.4  # seconds of padding around detected regions
+_REGION_MERGE_GAP = 1.0  # seconds — merge regions closer than this
+_WSOLA_WIN_MS = 40  # analysis/synthesis window
+_WSOLA_SEARCH_MS = 10  # ± similarity search tolerance
+_WSOLA_SPAN_SECONDS = 120  # bounded sub-spans for long regions
+_EDGE_XFADE_MS = 30  # crossfade between varispeed and WSOLA renders
 
 
 def render_from_warp(
@@ -59,13 +59,24 @@ def render_from_warp(
 
     if len(warp_fns) == 1:
         _render_single_segment(
-            y_ad, sr, warp_fns[0], segment_ranges[0],
-            video_duration, output, ad_len,
+            y_ad,
+            sr,
+            warp_fns[0],
+            segment_ranges[0],
+            video_duration,
+            output,
+            ad_len,
         )
     else:
         _render_multi_segment(
-            y_ad, sr, warp_fns, segment_ranges,
-            video_duration, output, ad_len, crossfade_ms,
+            y_ad,
+            sr,
+            warp_fns,
+            segment_ranges,
+            video_duration,
+            output,
+            ad_len,
+            crossfade_ms,
         )
 
     dc = output.mean(axis=-1, keepdims=True)
@@ -145,14 +156,14 @@ def _render_multi_segment(
                 xf_len = min(crossfade_samples, overlap, out_end - out_start)
                 if xf_len > 0:
                     t = np.linspace(0.0, np.pi, xf_len, dtype=np.float32)
-                    output[..., out_start:out_start + xf_len] *= 0.5 * (1.0 + np.cos(t))
+                    output[..., out_start : out_start + xf_len] *= 0.5 * (1.0 + np.cos(t))
                     fade_in = 0.5 * (1.0 - np.cos(t))
                 # Segment video claims may overlap past the crossfade (chain
                 # tolerance); the stale tail would play doubled under this
                 # segment's render.  This segment owns the range — silence it.
                 stale_end = min(placed[-1][1], out_end)
                 if stale_end > out_start + xf_len:
-                    output[..., out_start + xf_len: stale_end] = 0.0
+                    output[..., out_start + xf_len : stale_end] = 0.0
 
         for start in range(out_start, out_end, block):
             end = min(start + block, out_end)
@@ -167,12 +178,24 @@ def _render_multi_segment(
         # Fix pitch inside stretch regions (skip the inter-segment crossfade
         # zone — its faded contribution can't be reconstructed exactly).
         _apply_pitch_regions(
-            y_ad, sr, inverse_fn, ad_len, output, out_start + xf_len, out_end,
+            y_ad,
+            sr,
+            inverse_fn,
+            ad_len,
+            output,
+            out_start + xf_len,
+            out_end,
         )
         # Edges next to silence fade; overlapping neighbours crossfade instead.
         next_start = spans[k + 1][2] if k + 1 < len(spans) else output_len
-        fade_edges(output, out_start, out_end, sr,
-                   head=fade_in is None and out_start > 0, tail=next_start >= out_end and out_end < output_len)
+        fade_edges(
+            output,
+            out_start,
+            out_end,
+            sr,
+            head=fade_in is None and out_start > 0,
+            tail=next_start >= out_end and out_end < output_len,
+        )
 
 
 def _interp_into(
@@ -248,7 +271,12 @@ def _apply_pitch_regions(
         ramp_down = ramp_up[::-1]
 
         for sub_lo, sub_hi, wsola in _wsola_spans(
-            y_ad, sr, inverse_fn, ad_len, reg_lo, reg_hi,
+            y_ad,
+            sr,
+            inverse_fn,
+            ad_len,
+            reg_lo,
+            reg_hi,
         ):
             n = sub_hi - sub_lo
             interp = np.empty_like(wsola)
@@ -259,7 +287,7 @@ def _apply_pitch_regions(
             # Fade-in over region-relative [0, e).
             m = min(max(e - head, 0), n)
             if m > 0:
-                wsola[..., :m] *= ramp_up[head:head + m]
+                wsola[..., :m] *= ramp_up[head : head + m]
             # Fade-out over region-relative [reg_len − e, reg_len).
             fo = (reg_len - e) - head
             j = max(fo, 0)
@@ -272,7 +300,8 @@ def _apply_pitch_regions(
     if total_s > 0:
         log.info(
             "Pitch-preserving WSOLA re-render: %d region(s), %.1f s total",
-            len(regions), total_s,
+            len(regions),
+            total_s,
         )
 
 
@@ -364,7 +393,9 @@ def _wsola_spans(
         starts = ks * hop
         centers = (out_lo + starts + hop) / sr
         tgt = np.clip(
-            inverse_fn(centers) * sr - hop, 0.0, ad_len - N - 1.0,
+            inverse_fn(centers) * sr - hop,
+            0.0,
+            ad_len - N - 1.0,
         ).astype(np.int64)
 
         # Mono guide covering every candidate read in this sub-span.
@@ -390,11 +421,17 @@ def _wsola_spans(
                     src = t
                 else:
                     src = lo_s + _best_offset(
-                        guide, cs, g_lo, nat, lo_s, hi_s, tmpl_len,
+                        guide,
+                        cs,
+                        g_lo,
+                        nat,
+                        lo_s,
+                        hi_s,
+                        tmpl_len,
                     )
             s_local = int(starts[f]) - s0
-            buf[..., s_local:s_local + N] += y_ad[..., src:src + N] * win
-            wsum[s_local:s_local + N] += win
+            buf[..., s_local : s_local + N] += y_ad[..., src : src + N] * win
+            wsum[s_local : s_local + N] += win
             prev_src = src
 
         rendered = buf[..., :n_sub]

@@ -37,20 +37,21 @@ log = logging.getLogger("hearalong_companion_engine")
 #: 24/25: film-speed AD against a PAL-sourced video.
 STANDARD_RATIOS: tuple[float, ...] = (25.0 / 24.0, 24.0 / 25.0)
 
-_MIN_MATCHES = 500          # span-backed matches for a candidate to be real
-_DECISIVE_FACTOR = 3.0      # winner must beat baseline quality by this much
-_TRIGGER_SLOPE = 0.003      # baseline offset ramp steeper than this = speed error
-_VERIFY_SLOPE = 0.001       # residual slope allowed after refinement
-_PAIR_MIN_DT = 60.0         # min AD-time separation for a slope pair
+_MIN_MATCHES = 500  # span-backed matches for a candidate to be real
+_DECISIVE_FACTOR = 3.0  # winner must beat baseline quality by this much
+_TRIGGER_SLOPE = 0.003  # baseline offset ramp steeper than this = speed error
+_VERIFY_SLOPE = 0.001  # residual slope allowed after refinement
+_PAIR_MIN_DT = 60.0  # min AD-time separation for a slope pair
 
 
 @dataclass
 class SpeedDetection:
     """A measured global speed error and the evidence behind it."""
-    stretch: float              # factor to apply to the AD (>1 = AD was fast)
-    base_candidate: float       # standard ratio (or 1.0) that led to it
-    slope: float                # residual slope measured at the base candidate
-    fp: FingerprintResult       # fingerprint at the refined stretch
+
+    stretch: float  # factor to apply to the AD (>1 = AD was fast)
+    base_candidate: float  # standard ratio (or 1.0) that led to it
+    slope: float  # residual slope measured at the base candidate
+    fp: FingerprintResult  # fingerprint at the refined stretch
 
     @property
     def percent(self) -> float:
@@ -82,7 +83,7 @@ def fit_speed_slope(spans: list[FingerprintSpan], *, min_dt: float = _PAIR_MIN_D
     dt = mids[j] - mids[i]
     ok = (dt >= min_dt) & (dt <= 4.0 * min_dt)
     if not np.any(ok):
-        ok = dt >= min_dt          # sparse spans: fall back to any long pair
+        ok = dt >= min_dt  # sparse spans: fall back to any long pair
         if not np.any(ok):
             return 0.0
     slopes = (offs[j][ok] - offs[i][ok]) / dt[ok]
@@ -163,13 +164,13 @@ def detect_speed(
             q = _quality(fp_r)
             log.info(
                 "Speed probe ×%.6f: %d span-backed matches (%d spans)",
-                ratio, q, len(fp_r.spans),
+                ratio,
+                q,
+                len(fp_r.spans),
             )
             if q > best_quality:
                 best_ratio, best_fp, best_quality = ratio, fp_r, q
-        if (best_ratio is None
-                or best_quality < _MIN_MATCHES
-                or best_quality < _DECISIVE_FACTOR * max(base_quality, 1)):
+        if best_ratio is None or best_quality < _MIN_MATCHES or best_quality < _DECISIVE_FACTOR * max(base_quality, 1):
             return None
         base_candidate = best_ratio
         base_for_refine = _residual_slope(best_fp)
@@ -184,16 +185,21 @@ def detect_speed(
     slope_v = _residual_slope(fp_v)
     if not fp_v.strong or abs(slope_v) > _VERIFY_SLOPE:
         log.warning(
-            "Speed detection unverified (stretch ×%.6f: strong=%s, residual slope %.5f) "
-            "— leaving the AD untouched",
-            stretch, fp_v.strong, slope_v,
+            "Speed detection unverified (stretch ×%.6f: strong=%s, residual slope %.5f) — leaving the AD untouched",
+            stretch,
+            fp_v.strong,
+            slope_v,
         )
         return None
 
     log.info(
         "Speed detected: AD runs ×%.6f (%+.2f%%) vs video "
         "(candidate ×%.6f, residual slope %+.5f, verified flat at %+.5f)",
-        stretch, (stretch - 1.0) * 100.0, base_candidate, base_for_refine, slope_v,
+        stretch,
+        (stretch - 1.0) * 100.0,
+        base_candidate,
+        base_for_refine,
+        slope_v,
     )
     return SpeedDetection(
         stretch=stretch,

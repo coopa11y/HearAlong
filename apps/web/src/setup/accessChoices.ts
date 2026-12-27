@@ -22,8 +22,11 @@ export function listenerChoices(options: MediaConnectionResult, policy: SetupDra
     ...options,
     users: options.users.map(option => ({ ...option, name: profiles.get(option.id) ?? option.name })),
     devices: options.devices.map(option => ({
-      ...option, name: labels.get(option.id) ?? option.name,
-      listenerEligible: option.shareable === true && option.listenerEligible !== false &&
+      ...option,
+      name: labels.get(option.id) ?? option.name,
+      listenerEligible:
+        option.shareable === true &&
+        option.listenerEligible !== false &&
         (policy.allowAllDevices || policy.allowedDevices.includes(option.id)),
     })),
   };

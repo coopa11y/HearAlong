@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { createSyntheticPlayback } from "./synthetic-playback-fixture.mjs";
 
-test("serves seekable synthetic audio and exposes repeatable mobile scenarios", async (t) => {
+test("serves seekable synthetic audio and exposes repeatable mobile scenarios", async t => {
   const playback = createSyntheticPlayback({
     tracks: { english: [], ad: [] },
     extended: true,
@@ -13,10 +13,10 @@ test("serves seekable synthetic audio and exposes repeatable mobile scenarios", 
     },
   });
   const server = createServer((req, res) => void playback(req, res, new URL(req.url, "http://localhost")));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const fetchFixture = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
-  const scenario = (action) => fetchFixture(`/api/fixture/playback?action=${action}`, { method: "POST" });
+  const scenario = action => fetchFixture(`/api/fixture/playback?action=${action}`, { method: "POST" });
 
   const wave = await fetchFixture("/api/audio/file.m4a", { headers: { Range: "bytes=0-43" } });
   assert.equal(wave.status, 206);
@@ -26,13 +26,18 @@ test("serves seekable synthetic audio and exposes repeatable mobile scenarios", 
   assert.equal((await fetchFixture("/api/audio/file.m4a", { headers: { Range: "bytes=33600044-" } })).status, 416);
 
   const first = await (await fetchFixture("/api/session")).json();
+  assert.equal(first.nowPlaying.durationMs, 0, "File-only fixtures must not advertise a segmented timeline");
   const next = await (await scenario("next")).json();
   assert.notEqual(next.nowPlaying.id, first.nowPlaying.id);
   assert.equal(next.episode, 1);
-  const paused = await fetchFixture("/api/session/fixture-tv/control", {
-    method: "POST", body: JSON.stringify({ command: "pause" }),
-  });
-  assert.equal(paused.status, 200);
+  const pause = playbackTarget =>
+    fetchFixture("/api/session/fixture-tv/control", {
+      method: "POST",
+      body: JSON.stringify({ command: "pause", playbackTarget }),
+    });
+  assert.equal((await pause(first.playbackTarget)).status, 409);
+  assert.equal((await (await fetchFixture("/api/session")).json()).nowPlaying.paused, false);
+  assert.equal((await pause(next.playbackTarget)).status, 200);
   assert.equal((await (await fetchFixture("/api/session")).json()).nowPlaying.paused, true);
   await (await scenario("disconnect")).json();
   await assert.rejects(fetchFixture("/api/session"));

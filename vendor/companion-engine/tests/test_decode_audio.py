@@ -5,7 +5,6 @@ import subprocess
 import librosa
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.media.extract import decode_audio
 from hearalong_companion_engine.media.probe import probe
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
@@ -15,7 +14,9 @@ from hearalong_companion_engine.utils.subprocesses import FFmpegError, _find_bin
 def _ffmpeg(*args):
     subprocess.run(
         [_find_binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
@@ -23,9 +24,15 @@ def _ffmpeg(*args):
 def sources(tmp_path_factory):
     folder = tmp_path_factory.mktemp("decode")
     stereo = folder / "stereo.flac"
-    _ffmpeg("-f", "lavfi", "-i",
-            "aevalsrc=0.3*sin(2*PI*440*t)+0.1*sin(2*PI*3001*t)|0.25*sin(2*PI*660*t):s=44100:d=3",
-            "-c:a", "flac", stereo)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=0.3*sin(2*PI*440*t)+0.1*sin(2*PI*3001*t)|0.25*sin(2*PI*660*t):s=44100:d=3",
+        "-c:a",
+        "flac",
+        stereo,
+    )
     surround = folder / "surround.flac"
     tones = "|".join(f"0.1*sin(2*PI*{f}*t)" for f in (310, 410, 510, 610, 710, 810))
     _ffmpeg("-f", "lavfi", "-i", f"aevalsrc={tones}:s=48000:d=3:c=5.1", "-c:a", "flac", surround)
@@ -35,15 +42,17 @@ def sources(tmp_path_factory):
 def _wav_route(path, wav, *, sr, mono, sample_fmt):
     # The pre-change route: ffmpeg writes a WAV file and librosa reads it back.
     codec = {"s16": "pcm_s16le", "f32": "pcm_f32le"}[sample_fmt]
-    _ffmpeg("-i", path, "-map", "0:0", "-ar", sr, *(["-ac", "1"] if mono else []),
-            "-c:a", codec, "-f", "wav", wav)
+    _ffmpeg("-i", path, "-map", "0:0", "-ar", sr, *(["-ac", "1"] if mono else []), "-c:a", codec, "-f", "wav", wav)
     return librosa.load(str(wav), sr=sr, mono=mono)[0]
 
 
-@pytest.mark.parametrize("name, sr, mono, sample_fmt", [
-    ("stereo", 16000, True, "s16"),
-    ("surround", 48000, False, "f32"),
-])
+@pytest.mark.parametrize(
+    "name, sr, mono, sample_fmt",
+    [
+        ("stereo", 16000, True, "s16"),
+        ("surround", 48000, False, "f32"),
+    ],
+)
 def test_decode_matches_wav_route_sample_for_sample(sources, tmp_path, name, sr, mono, sample_fmt):
     expected = _wav_route(sources[name], tmp_path / "old.wav", sr=sr, mono=mono, sample_fmt=sample_fmt)
     decoded = decode_audio(probe(sources[name]), sr=sr, mono=mono, sample_fmt=sample_fmt)
@@ -73,13 +82,20 @@ def test_speed_correction_uses_the_analysis_time_scale(tmp_path):
 
     sr, stretch = 44100, 25 / 24 * (1 + 1.23e-4)
     source = tmp_path / "clicks.flac"
-    _ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.9*(between(t,10,10.0003)+between(t,290,290.0003))':s=44100:d=300",
-            "-c:a", "flac", source)
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='0.9*(between(t,10,10.0003)+between(t,290,290.0003))':s=44100:d=300",
+        "-c:a",
+        "flac",
+        source,
+    )
     y = decode_audio(probe(source), sr=sr, mono=True, sample_fmt="f32", speed_ratio=stretch)
     up, down = stretch_fraction(stretch)
     for t in (10.0, 290.0):
         expected = t * up / down
-        window = y[int((expected - 0.05) * sr):int((expected + 0.05) * sr)]
+        window = y[int((expected - 0.05) * sr) : int((expected + 0.05) * sr)]
         assert abs(expected - 0.05 + np.argmax(np.abs(window)) / sr - expected) <= 0.0005
 
 

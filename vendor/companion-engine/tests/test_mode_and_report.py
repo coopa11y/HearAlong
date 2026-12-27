@@ -4,12 +4,9 @@ import subprocess
 import weakref
 
 import numpy as np
-import pytest
 import soundfile as sf
-
 from hearalong_companion_engine.models import Anchor
 from hearalong_companion_engine.utils.subprocesses import _find_binary
-from test_pipeline_regressions import pipeline_case
 
 
 def _drift_estimate(ppm, anchors, intercept):
@@ -58,14 +55,38 @@ def test_qc_judges_timing_relative_to_the_users_nudge(tmp_path):
     rng = np.random.default_rng(4)
     bursts = np.repeat(rng.uniform(0.02, 0.3, size=240), sr // 4)
     soundtrack = (rng.normal(size=bursts.size) * bursts).astype(np.float32)
-    delayed = np.concatenate([np.zeros(int(nudge * sr), np.float32), soundtrack[:-int(nudge * sr)]])
+    delayed = np.concatenate([np.zeros(int(nudge * sr), np.float32), soundtrack[: -int(nudge * sr)]])
     sf.write(tmp_path / "main.wav", soundtrack, sr)
     sf.write(tmp_path / "ad.wav", delayed, sr)
     output = tmp_path / "rendered.mkv"
-    subprocess.run([_find_binary("ffmpeg"), "-nostdin", "-v", "error", "-y",
-                    "-i", tmp_path / "main.wav", "-i", tmp_path / "ad.wav", "-map", "0:a", "-map", "1:a",
-                    "-c:a", "flac", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=eng",
-                    "-metadata:s:a:1", "title=Audio Description", output],
-                   check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    subprocess.run(
+        [
+            _find_binary("ffmpeg"),
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            tmp_path / "main.wav",
+            "-i",
+            tmp_path / "ad.wav",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c:a",
+            "flac",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=eng",
+            "-metadata:s:a:1",
+            "title=Audio Description",
+            output,
+        ],
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+    )
     result = verify_media_sync(output, work_dir=tmp_path / "qc", report={"offset_adjust": nudge, "segments": []})
     assert not any("Coherent nonzero offset" in failure for failure in result["failures"]), result["failures"]

@@ -16,6 +16,8 @@ export function mediaServerApiUrl(input: string, selected = selectedMediaServer(
 
 export function mediaServerPageUrl(id: string, settingsTab?: string): string {
   const url = new URL(window.location.href);
+  // A notification can target a different server. An explicit switch supersedes that target.
+  url.searchParams.delete("activityServer");
   if (id === "default") url.searchParams.delete("server");
   else url.searchParams.set("server", id);
   if (settingsTab) {

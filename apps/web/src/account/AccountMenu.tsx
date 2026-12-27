@@ -8,7 +8,13 @@ import { PendingButton } from "../components/PendingButton.js";
 
 type Destination = "account" | "settings" | "activity";
 
-export function AccountMenu({ account, current, onNavigate, onOpenSettings, onSignOut }: {
+export function AccountMenu({
+  account,
+  current,
+  onNavigate,
+  onOpenSettings,
+  onSignOut,
+}: {
   account: SignedInAccount;
   current: string;
   onNavigate: (page: "account" | "activity") => void;
@@ -50,53 +56,140 @@ export function AccountMenu({ account, current, onNavigate, onOpenSettings, onSi
     requestPending.current = true;
     setBusy(true);
     setError("");
-    try { await onSignOut(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : errors.signOut); }
-    finally { requestPending.current = false; setBusy(false); }
+    try {
+      await onSignOut();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : errors.signOut);
+    } finally {
+      requestPending.current = false;
+      setBusy(false);
+    }
   }
 
-  return <div className="account-menu" ref={container}
-    onKeyDown={event => {
-      if (!open || event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-    }}
-    onBlur={event => {
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
-    }}>
-    <button id="product-open-account" ref={trigger} type="button" className="account-shortcut"
-      data-current={destination}
-      aria-label={actions.accountMenu} title={actions.accountMenu}
-      aria-description={destination && actions[destination]}
-      aria-expanded={open} aria-controls={panelId}
-      onClick={() => setOpen(!open)}>
-      <AccountAvatar key={account.avatarVersion ?? account.id} version={account.avatarVersion} />
-    </button>
-    <div id={panelId} className="account-menu-panel" hidden={!open}>
-      <ul className="account-menu-list">
-        <li><RouteLink route={{ view: "account" }} aria-current={current === "account" ? "page" : undefined}
-          onNavigate={() => visit("account")}>{actions.account}</RouteLink></li>
-        {account.role === "admin" ? <li><RouteLink route={{ view: "settings", tab: lastSettingsTab(account.id), from: current === "browse" ? "browse" : "playback" }}
-          aria-current={current === "settings" ? "page" : undefined} onNavigate={() => visit("settings")}>{actions.settings}</RouteLink></li> : null}
-        {account.role === "admin" ? <li className="account-menu-compact"><RouteLink route={{ view: "activity" }}
-          aria-current={current === "activity" ? "page" : undefined} onNavigate={() => visit("activity")}>{actions.activity}</RouteLink></li> : null}
-        <li><a href="/docs/index.html" target="_blank" rel="noopener noreferrer" onClick={() => close(true)}>
-          Wiki <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
-        </a></li>
-        <li className="account-menu-compact"><a href="/docs/using-hearalong.html#add-hearalong-to-your-phone"
-          target="_blank" rel="noopener noreferrer" onClick={() => close(true)}>Install on this phone
-          <span className="sr-only"> (opens in a new tab)</span></a></li>
-        <li><label className="theme-choice">Appearance on this device
-          <select data-appearance="" defaultValue={document.documentElement.dataset.theme ?? "system"}>
-            <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-          </select>
-        </label></li>
-        <li className="account-menu-signout"><PendingButton pending={busy} pendingLabel="Signing out…"
-          onClick={() => void signOut()}>{actions.signOut}</PendingButton></li>
-      </ul>
-      <span className="sr-only" role="status">{busy ? "Signing out…" : ""}</span>
-      {error ? <p className="account-menu-error" role="alert">{error}</p> : null}
+  return (
+    <div
+      className="account-menu"
+      ref={container}
+      onKeyDown={event => {
+        if (!open || event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      }}
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
+      }}
+    >
+      <button
+        id="product-open-account"
+        ref={trigger}
+        type="button"
+        className="account-shortcut"
+        data-current={destination}
+        aria-label={actions.accountMenu}
+        title={actions.accountMenu}
+        aria-description={destination && actions[destination]}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(!open)}
+      >
+        <AccountAvatar key={account.avatarVersion ?? account.id} version={account.avatarVersion} />
+      </button>
+      <div id={panelId} className="account-menu-panel" hidden={!open}>
+        <ul className="account-menu-list">
+          <AccountNavigation account={account} current={current} visit={visit} />
+          <li>
+            <a href="/docs/index.html" target="_blank" rel="noopener noreferrer" onClick={() => close(true)}>
+              Wiki <span aria-hidden="true">↗</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </li>
+          <li className="account-menu-compact">
+            <a
+              href="/docs/using-hearalong.html#add-hearalong-to-your-phone"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => close(true)}
+            >
+              Install on this phone
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </li>
+          <li>
+            <label className="theme-choice">
+              Appearance on this device
+              <select data-appearance="" defaultValue={document.documentElement.dataset.theme ?? "system"}>
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </li>
+          <li className="account-menu-signout">
+            <PendingButton pending={busy} pendingLabel="Signing out…" onClick={() => void signOut()}>
+              {actions.signOut}
+            </PendingButton>
+          </li>
+        </ul>
+        <span className="sr-only" role="status">
+          {busy ? "Signing out…" : ""}
+        </span>
+        {error ? (
+          <p className="account-menu-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
     </div>
-  </div>;
+  );
+}
+
+function AccountNavigation({
+  account,
+  current,
+  visit,
+}: {
+  account: SignedInAccount;
+  current: string;
+  visit: (page: Destination) => void;
+}) {
+  return (
+    <>
+      <li>
+        <RouteLink
+          route={{ view: "account" }}
+          aria-current={current === "account" ? "page" : undefined}
+          onNavigate={() => visit("account")}
+        >
+          {actions.account}
+        </RouteLink>
+      </li>
+      {account.role === "admin" ? (
+        <li>
+          <RouteLink
+            route={{
+              view: "settings",
+              tab: lastSettingsTab(account.id),
+              from: current === "browse" ? "browse" : "playback",
+            }}
+            aria-current={current === "settings" ? "page" : undefined}
+            onNavigate={() => visit("settings")}
+          >
+            {actions.settings}
+          </RouteLink>
+        </li>
+      ) : null}
+      {account.role === "admin" ? (
+        <li className="account-menu-compact">
+          <RouteLink
+            route={{ view: "activity" }}
+            aria-current={current === "activity" ? "page" : undefined}
+            onNavigate={() => visit("activity")}
+          >
+            {actions.activity}
+          </RouteLink>
+        </li>
+      ) : null}
+    </>
+  );
 }

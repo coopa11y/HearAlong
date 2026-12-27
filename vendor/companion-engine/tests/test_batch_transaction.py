@@ -3,12 +3,11 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from hearalong_companion_engine.batch.runner import atomic_json
 from hearalong_companion_engine.batch.transaction import content_signature
 from hearalong_companion_engine.batch.worker import main
@@ -22,17 +21,26 @@ def transaction(tmp_path, monkeypatch):
     video.write_bytes(b"video")
     ad.write_bytes(b"audio")
     spec = {
-        "attempt_id": "attempt1", "threads": 1, "label": "S01E01", "prepare": False,
-        "video_path": str(video), "ad_path": str(ad),
+        "attempt_id": "attempt1",
+        "threads": 1,
+        "label": "S01E01",
+        "prepare": False,
+        "video_path": str(video),
+        "ad_path": str(ad),
         "output_path": str(tmp_path / "library" / "episode.mkv"),
         "report_path": str(tmp_path / "state" / "episode.report.json"),
         "result_path": str(tmp_path / "state" / "episode.result.json"),
         "progress_path": str(tmp_path / "state" / "episode.progress.json"),
         "commit_path": str(tmp_path / "state" / "episode.commit.json"),
         "qc_path": str(tmp_path / "state" / "episode.qc.json"),
-        "work_path": str(tmp_path / "work"), "overwrite": False,
-        "fingerprint": {"video": content_signature(video), "ad": content_signature(ad),
-                        "algorithm_revision": "test", "qc_revision": "test"},
+        "work_path": str(tmp_path / "work"),
+        "overwrite": False,
+        "fingerprint": {
+            "video": content_signature(video),
+            "ad": content_signature(ad),
+            "algorithm_revision": "test",
+            "qc_revision": "test",
+        },
         "config": SyncConfig(device="cpu").model_dump(mode="json"),
     }
     state = SimpleNamespace(spec=spec, renders=0, checks=0, qc_status="pass", video_status="pass", seen_paths=[])
@@ -53,12 +61,18 @@ def transaction(tmp_path, monkeypatch):
         return {"status": state.qc_status, "reasons": []}
 
     def verify_video(source, output):
-        return {"status": state.video_status, "source_sha256": "compressed-video-packets",
-                "output_sha256": "compressed-video-packets" if state.video_status == "pass" else "changed"}
+        return {
+            "status": state.video_status,
+            "source_sha256": "compressed-video-packets",
+            "output_sha256": "compressed-video-packets" if state.video_status == "pass" else "changed",
+        }
 
     monkeypatch.setattr("hearalong_companion_engine._pipeline.run_pipeline", pipeline)
-    monkeypatch.setitem(sys.modules, "hearalong_companion_engine.quality", SimpleNamespace(
-        verify_media_sync=verify, verify_video_preservation=verify_video, QC_POLICY_REVISION="test"))
+    monkeypatch.setitem(
+        sys.modules,
+        "hearalong_companion_engine.quality",
+        SimpleNamespace(verify_media_sync=verify, verify_video_preservation=verify_video, QC_POLICY_REVISION="test"),
+    )
     job = tmp_path / "job.json"
     atomic_json(job, spec)
     state.job = job
@@ -79,12 +93,18 @@ def test_qc_runs_locally_and_review_does_not_publish(transaction):
 
 
 def test_content_identity_rejection_keeps_report_and_qc_without_publishing(transaction, monkeypatch):
-    identity = {"status": "fail", "reasons": ["Only one isolated matching region"],
-                "matched_duration": 12.0, "distributed_coverage": 0.03}
+    identity = {
+        "status": "fail",
+        "reasons": ["Only one isolated matching region"],
+        "matched_duration": 12.0,
+        "distributed_coverage": 0.03,
+    }
 
     def unrelated_episode(**kwargs):
-        atomic_json(kwargs["report_path"], {"confidence": 0.05, "output_path": None,
-                                            "identity_check": identity, "quality_check": {}})
+        atomic_json(
+            kwargs["report_path"],
+            {"confidence": 0.05, "output_path": None, "identity_check": identity, "quality_check": {}},
+        )
         return SimpleNamespace(confidence=0.05)
 
     monkeypatch.setattr("hearalong_companion_engine._pipeline.run_pipeline", unrelated_episode)
@@ -138,6 +158,7 @@ def test_source_content_change_during_render_cannot_be_bound_to_old_hash(transac
         before = source.stat()
         source.write_bytes(b"other")
         os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+
     transaction.after_render = change_source
     assert transaction.run() == 2
     assert not Path(transaction.spec["output_path"]).exists()
@@ -192,8 +213,10 @@ def test_changed_processed_artifact_cannot_reuse_passing_qc(transaction, monkeyp
     from hearalong_companion_engine.media import output
 
     publish = output.publish_completed_file
+
     def unavailable(local, destination, **kwargs):
         raise output.OutputPublicationError(Path(local), Path(destination), OSError("Drive unavailable"))
+
     monkeypatch.setattr(output, "publish_completed_file", unavailable)
     assert transaction.run() == 2
     Path(transaction.payload()["retained_local_path"]).write_bytes(b"tampered media")
@@ -208,8 +231,10 @@ def test_no_resume_reprocesses_retained_local_output(transaction, monkeypatch):
     from hearalong_companion_engine.media import output
 
     publish = output.publish_completed_file
+
     def unavailable(local, destination, **kwargs):
         raise output.OutputPublicationError(Path(local), Path(destination), OSError("Drive unavailable"))
+
     monkeypatch.setattr(output, "publish_completed_file", unavailable)
     assert transaction.run() == 2
     monkeypatch.setattr(output, "publish_completed_file", publish)
@@ -238,17 +263,21 @@ def test_failed_commit_recovers_already_published_media_without_recopy(transacti
     from hearalong_companion_engine.media import output
 
     original = runner.atomic_json
+
     def fail_commit(path, value):
         if Path(path) == Path(transaction.spec["commit_path"]):
             raise OSError("Interrupted receipt write")
         original(path, value)
+
     monkeypatch.setattr(runner, "atomic_json", fail_commit)
     assert transaction.run() == 2
     assert Path(transaction.spec["output_path"]).exists()
     assert not Path(transaction.spec["commit_path"]).exists()
     monkeypatch.setattr(runner, "atomic_json", original)
+
     def unexpected_copy(*args, **kwargs):
         pytest.fail("Already verified identical published media should not be copied again")
+
     monkeypatch.setattr(output, "publish_completed_file", unexpected_copy)
     assert transaction.run() == 0
     assert transaction.renders == 1

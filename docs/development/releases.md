@@ -77,6 +77,12 @@ For GPL-3.0-only releases, when distributing images, make the corresponding sour
 
 Never change repository visibility as an incidental part of a release. Making the project public is a separate owner-approved operation after the public-readiness checklist passes.
 
+## Browser compatibility
+
+The HTTP routes serve the bundled HearAlong browser. They are not a general public integration API. Keep the previous release's status, session and Browse reads usable during an upgrade. Prefer additive fields. Test the previous request shapes against the candidate, not just the latest shared types.
+
+When a mutation can no longer be applied safely, return a conflict or validation error with a specific recovery step. Never guess a playback target or replay a request after a lost response. In particular, an older tab must reload before sending TV controls. Test unchanged reads, changed targets and stale writes on both sides of a server restart in `browser-compatibility.integration.test.ts`. Update the release notes before retiring a request shape.
+
 ## Recovery and rollback
 
 Before an update, keep your Compose files, image digest manifest, and a stopped-service configuration backup together. If the update fails, stop the affected services and preserve their logs and current data. Only roll back to a supported release whose image pins and compatible backup you already have. Use the app, decoder, and enabled plugins from one build and follow the [guarded restore procedure](../administration.md#restore).
@@ -87,4 +93,4 @@ If no compatible earlier release or backup is available, do not substitute anoth
 
 On Windows, use `scripts/release/export-audit.ps1 -Revision <commit> -Destination <new-directory>` to export committed source without Git history. The revision defaults to HEAD. To review local edits or new modules before committing, provide `-ReviewedFiles <manifest>` with one explicitly reviewed repository-relative file per line. Unlisted files and edits are omitted, and known runtime state is forbidden even in that list. The exporter checks required files and contents and runs the pinned secret scanner in Docker against the staged package before releasing it. Do not rely on the scan or file count alone; review the manifest and build the exported source separately.
 
-From the exact exported snapshot (or a byte-for-byte disposable copy), run `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, and `node test/smoke/smoke-built-server.mjs`. In a disposable Linux amd64 CPython 3.15 environment, install the [hashed policy dependencies](testing-and-accessibility.md#local-quality-gates) from that copy and run `python -m unittest discover -s ops/preparation -p 'test_plugin*.py'` there too. This checks both runtimes against the same fixture. The smoke test boots the built Fastify app with disposable settings, serves the production shell, and checks real setup JSON. Synthetic web fixtures are not a substitute for this gate.
+From the exact exported snapshot (or a byte-for-byte disposable copy), run `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, and `node test/smoke/smoke-built-server.mjs`. In a disposable Linux amd64 CPython 3.15 environment, install the [hashed policy dependencies](testing-and-accessibility.md#local-quality-gates) from that copy and run `python scripts/release/strict_unittest.py -s ops/preparation -p 'test_plugin*.py'` there too. This checks both runtimes against the same fixture. The smoke test boots the built Fastify app with disposable settings, serves the production shell, and checks real setup JSON. Synthetic web fixtures are not a substitute for this gate.

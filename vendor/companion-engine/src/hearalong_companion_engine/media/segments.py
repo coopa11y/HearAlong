@@ -20,10 +20,14 @@ def cut_segment(
 ) -> Path:
     """Extract a time range from an audio file."""
     args = [
-        "-i", str(input_path),
-        "-ss", f"{start:.6f}",
-        "-to", f"{end:.6f}",
-        "-c:a", "pcm_s16le",
+        "-i",
+        str(input_path),
+        "-ss",
+        f"{start:.6f}",
+        "-to",
+        f"{end:.6f}",
+        "-c:a",
+        "pcm_s16le",
     ]
     if sr:
         args += ["-ar", str(sr)]
@@ -35,10 +39,14 @@ def cut_segment(
 def generate_silence(output_path: Path, *, duration: float, sr: int = 16000, channels: int = 1) -> Path:
     """Create a silent WAV file of the given duration."""
     args = [
-        "-f", "lavfi",
-        "-i", f"anullsrc=r={sr}:cl={'mono' if channels == 1 else 'stereo'}",
-        "-t", f"{duration:.6f}",
-        "-c:a", "pcm_s16le",
+        "-f",
+        "lavfi",
+        "-i",
+        f"anullsrc=r={sr}:cl={'mono' if channels == 1 else 'stereo'}",
+        "-t",
+        f"{duration:.6f}",
+        "-c:a",
+        "pcm_s16le",
         str(output_path),
     ]
     run_ffmpeg(args)
@@ -52,10 +60,14 @@ def concat_files(file_list: list[Path], output_path: Path) -> Path:
     list_path.write_text("\n".join(lines), encoding="utf-8")
 
     args = [
-        "-f", "concat",
-        "-safe", "0",
-        "-i", str(list_path),
-        "-c:a", "pcm_s16le",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_path),
+        "-c:a",
+        "pcm_s16le",
         str(output_path),
     ]
     run_ffmpeg(args)

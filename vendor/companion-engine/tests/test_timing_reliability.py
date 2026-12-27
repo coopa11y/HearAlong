@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.align.candidate_lattice import augment_lattice_with_fingerprint
 from hearalong_companion_engine.align.fingerprint import FingerprintResult, FingerprintSpan, _offset_spans
 from hearalong_companion_engine.align.warp_fit import fit_warp_function
@@ -20,8 +19,7 @@ def _at(fns, ranges, t):
 
 @pytest.mark.parametrize("jump", [0.4, 0.8, -0.8, 1.2])
 def test_small_measured_cut_does_not_bend_flat_regions(jump):
-    path = [_point(float(t), 3 + (jump if t >= 60 else 0), 0.9 if t < 30 else 0.5)
-            for t in range(0, 120, 2)]
+    path = [_point(float(t), 3 + (jump if t >= 60 else 0), 0.9 if t < 30 else 0.5) for t in range(0, 120, 2)]
     fns, ranges, _ = fit_warp_function(path, 120, 130)
     for t in (35, 45, 53, 57, 61, 67, 79, 99):
         assert _at(fns, ranges, t) - t == pytest.approx(3 + (jump if t >= 60 else 0), abs=0.025)
@@ -56,14 +54,20 @@ def test_short_dense_terminal_is_preserved_as_unconfirmed_evidence():
 
 def test_local_fingerprint_fallback_leaves_good_correlation_untouched():
     times = np.arange(0.1, 100, 0.05, dtype=np.float32)
-    fp = FingerprintResult(spans=[FingerprintSpan(0, 100, 3, len(times))],
-                           match_t_ad=times, match_t_vid=times + 3)
-    lattice = [CandidateWindow(source_center=float(t), speech_score=0.5, energy=1,
-               candidates=[] if t == 50 else [OffsetCandidate(offset_sec=3, score=.95,
-                   peak_sharpness=4, peak_ratio=4)]) for t in range(4, 96, 2)]
+    fp = FingerprintResult(spans=[FingerprintSpan(0, 100, 3, len(times))], match_t_ad=times, match_t_vid=times + 3)
+    lattice = [
+        CandidateWindow(
+            source_center=float(t),
+            speech_score=0.5,
+            energy=1,
+            candidates=[] if t == 50 else [OffsetCandidate(offset_sec=3, score=0.95, peak_sharpness=4, peak_ratio=4)],
+        )
+        for t in range(4, 96, 2)
+    ]
     n = augment_lattice_with_fingerprint(lattice, fp, only_weak=True)
     assert n == 1
-    assert [w for w in lattice if w.source_center == 50][0].candidates[0].source == "fingerprint"
+    weak_window = next(w for w in lattice if w.source_center == 50)
+    assert weak_window.candidates[0].source == "fingerprint"
     assert all(len(w.candidates) == 1 for w in lattice)
 
 
@@ -72,23 +76,29 @@ def test_confirmed_short_negative_terminal_survives_decoder_vetting_and_render()
     from hearalong_companion_engine.align.warp_decode import decode_warp_path
     from hearalong_companion_engine.rebuild.warp_render import render_from_warp
 
-    support = TerminalSupport(boundary=92, body_time=88, body_offset=4,
-                              first_time=96, last_time=97, offset=2,
-                              matches=40, waveform_score=.8)
-    lattice = [CandidateWindow(source_center=float(t), speech_score=.5, energy=1,
-               candidates=[OffsetCandidate(offset_sec=4, score=.9, peak_sharpness=4, peak_ratio=4)])
-               for t in range(4, 98, 2)]
+    support = TerminalSupport(
+        boundary=92, body_time=88, body_offset=4, first_time=96, last_time=97, offset=2, matches=40, waveform_score=0.8
+    )
+    lattice = [
+        CandidateWindow(
+            source_center=float(t),
+            speech_score=0.5,
+            energy=1,
+            candidates=[OffsetCandidate(offset_sec=4, score=0.9, peak_sharpness=4, peak_ratio=4)],
+        )
+        for t in range(4, 98, 2)
+    ]
     points, _ = decode_warp_path(lattice, terminal_support=[support])
     assert next(p for p in points if p.source_time == 96).target_time == pytest.approx(98)
-    fns, ranges, wp = fit_warp_function(points, 100, 106, terminal_support=[support])
+    fns, ranges, _ = fit_warp_function(points, 100, 106, terminal_support=[support])
     assert len(fns) == 2
     assert ranges == [(0, 92), (92, 100)]
     assert _at(fns, ranges, 89) == pytest.approx(93)
     assert _at(fns, ranges, 97) == pytest.approx(99)
     assert all(np.all(fn.derivative()(np.linspace(*r, 30)) > 0) for fn, r in zip(fns, ranges))
     signal = np.zeros(10000, dtype=np.float32)
-    signal[9700] = .5
-    signal[9701] = -.5
+    signal[9700] = 0.5
+    signal[9701] = -0.5
     rendered = render_from_warp(signal, 100, fns, ranges, 106)
     assert np.argmax(rendered) == 9900
 
@@ -98,9 +108,9 @@ def test_waveform_corroboration_rejects_silence_and_wrong_content():
 
     rng = np.random.default_rng(24)
     sr = 8000
-    source = rng.normal(0, .1, sr * 6).astype(np.float32)
+    source = rng.normal(0, 0.1, sr * 6).astype(np.float32)
     video = np.r_[np.zeros(sr), source, np.zeros(sr)].astype(np.float32)
-    assert _terminal_waveform_support(video, source, sr, 2, 4, 1) > .8
+    assert _terminal_waveform_support(video, source, sr, 2, 4, 1) > 0.8
     assert _terminal_waveform_support(video, source * 1e-9, sr, 2, 4, 1) is None
     assert _terminal_waveform_support(video, source, sr, 2, 4, -1) is None
 
@@ -111,12 +121,12 @@ def test_terminal_promotion_requires_independent_audio(matching_audio):
 
     rng = np.random.default_rng(37)
     sr = 8000
-    ad = rng.normal(0, .1, sr * 100).astype(np.float32)
-    video = rng.normal(0, .1, sr * 104).astype(np.float32)
+    ad = rng.normal(0, 0.1, sr * 100).astype(np.float32)
+    video = rng.normal(0, 0.1, sr * 104).astype(np.float32)
     if matching_audio:
-        video[92 * sr:102 * sr] = ad[90 * sr:100 * sr]
-    body = np.arange(.1, 80, .1, dtype=np.float32)
-    tail = np.arange(96, 98, .025, dtype=np.float32)
+        video[92 * sr : 102 * sr] = ad[90 * sr : 100 * sr]
+    body = np.arange(0.1, 80, 0.1, dtype=np.float32)
+    tail = np.arange(96, 98, 0.025, dtype=np.float32)
     times, targets = np.r_[body, tail], np.r_[body + 4, tail + 2]
     fp = _offset_spans(times, targets, 100)
     _recover_terminal_support(fp, times, targets, video, ad, sr)
@@ -132,13 +142,16 @@ def test_local_residual_clusters_ignore_scattered_coincidences_but_keep_bad_span
     from hearalong_companion_engine.align.confidence import local_fingerprint_residuals
     from scipy.interpolate import PchipInterpolator
 
-    times = np.arange(.1, 200, .1)
+    times = np.arange(0.1, 200, 0.1)
     residual = np.zeros(len(times))
-    residual[::7] = .7  # harmless sparse hash coincidences under the inlier gate
+    residual[::7] = 0.7  # harmless sparse hash coincidences under the inlier gate
     if bad_region:
         residual[(times >= 100) & (times < 120)] = 1.5
     result = local_fingerprint_residuals(
-        [PchipInterpolator([0, 200], [2, 202])], [(0, 200)], times, times + 2 + residual,
+        [PchipInterpolator([0, 200], [2, 202])],
+        [(0, 200)],
+        times,
+        times + 2 + residual,
     )
     assert result["raw_p95_ms"] > 600
     assert result["p95_ms"] == pytest.approx(1500 if bad_region else 0)
@@ -147,19 +160,18 @@ def test_local_residual_clusters_ignore_scattered_coincidences_but_keep_bad_span
 
 def test_waveform_refinement_moves_early_synthetic_cut_to_measured_boundary():
     from hearalong_companion_engine.align.refine import refine_warp_boundaries
-    from scipy.interpolate import PchipInterpolator
     from hearalong_companion_engine.models import WarpPath
+    from scipy.interpolate import PchipInterpolator
 
     sr = 8000
-    video = np.random.default_rng(29).normal(0, .1, 110 * sr).astype(np.float32)
-    ad = np.r_[video[:60 * sr], video[68 * sr:108 * sr]]
-    path = [_point(t, 0 if t < 48 else 8, .05 if 40 <= t < 70 else .8)
-            for t in range(0, 100, 2)]
+    video = np.random.default_rng(29).normal(0, 0.1, 110 * sr).astype(np.float32)
+    ad = np.r_[video[: 60 * sr], video[68 * sr : 108 * sr]]
+    path = [_point(t, 0 if t < 48 else 8, 0.05 if 40 <= t < 70 else 0.8) for t in range(0, 100, 2)]
     wp = WarpPath(points=path, anchor_points=path, n_segments=2)
     fns = [PchipInterpolator([0, 48], [0, 48]), PchipInterpolator([48, 100], [56, 108])]
     ranges = [(0, 48), (48, 100)]
     diagnostics = refine_warp_boundaries(fns, ranges, wp, video, ad, sr)
-    assert ranges[0][1] == pytest.approx(60, abs=.6)
+    assert ranges[0][1] == pytest.approx(60, abs=0.6)
     assert ranges[1][0] == ranges[0][1]
     assert diagnostics[0]["status"] == "refined"
     assert _at(fns, ranges, 56) == pytest.approx(56)

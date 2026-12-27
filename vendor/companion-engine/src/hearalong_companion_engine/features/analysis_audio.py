@@ -30,14 +30,16 @@ def ad_analysis_stream(info: MediaInfo, config: SyncConfig) -> int | None:
 
 def analysis_cache_options(stream: int | None, config: SyncConfig) -> dict:
     return {
-        "kind": "preprocessed-audio", "stream": stream,
-        "sr": config.analysis_sr, "mono": config.mono,
-        "highpass_hz": config.highpass_hz, "trim_silence": False,
+        "kind": "preprocessed-audio",
+        "stream": stream,
+        "sr": config.analysis_sr,
+        "mono": config.mono,
+        "highpass_hz": config.highpass_hz,
+        "trim_silence": False,
     }
 
 
-def decode_analysis_audio(info: MediaInfo, stream: int | None, config: SyncConfig,
-                          *, threads: int = 1) -> np.ndarray:
+def decode_analysis_audio(info: MediaInfo, stream: int | None, config: SyncConfig, *, threads: int = 1) -> np.ndarray:
     """Analysis-rate audio before preprocessing, always one channel."""
     from hearalong_companion_engine.media.extract import decode_audio
 
@@ -45,8 +47,9 @@ def decode_analysis_audio(info: MediaInfo, stream: int | None, config: SyncConfi
     return y if y.ndim == 1 else y.mean(axis=0)
 
 
-def load_analysis_audio(path: Path, info: MediaInfo, stream: int | None, config: SyncConfig,
-                        *, threads: int = 1) -> np.ndarray:
+def load_analysis_audio(
+    path: Path, info: MediaInfo, stream: int | None, config: SyncConfig, *, threads: int = 1
+) -> np.ndarray:
     """Return preprocessed analysis audio, decoding only on a cache miss."""
     from hearalong_companion_engine.cache import content_key, default_cache
     from hearalong_companion_engine.features.preprocess import preprocess

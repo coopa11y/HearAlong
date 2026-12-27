@@ -1,11 +1,10 @@
 import hashlib
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-import test_mappings  # Load fixture media mappings before importing the adapters.
 import arr_topology
 
 
@@ -21,10 +20,13 @@ class ArrTopologyTests(unittest.TestCase):
             local = self.root / role
             marker = f"hearalong-identity-{index:032x}"
             (local / marker).mkdir(parents=True)
-            self.manifest["roles"][role] = dict(
-                endpoint=self.endpoints[role][0] + ":443", localRoot=local.as_posix(), arrRoot="/media", marker=marker,
-                credentialSha256=hashlib.sha256(role.encode()).hexdigest(),
-            )
+            self.manifest["roles"][role] = {
+                "endpoint": self.endpoints[role][0] + ":443",
+                "localRoot": local.as_posix(),
+                "arrRoot": "/media",
+                "marker": marker,
+                "credentialSha256": hashlib.sha256(role.encode()).hexdigest(),
+            }
         self.addCleanup(patch.stopall)
         patch.object(arr_topology, "ARRS", self.endpoints).start()
         patch.object(arr_topology, "api_key", side_effect=lambda role: role).start()
@@ -48,7 +50,9 @@ class ArrTopologyTests(unittest.TestCase):
     def test_alias_with_same_credential_cannot_pass_with_different_dns_name(self):
         self.endpoints["ad_radarr"] = ("https://alias.invalid", "primary_radarr")
         self.manifest["roles"]["ad_radarr"]["endpoint"] = "https://alias.invalid:443"
-        self.manifest["roles"]["ad_radarr"]["credentialSha256"] = self.manifest["roles"]["primary_radarr"]["credentialSha256"]
+        self.manifest["roles"]["ad_radarr"]["credentialSha256"] = self.manifest["roles"]["primary_radarr"][
+            "credentialSha256"
+        ]
         with self.assertRaisesRegex(ValueError, "distinct"):
             arr_topology.verify_manifest(self.manifest)
         self.api.assert_not_called()

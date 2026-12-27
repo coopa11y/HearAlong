@@ -15,14 +15,22 @@ def av_duration(metadata: dict) -> float:
 
 def verify_full_timeline(metadata: dict, expected_seconds: float) -> None:
     # A padded ending still has the full presentation timeline.
-    if not math.isfinite(expected_seconds) or expected_seconds <= 0 or abs(av_duration(metadata) - expected_seconds) > 0.35:
+    if (
+        not math.isfinite(expected_seconds)
+        or expected_seconds <= 0
+        or abs(av_duration(metadata) - expected_seconds) > 0.35
+    ):
         raise RuntimeError("The replacement does not cover the primary timeline.")
 
 
 def verify_audio_timeline(metadata: dict, expected_seconds: float) -> None:
     streams = metadata.get("streams")
-    if (not isinstance(streams, list) or len(streams) != 1
-            or not isinstance(streams[0], dict) or streams[0].get("codec_type") != "audio"):
+    if (
+        not isinstance(streams, list)
+        or len(streams) != 1
+        or not isinstance(streams[0], dict)
+        or streams[0].get("codec_type") != "audio"
+    ):
         raise RuntimeError("The replacement must contain exactly one audio stream and no other streams.")
     verify_full_timeline(metadata, expected_seconds)
     stream = streams[0]

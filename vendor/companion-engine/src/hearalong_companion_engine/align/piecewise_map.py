@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
-
 from hearalong_companion_engine.config import SyncConfig
 from hearalong_companion_engine.models import Anchor, SegmentMap
 
@@ -24,11 +22,17 @@ def build_piecewise_map(
     """
     if not anchors:
         log.warning("No anchors — returning single-segment identity map")
-        return [SegmentMap(
-            src_start=0.0, src_end=ad_duration,
-            dst_start=0.0, dst_end=ad_duration,
-            offset=0.0, stretch=1.0, confidence=0.0,
-        )]
+        return [
+            SegmentMap(
+                src_start=0.0,
+                src_end=ad_duration,
+                dst_start=0.0,
+                dst_end=ad_duration,
+                offset=0.0,
+                stretch=1.0,
+                confidence=0.0,
+            )
+        ]
 
     segments: list[SegmentMap] = []
 
@@ -77,15 +81,17 @@ def build_piecewise_map(
 
         seg_confidence = (a.score + b.score) / 2.0
 
-        segments.append(SegmentMap(
-            src_start=src_start,
-            src_end=src_end,
-            dst_start=dst_start,
-            dst_end=dst_start + src_len * stretch,
-            offset=offset,
-            stretch=stretch,
-            confidence=seg_confidence,
-        ))
+        segments.append(
+            SegmentMap(
+                src_start=src_start,
+                src_end=src_end,
+                dst_start=dst_start,
+                dst_end=dst_start + src_len * stretch,
+                offset=offset,
+                stretch=stretch,
+                confidence=seg_confidence,
+            )
+        )
 
     log.info("Built %d segments from %d anchors", len(segments), len(anchors))
     return segments

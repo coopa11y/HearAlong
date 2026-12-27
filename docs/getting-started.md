@@ -18,10 +18,10 @@ For Emby and Jellyfin, create an API key in the media server's administration da
 
 ## Install
 
-Start from the release tag that matches the images or source you intend to run. For version 1.1.0:
+For a new installation, use the checkout that matches your published images. If you already run HearAlong, follow the [update guide](administration.md#update) instead.
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/coopa11y/HearAlong.git
+git clone --branch v1.2.0 --depth 1 https://github.com/coopa11y/HearAlong.git
 cd HearAlong
 cp .env.example .env
 ```
@@ -30,16 +30,17 @@ In PowerShell, use `Copy-Item .env.example .env` for the copy step. If you alrea
 
 Set `MEDIA_PATH` in `.env` to the library directory **on the Docker host**. It will be mounted read-only at `/media` in both HearAlong and the decoder. For trusted private HTTP to any media server, set [the exact provider origin](reference/configuration.md#network-and-proxy-requirements) before starting.
 
-**Published images:** Copy the exact app digest from that release's `image-pins.json` to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
+**Published images:** Save [image-pins.json from the 1.2.0 release](https://github.com/coopa11y/HearAlong/releases/download/v1.2.0/image-pins.json) beside `compose.example.yaml` and copy its exact app reference, including the digest, to `HEARALONG_APP_IMAGE` in `.env`. Pull that exact digest, then use the pinned launcher from the tagged checkout (requires Node):
 
 ```sh
 node scripts/release/pinned-compose.mjs --check --env-file .env
+node scripts/release/pinned-compose.mjs --preflight --env-file .env
 node scripts/release/pinned-compose.mjs --env-file .env
 ```
 
-The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication and optional services.
+The app and decoder use the same image. See [Run pinned images](../examples/docker/README.md#run-pinned-images) for authentication, optional services and custom paths.
 
-**Source build:** Start only the app and its required decoder from the tagged checkout:
+**Stable source build:** From the tagged checkout, build and start the app and its required decoder:
 
 ```powershell
 docker compose -f compose.example.yaml up -d --build hearalong
@@ -92,6 +93,8 @@ If an additional media server uses separate companion files, set **Primary libra
 
 In **Admin settings → Media servers**, choose **Add media server**, then select Emby or Jellyfin. Enter the server URL as seen from the HearAlong container and a dedicated API key from that server's dashboard. Use **Test connection** before saving. In **Manage → Profiles and devices**, select a library profile and the playback devices HearAlong should follow. Include any Jellyfin base URL path in the connection URL.
 
+An Emby connection created from environment variables may have **no verified server ID**. That does not mean the server changed. Enter the dedicated API key and test the connection. Before saving, note the current profile, devices, folder mappings and listener grants. **Keep editing** leaves them intact. **Replace connection** resets them because the address alone cannot prove server identity. Set up that server again and relink its listeners.
+
 ### Connect Plex
 
 Use the URL of **Plex Media Server**, not the Plex Web player or `app.plex.tv`. For example, enter `http://plex:32400` on a shared Docker network and add that exact origin to `HEARALONG_TRUSTED_HTTP_PROVIDER_ORIGINS` if using trusted private HTTP. Enter a Plex authentication token that can read the server's libraries and active sessions, not an account password or claim code. [Plex's token guide](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) explains how to get a temporary token for troubleshooting. Paste the token only in **Plex server token**; never add it to the server URL.
@@ -111,7 +114,7 @@ HearAlong path:  /media/movies/Example (2026)/Example.mkv
 
 The mapping is therefore `/library/movies` to `/media/movies`. Mount the host directory at `/media/movies:ro` in Compose. Do not map a parent directory more broadly than needed.
 
-For separate companion copies, the default Compose worker pairs exact relative paths and filenames across `MEDIA_PATH` and `COMPANION_MEDIA_PATH`. For example, put the two versions of `Movie/Movie.mkv` in the two respective directories. In **Primary media folders**, set **Prepared audio subfolder** for the default mapping to `Media` so it matches the worker's output group. HearAlong verifies the track and alignment before publishing audio. This mode does not replace or delete either media file and needs no Arr accounts.
+For separate companion copies, the default Compose worker pairs exact relative paths and filenames across `MEDIA_PATH` and `COMPANION_MEDIA_PATH`. For example, put the two versions of `Movie/Movie.mkv` in the two respective directories. On first setup, if your primary server reports `/library` instead of `/media`, set `PROVIDER_MEDIA_PATH=/library` in the Compose project’s `.env` and map `/library` to `/media` in **Primary media folders**. Set **Prepared audio subfolder** to `Media`. See [path mapping examples](reference/configuration.md#path-mapping-environment-variables) for nested folders and additional servers. HearAlong verifies the track and alignment before publishing audio. This mode does not replace or delete either media file and needs no Arr accounts.
 
 ## Verify the installation
 

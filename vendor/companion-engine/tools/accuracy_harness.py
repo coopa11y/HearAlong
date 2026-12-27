@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 REPO_SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(REPO_SRC))
@@ -49,43 +50,49 @@ def make_scenarios(dur: float) -> list[Scenario]:
     """Edit scenarios over a base pair of *dur* seconds, content-aligned at 0."""
     s: list[Scenario] = []
 
-    s.append(Scenario(
-        name="clean",
-        description="No edit — measures the harness noise floor",
-        filter_complex="[0:a]acopy[out]",
-        truth=lambda t: t,
-    ))
+    s.append(
+        Scenario(
+            name="clean",
+            description="No edit — measures the harness noise floor",
+            filter_complex="[0:a]acopy[out]",
+            truth=lambda t: t,
+        )
+    )
 
-    s.append(Scenario(
-        name="offset5",
-        description="AD starts 5 s late (leading silence)",
-        filter_complex="[0:a]adelay=5000:all=1[out]",
-        truth=lambda t: t - 5.0 if t > 5.0 + 1.0 else None,
-    ))
+    s.append(
+        Scenario(
+            name="offset5",
+            description="AD starts 5 s late (leading silence)",
+            filter_complex="[0:a]adelay=5000:all=1[out]",
+            truth=lambda t: t - 5.0 if t > 5.0 + 1.0 else None,
+        )
+    )
 
     cut_at, cut_len = dur * 0.33, 20.0
-    s.append(Scenario(
-        name="cut20",
-        description=f"{cut_len:.0f} s removed from AD at {cut_at:.0f} s (ad-break style)",
-        filter_complex=(
-            f"[0:a]atrim=end={cut_at}[a1];"
-            f"[0:a]atrim=start={cut_at + cut_len}[a2];"
-            f"[a1][a2]concat=n=2:v=0:a=1[out]"
-        ),
-        truth=lambda t: t if t < cut_at else t + cut_len,
-    ))
+    s.append(
+        Scenario(
+            name="cut20",
+            description=f"{cut_len:.0f} s removed from AD at {cut_at:.0f} s (ad-break style)",
+            filter_complex=(
+                f"[0:a]atrim=end={cut_at}[a1];[0:a]atrim=start={cut_at + cut_len}[a2];[a1][a2]concat=n=2:v=0:a=1[out]"
+            ),
+            truth=lambda t: t if t < cut_at else t + cut_len,
+        )
+    )
 
     cut2_at, cut2_len = dur * 0.7, 45.0
-    s.append(Scenario(
-        name="cut45",
-        description=f"{cut2_len:.0f} s removed at {cut2_at:.0f} s (bigger than any fixed radius)",
-        filter_complex=(
-            f"[0:a]atrim=end={cut2_at}[a1];"
-            f"[0:a]atrim=start={cut2_at + cut2_len}[a2];"
-            f"[a1][a2]concat=n=2:v=0:a=1[out]"
-        ),
-        truth=lambda t: t if t < cut2_at else t + cut2_len,
-    ))
+    s.append(
+        Scenario(
+            name="cut45",
+            description=f"{cut2_len:.0f} s removed at {cut2_at:.0f} s (bigger than any fixed radius)",
+            filter_complex=(
+                f"[0:a]atrim=end={cut2_at}[a1];"
+                f"[0:a]atrim=start={cut2_at + cut2_len}[a2];"
+                f"[a1][a2]concat=n=2:v=0:a=1[out]"
+            ),
+            truth=lambda t: t if t < cut2_at else t + cut2_len,
+        )
+    )
 
     ca, cl_a = dur * 0.3, 10.0
     cb, cl_b = dur * 0.7, 25.0  # position in the base timeline
@@ -97,17 +104,19 @@ def make_scenarios(dur: float) -> list[Scenario]:
             return t + cl_a
         return t + cl_a + cl_b
 
-    s.append(Scenario(
-        name="twocuts",
-        description=f"Two cuts: {cl_a:.0f} s at {ca:.0f} s and {cl_b:.0f} s at {cb:.0f} s",
-        filter_complex=(
-            f"[0:a]atrim=end={ca}[a1];"
-            f"[0:a]atrim=start={ca + cl_a}:end={cb}[a2];"
-            f"[0:a]atrim=start={cb + cl_b}[a3];"
-            f"[a1][a2][a3]concat=n=3:v=0:a=1[out]"
-        ),
-        truth=truth_twocuts,
-    ))
+    s.append(
+        Scenario(
+            name="twocuts",
+            description=f"Two cuts: {cl_a:.0f} s at {ca:.0f} s and {cl_b:.0f} s at {cb:.0f} s",
+            filter_complex=(
+                f"[0:a]atrim=end={ca}[a1];"
+                f"[0:a]atrim=start={ca + cl_a}:end={cb}[a2];"
+                f"[0:a]atrim=start={cb + cl_b}[a3];"
+                f"[a1][a2][a3]concat=n=3:v=0:a=1[out]"
+            ),
+            truth=truth_twocuts,
+        )
+    )
 
     ins_at, src_at, ins_len = dur * 0.5, dur * 0.17, 15.0
 
@@ -118,48 +127,56 @@ def make_scenarios(dur: float) -> list[Scenario]:
             return None  # duplicated recap content — either position is valid
         return t - ins_len
 
-    s.append(Scenario(
-        name="insert15",
-        description=f"{ins_len:.0f} s of earlier content (recap) inserted at {ins_at:.0f} s",
-        filter_complex=(
-            f"[0:a]atrim=end={ins_at}[a1];"
-            f"[0:a]atrim=start={src_at}:end={src_at + ins_len}[rec];"
-            f"[0:a]atrim=start={ins_at}[a2];"
-            f"[a1][rec][a2]concat=n=3:v=0:a=1[out]"
-        ),
-        truth=truth_insert,
-    ))
+    s.append(
+        Scenario(
+            name="insert15",
+            description=f"{ins_len:.0f} s of earlier content (recap) inserted at {ins_at:.0f} s",
+            filter_complex=(
+                f"[0:a]atrim=end={ins_at}[a1];"
+                f"[0:a]atrim=start={src_at}:end={src_at + ins_len}[rec];"
+                f"[0:a]atrim=start={ins_at}[a2];"
+                f"[a1][rec][a2]concat=n=3:v=0:a=1[out]"
+            ),
+            truth=truth_insert,
+        )
+    )
 
     rate = 1.0002  # 200 ppm clock drift (pitch shifts with it, like real clocks)
-    s.append(Scenario(
-        name="drift200",
-        description="200 ppm clock drift (asetrate)",
-        filter_complex=f"[0:a]asetrate=44100*{rate},aresample=44100[out]",
-        truth=lambda t: t * rate,
-    ))
+    s.append(
+        Scenario(
+            name="drift200",
+            description="200 ppm clock drift (asetrate)",
+            filter_complex=f"[0:a]asetrate=44100*{rate},aresample=44100[out]",
+            truth=lambda t: t * rate,
+        )
+    )
 
     pal = 25.0 / 24.0  # PAL transfer: AD plays 4.27% fast, pitch up
-    s.append(Scenario(
-        name="pal425",
-        description="PAL-speed AD (25/24 fast, pitch up) — auto speed correction",
-        filter_complex=f"[0:a]asetrate=44100*{pal},aresample=44100[out]",
-        truth=lambda t: t * pal,
-    ))
+    s.append(
+        Scenario(
+            name="pal425",
+            description="PAL-speed AD (25/24 fast, pitch up) — auto speed correction",
+            filter_complex=f"[0:a]asetrate=44100*{pal},aresample=44100[out]",
+            truth=lambda t: t * pal,
+        )
+    )
 
     late_at, late_len = dur * 0.88, 15.0
-    s.append(Scenario(
-        name="latecut",
-        description=(
-            f"{late_len:.0f} s removed at {late_at:.0f} s (88%) — most offset probes "
-            "agree, so a global-offset shortcut silently breaks the tail"
-        ),
-        filter_complex=(
-            f"[0:a]atrim=end={late_at}[a1];"
-            f"[0:a]atrim=start={late_at + late_len}[a2];"
-            f"[a1][a2]concat=n=2:v=0:a=1[out]"
-        ),
-        truth=lambda t: t if t < late_at else t + late_len,
-    ))
+    s.append(
+        Scenario(
+            name="latecut",
+            description=(
+                f"{late_len:.0f} s removed at {late_at:.0f} s (88%) — most offset probes "
+                "agree, so a global-offset shortcut silently breaks the tail"
+            ),
+            filter_complex=(
+                f"[0:a]atrim=end={late_at}[a1];"
+                f"[0:a]atrim=start={late_at + late_len}[a2];"
+                f"[a1][a2]concat=n=2:v=0:a=1[out]"
+            ),
+            truth=lambda t: t if t < late_at else t + late_len,
+        )
+    )
 
     return s
 
@@ -188,9 +205,12 @@ def edit_points(sc: Scenario, dur: float, probe_step: float = 0.5) -> list[float
     t = probe_step
     while t < dur:
         cur = sc.truth(t)
-        if (cur is None) != (prev is None):
-            pts.append(t)
-        elif cur is not None and prev is not None and abs((cur - prev) - probe_step) > 0.25:
+        if (
+            (cur is None) != (prev is None)
+            or cur is not None
+            and prev is not None
+            and abs((cur - prev) - probe_step) > 0.25
+        ):
             pts.append(t)
         prev = cur
         t += probe_step
@@ -211,8 +231,20 @@ def run_scenario(
     report_path = workdir / f"report_{sc.name}.json"
 
     subprocess.run(
-        ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(ad_base),
-         "-filter_complex", sc.filter_complex, "-map", "[out]", str(variant)],
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(ad_base),
+            "-filter_complex",
+            sc.filter_complex,
+            "-map",
+            "[out]",
+            str(variant),
+        ],
         check=True,
     )
 
@@ -231,7 +263,9 @@ def run_scenario(
             keep_temp=False,
             mux=False,
         )
-    except Exception as exc:  # scoring continues; the failure IS the result
+    except Exception as exc:
+        # Each scenario gets a result, even if the engine failed unexpectedly.
+        logging.getLogger(__name__).debug("Pipeline failed for %s", sc.name, exc_info=True)
         res.error = f"{type(exc).__name__}: {exc}"
         return res
     finally:
@@ -289,7 +323,9 @@ def main() -> None:
 
     probe = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(args.video)],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     dur = float(json.loads(probe.stdout)["format"]["duration"])
 

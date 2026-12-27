@@ -1,22 +1,63 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_mappings import TEST_MAPPINGS
 
 os.environ["HEARALONG_PREPARATION_MAPPINGS"] = json.dumps(TEST_MAPPINGS)
 
-import monitor  # noqa: E402
-import prepare  # noqa: E402
-from job_staging import cleanup_abandoned_jobs, remove_abandoned_locked, work_lock  # noqa: E402
+import monitor
+import prepare
+from job_staging import cleanup_abandoned_jobs, remove_abandoned_locked, work_lock
+from test_ready_index import ready_publication
+
 
 class PreparationMonitorTests(unittest.TestCase):
+    def test_warp_decision_does_not_depend_on_the_message(self) -> None:
+        report = {"fingerprint_unmatched": [[880, 1000]]}
+        for failure, allowed in (
+            (prepare.LowConfidence("different text"), True),
+            (prepare.MissingSpan("different text"), True),
+            (prepare.PreparationError("Alignment confidence is invalid"), False),
+        ):
+            with (
+                self.subTest(failure=failure),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(prepare, "run_analysis", return_value=report) as analyze,
+                patch.object(prepare, "validate_alignment_report", side_effect=[failure, 0.99]),
+            ):
+                args = (Mock(), ["engine"], Path(directory, "report.json"), None, [None], 0.9, 1000, 1000)
+                if allowed:
+                    self.assertEqual(prepare.analyze_alignment(*args), "warp")
+                    self.assertEqual(analyze.call_count, 2)
+                else:
+                    with self.assertRaises(prepare.PreparationError):
+                        prepare.analyze_alignment(*args)
+                    analyze.assert_called_once()
+
+    def test_standard_render_is_one_pass_and_still_checked(self) -> None:
+        run = Mock()
+        selection = prepare.Track("spa", "standard")
+        with (
+            patch.object(prepare, "probe", return_value={}),
+            patch.object(prepare, "select_track") as select,
+            patch.object(prepare, "verify_full_timeline") as verify,
+        ):
+            prepare.render_audio(
+                run, Path("source"), {"index": 2}, Path("map"), 7200, Path("audio.mka"), False, selection=selection
+            )
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual(command[4], "audio.mka")
+        self.assertIn("--standard-track", command)
+        select.assert_called_once_with({}, selection)
+        verify.assert_called_once_with({}, 7200)
+
     def test_discovery_cursor_wraps_without_repeating_a_pair(self) -> None:
         pairs = [(Path(name), Path("companion.mkv")) for name in ("A.mkv", "B.mkv", "C.mkv")]
         self.assertEqual(list(monitor.scheduled_pairs([], "b.mkv", 4)), [])
@@ -27,9 +68,17 @@ class PreparationMonitorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory, "config.json")
             self.assertIsNone(prepare.ending_rule(config, "/primary"))
-            config.write_text(json.dumps({
-                "$default": 92, "/strict": "strict", "/time": {"seconds": 6160}, "/percent": 98,
-            }), encoding="utf-8")
+            config.write_text(
+                json.dumps(
+                    {
+                        "$default": 92,
+                        "/strict": "strict",
+                        "/time": {"seconds": 6160},
+                        "/percent": 98,
+                    }
+                ),
+                encoding="utf-8",
+            )
             self.assertEqual(prepare.ending_rule(config, "/primary"), 92)
             self.assertEqual(prepare.ending_rule(config, "/strict"), "strict")
             self.assertEqual(prepare.ending_rule(config, "/time"), {"seconds": 6160})
@@ -37,7 +86,9 @@ class PreparationMonitorTests(unittest.TestCase):
 
     def test_opt_in_runtime_cutoff_preserves_verified_audio_and_identity_checks(self) -> None:
         report = {
-            "mode": "offset", "confidence": 0.942, "identity_check": {"status": "pass"},
+            "mode": "offset",
+            "confidence": 0.942,
+            "identity_check": {"status": "pass"},
             "segments": [{"dst_start": 0, "src_start": 0.1, "stretch": 1}],
             "fingerprint_unmatched": [[975, 1040]],
         }
@@ -73,29 +124,45 @@ class PreparationMonitorTests(unittest.TestCase):
             report.write_text("{", encoding="utf-8")
             execute = Mock(return_value=Mock(returncode=-9))
             with self.assertRaisesRegex(prepare.PreparationDeferred, "did not complete analysis"):
-                prepare.analyze_alignment(execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False)
+                prepare.analyze_alignment(
+                    execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False
+                )
             execute.assert_called_once()
             execute.return_value.returncode = 0
             with self.assertRaisesRegex(prepare.PreparationDeferred, "readable analysis report"):
-                prepare.analyze_alignment(execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False)
+                prepare.analyze_alignment(
+                    execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False
+                )
 
     def test_terminal_gap_does_not_start_warp_when_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder, "report.json")
-            report.write_text(json.dumps({
-                "confidence": 0.91, "identity_check": {"status": "pass"},
-                "fingerprint_unmatched": [[880, 1000]],
-            }), encoding="utf-8")
+            report.write_text(
+                json.dumps(
+                    {
+                        "confidence": 0.91,
+                        "identity_check": {"status": "pass"},
+                        "fingerprint_unmatched": [[880, 1000]],
+                    }
+                ),
+                encoding="utf-8",
+            )
             execute = Mock(return_value=Mock(returncode=0))
             with self.assertRaisesRegex(prepare.PreparationDeferred, "Automatic warp is disabled"):
-                prepare.analyze_alignment(execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False)
+                prepare.analyze_alignment(
+                    execute, ["hearalong-companion"], report, None, [None], 0.9, 1000, 1000, False
+                )
             execute.assert_called_once()
 
     def test_terminal_gap_can_retry_warp_without_relaxing_validation(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             staged, published = root / "staged.json", root / "report.json"
-            baseline = {"confidence": 0.91, "identity_check": {"status": "pass"}, "fingerprint_unmatched": [[880, 1000]]}
+            baseline = {
+                "confidence": 0.91,
+                "identity_check": {"status": "pass"},
+                "fingerprint_unmatched": [[880, 1000]],
+            }
             warped = {**baseline, "confidence": 0.97, "fp_residual_p95_ms": 37}
 
             def run(command, **_options):
@@ -103,7 +170,10 @@ class PreparationMonitorTests(unittest.TestCase):
                 return Mock(returncode=0)
 
             execute = Mock(side_effect=run)
-            self.assertEqual(prepare.analyze_alignment(execute, ["hearalong-companion"], staged, published, [None], 0.9, 1000, 1000), "warp")
+            self.assertEqual(
+                prepare.analyze_alignment(execute, ["hearalong-companion"], staged, published, [None], 0.9, 1000, 1000),
+                "warp",
+            )
             self.assertEqual(execute.call_count, 2)
             warped["confidence"] = 0.94
             with self.assertRaisesRegex(prepare.PreparationError, "Fingerprint evidence is missing"):
@@ -152,13 +222,17 @@ class PreparationMonitorTests(unittest.TestCase):
                 companion.touch()
 
             def output_paths(video):
-                return video.with_suffix(".mka"), video.with_suffix(".hearalong.json"), video.with_suffix(".report.json"), str(video)
+                return (
+                    video.with_suffix(".mka"),
+                    video.with_suffix(".hearalong.json"),
+                    video.with_suffix(".report.json"),
+                    str(video),
+                )
 
             def prepare(video, companion, *_args, **_kwargs):
                 audio, receipt, _, source = output_paths(video)
-                audio.touch()
-                receipt.write_text(json.dumps({"state": "ready", "sourcePath": source, "audioFile": audio.name,
-                    "pairGeneration": monitor.pair_generation(video.stat(), companion.stat())}), encoding="utf-8")
+                audio.write_bytes(b"render")
+                receipt.write_text(json.dumps(ready_publication(video, companion, audio, source)), encoding="utf-8")
                 return "prepared"
 
             with (
@@ -182,22 +256,30 @@ class PreparationMonitorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             state = Path(root, "remediation.json")
             state.write_text("{")
-            with patch.object(monitor, "STATE_PATH", state):
-                with self.assertRaisesRegex(RuntimeError, "Unreadable remediation state"):
-                    monitor.run_cycle()
+            with (
+                patch.object(monitor, "STATE_PATH", state),
+                self.assertRaisesRegex(RuntimeError, "Unreadable remediation state"),
+            ):
+                monitor.run_cycle()
 
     def test_unknown_state_schema_stops_the_monitor(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             state = Path(root, "remediation.json")
             state.write_text(json.dumps({"schemaVersion": 99}))
-            with patch.object(monitor, "STATE_PATH", state):
-                with self.assertRaisesRegex(RuntimeError, "Unsupported remediation state schema"):
-                    monitor.load_state()
+            with (
+                patch.object(monitor, "STATE_PATH", state),
+                self.assertRaisesRegex(RuntimeError, "Unsupported remediation state schema"),
+            ):
+                monitor.load_state()
 
     def test_ready_receipt_sources_ignores_review_and_removed_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             output = Path(root)
-            output.joinpath("ready.hearalong.json").write_text(json.dumps({"state": "ready", "sourcePath": "/library/ready.mkv"}))
-            output.joinpath("review.hearalong.json").write_text(json.dumps({"state": "review-required", "sourcePath": "/library/review.mkv"}))
+            output.joinpath("ready.hearalong.json").write_text(
+                json.dumps({"state": "ready", "sourcePath": "/library/ready.mkv"})
+            )
+            output.joinpath("review.hearalong.json").write_text(
+                json.dumps({"state": "review-required", "sourcePath": "/library/review.mkv"})
+            )
             with patch.object(monitor, "OUTPUT_ROOT", output):
                 self.assertEqual(monitor.ready_receipt_sources(), set())

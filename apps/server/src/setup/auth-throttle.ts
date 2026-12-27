@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-export interface FailureBudget { key: string; maximum: number }
+export interface FailureBudget {
+  key: string;
+  maximum: number;
+}
 const capacity = 8_192;
 const trackingWindow = 30 * 60_000;
 export const failureBudget = (scope: string, identifier: string, maximum = 5): FailureBudget => ({
-  key: scope + ":" + createHash("sha256").update(identifier).digest("hex"), maximum,
+  key: scope + ":" + createHash("sha256").update(identifier).digest("hex"),
+  maximum,
 });
 
 export class AuthThrottle {

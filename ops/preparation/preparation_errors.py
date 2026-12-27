@@ -1,5 +1,6 @@
 """Exceptions shared by preparation validation and artifact publication."""
 
+
 class PreparationError(RuntimeError):
     pass
 

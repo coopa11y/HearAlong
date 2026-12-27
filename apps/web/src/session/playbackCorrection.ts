@@ -3,10 +3,18 @@ export const SYNC_TOLERANCE_MS = 160;
 export const SEEK_THRESHOLD_SECONDS = 1;
 const CLOCK_JITTER_SECONDS = 0.15;
 
-export function playbackCorrection(target: number, phone: number, localClock: number, paused: boolean, offsetChanged: boolean) {
+export function playbackCorrection(
+  target: number,
+  phone: number,
+  localClock: number,
+  paused: boolean,
+  offsetChanged: boolean,
+) {
   const driftMs = Math.round((phone - target) * 1000);
-  const seek = (offsetChanged && phone !== target) || Math.abs(phone - target) >= SEEK_THRESHOLD_SECONDS
-    || (paused && Math.abs(driftMs) > SYNC_TOLERANCE_MS);
+  const seek =
+    (offsetChanged && phone !== target) ||
+    Math.abs(phone - target) >= SEEK_THRESHOLD_SECONDS ||
+    (paused && Math.abs(driftMs) > SYNC_TOLERANCE_MS);
   return {
     driftMs,
     seek,

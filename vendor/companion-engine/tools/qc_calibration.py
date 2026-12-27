@@ -7,17 +7,17 @@ is recorded separately from a measured failure; no thresholds are changed.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from datetime import datetime, timezone
-from fractions import Fraction
 import json
-from pathlib import Path
 import sys
 import time
+from collections import Counter
+from datetime import UTC, datetime
+from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample_poly
 import soundfile as sf
+from scipy.signal import resample_poly
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -25,8 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 def load_excerpt(path: Path, start: float, duration: float | None, sr: int = 16000) -> np.ndarray:
     with sf.SoundFile(path) as handle:
         handle.seek(round(start * handle.samplerate))
-        y = handle.read(-1 if duration is None else round(duration * handle.samplerate),
-                        dtype="float32", always_2d=True).mean(axis=1)
+        y = handle.read(
+            -1 if duration is None else round(duration * handle.samplerate), dtype="float32", always_2d=True
+        ).mean(axis=1)
         original_sr = handle.samplerate
     if original_sr != sr:
         ratio = Fraction(sr, original_sr)
@@ -48,46 +49,63 @@ def shifted(y: np.ndarray, seconds: float, sr: int) -> np.ndarray:
 
 
 def assess(main: np.ndarray, ad: np.ndarray, sr: int) -> dict:
-    from hearalong_companion_engine.quality import verify_audio_sync
     from hearalong_companion_engine.hardware import thread_budget
+    from hearalong_companion_engine.quality import verify_audio_sync
+
     with thread_budget():
         return verify_audio_sync(main, ad, sr)
 
 
 def summarize(name: str, expected: str, result: dict, elapsed: float) -> dict:
     accepted = result["status"] == expected if expected != "no_false_failure" else result["status"] != "fail"
-    return {"name": name, "expected": expected, "observed": result["status"],
-            "control_satisfied": accepted, "elapsed_seconds": elapsed,
-            "window_counts": dict(Counter(w.get("status", "unknown") for w in result.get("windows", []))),
-            "failures": result.get("failures", []), "review_reasons": result.get("review_reasons", []),
-            "policy_summary": result.get("policy_summary")}
+    return {
+        "name": name,
+        "expected": expected,
+        "observed": result["status"],
+        "control_satisfied": accepted,
+        "elapsed_seconds": elapsed,
+        "window_counts": dict(Counter(w.get("status", "unknown") for w in result.get("windows", []))),
+        "failures": result.get("failures", []),
+        "review_reasons": result.get("review_reasons", []),
+        "policy_summary": result.get("policy_summary"),
+    }
 
 
 def progress(name: str, result: dict, expected: str | None = None) -> None:
     expectation = f", expected {expected}" if expected else ""
-    print(f"{datetime.now(timezone.utc).isoformat()} {name}: {result['status']}{expectation}; "
-          f"{len(result.get('failures', []))} failures, {len(result.get('review_reasons', []))} review reasons",
-          flush=True)
+    print(
+        f"{datetime.now(UTC).isoformat()} {name}: {result['status']}{expectation}; "
+        f"{len(result.get('failures', []))} failures, {len(result.get('review_reasons', []))} review reasons",
+        flush=True,
+    )
 
 
-def run_calibration(main_path: Path, ad_path: Path, output: Path, *, sr: int = 16000,
-                    start: float = 0, duration: float = 60, include_full: bool = True) -> list[dict]:
+def run_calibration(
+    main_path: Path,
+    ad_path: Path,
+    output: Path,
+    *,
+    sr: int = 16000,
+    start: float = 0,
+    duration: float = 60,
+    include_full: bool = True,
+) -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
     main = load_excerpt(main_path, start, duration, sr)
     ad = load_excerpt(ad_path, start, duration, sr)
     size = min(len(main), len(ad))
     main, ad = main[:size], ad[:size]
     local = ad.copy()
-    lo, hi, shift = round(42 * sr), round(44 * sr), round(.8 * sr)
+    lo, hi, shift = round(42 * sr), round(44 * sr), round(0.8 * sr)
     if hi > len(local):
         raise ValueError("Calibration excerpt must exceed 44 seconds")
-    local[lo:hi] = ad[lo - shift:hi - shift]
+    local[lo:hi] = ad[lo - shift : hi - shift]
     cases = [
         ("real_waveform_identity", "pass", main, main.copy()),
         ("real_aligned_description", "pass", main, ad),
-        ("real_delay_200ms", "fail", main, shifted(ad, .2, sr)),
-        ("real_advance_200ms", "fail", main, shifted(ad, -.2, sr)),
-        ("real_delay_800ms", "fail", main, shifted(ad, .8, sr)),
+        ("real_delay_200ms", "fail", main, shifted(ad, 0.2, sr)),
+        ("real_advance_200ms", "fail", main, shifted(ad, -0.2, sr)),
+        ("real_delay_800ms", "fail", main, shifted(ad, 0.8, sr)),
         ("real_delay_1500ms", "fail", main, shifted(ad, 1.5, sr)),
         ("real_hidden_two_second_delay", "fail", main, local),
     ]
@@ -108,19 +126,25 @@ def run_calibration(main_path: Path, ad_path: Path, output: Path, *, sr: int = 1
         summaries.append(summary)
         (output / "real_aligned_full.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         progress("real_aligned_full", result, "no false failure")
-    receipt = {"main": str(main_path.resolve()), "description": str(ad_path.resolve()), "sample_rate": sr,
-               "excerpt_start_sec": start, "excerpt_duration_sec": duration,
-               "positive_control": "Real independently mixed description paired to its known-aligned original soundtrack",
-               "known_local_error": {"excerpt_interval_sec": [42, 44], "description_delay_sec": .8},
-               "results": summaries,
-               "all_controls_satisfied": all(row["control_satisfied"] for row in summaries)}
+    receipt = {
+        "main": str(main_path.resolve()),
+        "description": str(ad_path.resolve()),
+        "sample_rate": sr,
+        "excerpt_start_sec": start,
+        "excerpt_duration_sec": duration,
+        "positive_control": "Real independently mixed description paired to its known-aligned original soundtrack",
+        "known_local_error": {"excerpt_interval_sec": [42, 44], "description_delay_sec": 0.8},
+        "results": summaries,
+        "all_controls_satisfied": all(row["control_satisfied"] for row in summaries),
+    }
     (output / "calibration-summary.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return summaries
 
 
 def run_staged(progress_dir: Path, output: Path, labels: list[str] | None = None) -> list[dict]:
-    from hearalong_companion_engine.quality import verify_media_sync
     from hearalong_companion_engine.hardware import thread_budget
+    from hearalong_companion_engine.quality import verify_media_sync
+
     output.mkdir(parents=True, exist_ok=True)
     results = []
     for progress_path in sorted(progress_dir.glob("S*.progress.json")):
@@ -139,8 +163,12 @@ def run_staged(progress_dir: Path, output: Path, labels: list[str] | None = None
             result = verify_media_sync(media, report=report)
         result["staged_signature"] = expected
         (output / f"{label}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-        summary = {"label": label, "status": result["status"], "failures": result.get("failures", []),
-                   "review_reasons": result.get("review_reasons", [])}
+        summary = {
+            "label": label,
+            "status": result["status"],
+            "failures": result.get("failures", []),
+            "review_reasons": result.get("review_reasons", []),
+        }
         results.append(summary)
         (output / "staged-summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
         progress(label, result)
@@ -164,8 +192,14 @@ def main() -> int:
         parser.error("--main and --ad must be provided together")
     satisfied = True
     if args.main and args.ad:
-        results = run_calibration(args.main, args.ad, args.output_dir, start=args.start,
-                                  duration=args.duration, include_full=not args.skip_full)
+        results = run_calibration(
+            args.main,
+            args.ad,
+            args.output_dir,
+            start=args.start,
+            duration=args.duration,
+            include_full=not args.skip_full,
+        )
         satisfied = all(row["control_satisfied"] for row in results)
     elif not args.staged_progress_dir:
         parser.error("Provide --main and --ad, or --staged-progress-dir")

@@ -11,7 +11,6 @@ segments over the same video range.
 from __future__ import annotations
 
 import pytest
-
 from hearalong_companion_engine.align.warp_fit import fit_warp_function
 from hearalong_companion_engine.models import WarpPoint
 
@@ -69,7 +68,7 @@ def test_chaos_region_bridged_flat() -> None:
         t = 100.0 + 2.0 * i
         chaos.append(WarpPoint(source_time=t, target_time=t + off, confidence=0.4))
     path = _run(0, 100, 46.0) + chaos + _run(120, 200, 46.0)
-    fns, ranges, wp = fit_warp_function(path, 200.0, 260.0)
+    fns, ranges, _ = fit_warp_function(path, 200.0, 260.0)
 
     assert len(fns) == 1
     assert _warp_at(fns, ranges, 110.0) == pytest.approx(110.0 + 46.0, abs=1.0)
@@ -94,11 +93,10 @@ def test_recap_insert_squeezed_not_overlapped() -> None:
     """
     a = _run(0, 300, 0.02)
     riders = [
-        WarpPoint(source_time=float(t), target_time=float(t) + 0.02, confidence=0.075)
-        for t in range(300, 315, 2)
+        WarpPoint(source_time=float(t), target_time=float(t) + 0.02, confidence=0.075) for t in range(300, 315, 2)
     ]
     b = _run(315, 610, -14.98)
-    fns, ranges, wp = fit_warp_function(a + riders + b, 610.0, 620.0)
+    fns, ranges, _ = fit_warp_function(a + riders + b, 610.0, 620.0)
 
     # Outside the insert: exact on both sides
     assert _warp_at(fns, ranges, 200.0) == pytest.approx(200.02, abs=0.5)
@@ -122,9 +120,8 @@ def test_recap_insert_squeezed_not_overlapped() -> None:
 
 def test_video_time_stays_monotone_overall() -> None:
     """After vetting, evaluating the warp over the full AD must never regress."""
-    path = (_run(0, 80, 46.0) + _run(80, 110, -300.0, conf=0.45)
-            + _run(110, 160, 48.0) + _run(160, 200, 71.0))
-    fns, ranges, wp = fit_warp_function(path, 200.0, 300.0)
+    path = _run(0, 80, 46.0) + _run(80, 110, -300.0, conf=0.45) + _run(110, 160, 48.0) + _run(160, 200, 71.0)
+    fns, ranges, _ = fit_warp_function(path, 200.0, 300.0)
 
     prev = -1.0
     t = 0.0

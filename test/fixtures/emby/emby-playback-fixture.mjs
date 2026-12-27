@@ -4,8 +4,13 @@ import { readFile } from "node:fs/promises";
 const embyUrl = required("EMBY_URL").replace(/\/$/, "");
 const embyAddress = new URL(embyUrl);
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(embyAddress.hostname);
-if ((embyAddress.protocol !== "https:" && !(loopback && embyAddress.protocol === "http:")) ||
-    embyAddress.username || embyAddress.password || embyAddress.search || embyAddress.hash) {
+if (
+  (embyAddress.protocol !== "https:" && !(loopback && embyAddress.protocol === "http:")) ||
+  embyAddress.username ||
+  embyAddress.password ||
+  embyAddress.search ||
+  embyAddress.hash
+) {
   throw new Error("The test fixture requires HTTPS or isolated loopback HTTP, without URL credentials.");
 }
 let activeToken;
@@ -57,17 +62,26 @@ async function request(pathname, init = {}) {
 const fixtureState = process.env.EMBY_TEST_STATE_FILE
   ? await readFile(process.env.EMBY_TEST_STATE_FILE, "utf8").catch(() => "")
   : "";
-const fixtureSettings = new Map(fixtureState.split(/\r?\n/).flatMap((line) => {
-  const separator = line.indexOf("=");
-  return separator > 0 ? [[line.slice(0, separator), line.slice(separator + 1)]] : [];
-}));
+const fixtureSettings = new Map(
+  fixtureState.split(/\r?\n/).flatMap(line => {
+    const separator = line.indexOf("=");
+    return separator > 0 ? [[line.slice(0, separator), line.slice(separator + 1)]] : [];
+  }),
+);
 const testUserName = process.env.EMBY_TEST_USERNAME ?? fixtureSettings.get("EMBY_TEST_USERNAME");
 const testPassword = process.env.EMBY_TEST_PASSWORD ?? fixtureSettings.get("EMBY_TEST_PASSWORD");
 const testUserId = process.env.EMBY_TEST_USER_ID ?? fixtureSettings.get("EMBY_TEST_USER_ID");
 const serverId = process.env.EMBY_TEST_SERVER_ID ?? fixtureSettings.get("EMBY_TEST_SERVER_ID");
 const deviceId = process.env.EMBY_TEST_DEVICE_ID ?? fixtureSettings.get("EMBY_TEST_DEVICE_ID");
 const deviceName = process.env.EMBY_TEST_DEVICE_NAME?.trim() || "HearAlong Test Client";
-if (!testUserName || !testPassword || !testUserId || !serverId || !/^[\w-]{1,128}$/.test(deviceId ?? "") || /["\r\n]/.test(deviceName)) {
+if (
+  !testUserName ||
+  !testPassword ||
+  !testUserId ||
+  !serverId ||
+  !/^[\w-]{1,128}$/.test(deviceId ?? "") ||
+  /["\r\n]/.test(deviceName)
+) {
   throw new Error("Supply the dedicated Emby test identity, stable server and user IDs, and dedicated device ID.");
 }
 if ((await request("/System/Info/Public"))?.Id !== serverId) {
@@ -77,8 +91,12 @@ const authentication = await request("/Users/AuthenticateByName", {
   method: "POST",
   body: JSON.stringify({ Username: testUserName, Pw: testPassword }),
 });
-if (authentication?.User?.Id !== testUserId || authentication.User.Policy?.IsAdministrator !== false ||
-    typeof authentication.AccessToken !== "string" || !authentication.AccessToken) {
+if (
+  authentication?.User?.Id !== testUserId ||
+  authentication.User.Policy?.IsAdministrator !== false ||
+  typeof authentication.AccessToken !== "string" ||
+  !authentication.AccessToken
+) {
   throw new Error("Emby did not authenticate the designated non-administrator fixture user.");
 }
 activeToken = authentication.AccessToken;
@@ -90,7 +108,7 @@ async function loadItem(id) {
 
 let item = await loadItem(itemIds[0]);
 let mediaSource = item.MediaSources?.[0];
-let audioStreams = mediaSource?.MediaStreams?.filter((stream) => stream.Type === "Audio") ?? [];
+let audioStreams = mediaSource?.MediaStreams?.filter(stream => stream.Type === "Audio") ?? [];
 let audioStreamIndex = mediaSource?.DefaultAudioStreamIndex ?? audioStreams[0]?.Index ?? null;
 let positionTicks = 0;
 let lastStartedAt = Date.now();
@@ -119,12 +137,20 @@ function playbackInfo(eventName) {
     ...(eventName ? { EventName: eventName } : {}),
   };
 }
-
-async function reportProgress(eventName = "TimeUpdate") {
-  await request("/Sessions/Playing/Progress", {
+function reportPlayback(suffix = "", eventName) {
+  return request(`/Sessions/Playing${suffix}`, {
     method: "POST",
     body: JSON.stringify(playbackInfo(eventName)),
   });
+}
+
+function reportProgress(eventName = "TimeUpdate") {
+  return reportPlayback("/Progress", eventName);
+}
+
+async function controlledSession() {
+  const sessions = await request(`/Sessions?DeviceId=${encodeURIComponent(deviceId)}`);
+  return sessions.find(candidate => candidate.DeviceId === deviceId);
 }
 
 async function setPaused(nextPaused) {
@@ -153,18 +179,14 @@ async function handleRemoteMessage(event) {
 const socketUrl = new URL(`${embyUrl.replace(/^http/, "ws")}/embywebsocket`);
 socketUrl.searchParams.set("deviceId", deviceId);
 const socket = new WebSocket(socketUrl, { headers: { "X-Emby-Token": activeToken } });
-socket.addEventListener("message", (event) => void handleRemoteMessage(event));
+socket.addEventListener("message", event => void handleRemoteMessage(event));
 await new Promise((resolve, reject) => {
   socket.addEventListener("open", resolve, { once: true });
   socket.addEventListener("error", () => reject(new Error("The Emby WebSocket connection failed.")), { once: true });
 });
 
-await request("/Sessions/Playing", {
-  method: "POST",
-  body: JSON.stringify(playbackInfo()),
-});
-const sessions = await request(`/Sessions?DeviceId=${encodeURIComponent(deviceId)}`);
-let session = sessions.find((candidate) => candidate.DeviceId === deviceId);
+await reportPlayback();
+let session = await controlledSession();
 if (!session) throw new Error("Emby did not create the controlled playback session.");
 await request(`/Sessions/Capabilities/Full?Id=${encodeURIComponent(session.Id)}`, {
   method: "POST",
@@ -179,53 +201,53 @@ await request(`/Sessions/Capabilities/Full?Id=${encodeURIComponent(session.Id)}`
     SupportsSync: false,
   }),
 });
-session = (await request(`/Sessions?DeviceId=${encodeURIComponent(deviceId)}`))
-  .find((candidate) => candidate.DeviceId === deviceId);
+session = await controlledSession();
 if (!session) throw new Error("Emby removed the playback session while capabilities were being registered.");
-console.log(JSON.stringify({
-  sessionId: session.Id,
-  deviceName,
-  itemId: item.Id,
-  title: item.Name,
-  paused,
-  supportsRemoteControl: session.SupportsRemoteControl,
-  supportedCommands: session.SupportedCommands,
-}));
+console.log(
+  JSON.stringify({
+    sessionId: session.Id,
+    deviceName,
+    itemId: item.Id,
+    title: item.Name,
+    paused,
+    supportsRemoteControl: session.SupportsRemoteControl,
+    supportedCommands: session.SupportedCommands,
+  }),
+);
 
 const progressTimer = setInterval(() => void reportProgress().catch(console.error), 10_000);
 const stopTimer = setTimeout(() => void stop(), durationSeconds * 1_000);
 const nextItemTimer = itemIds[1]
-  ? setTimeout(() => void transitionTo(itemIds[1]).catch((error) => {
-    console.error(error);
-    void stop();
-  }), nextItemAfterSeconds * 1_000)
+  ? setTimeout(
+      () =>
+        void transitionTo(itemIds[1]).catch(error => {
+          console.error(error);
+          void stop();
+        }),
+      nextItemAfterSeconds * 1_000,
+    )
   : null;
 
 async function transitionTo(id) {
   positionTicks = currentPositionTicks();
-  await request("/Sessions/Playing/Stopped", {
-    method: "POST",
-    body: JSON.stringify(playbackInfo()),
-  });
+  await reportPlayback("/Stopped");
   item = await loadItem(id);
   mediaSource = item.MediaSources?.[0];
-  audioStreams = mediaSource?.MediaStreams?.filter((stream) => stream.Type === "Audio") ?? [];
+  audioStreams = mediaSource?.MediaStreams?.filter(stream => stream.Type === "Audio") ?? [];
   audioStreamIndex = mediaSource?.DefaultAudioStreamIndex ?? audioStreams[0]?.Index ?? null;
   positionTicks = 0;
   lastStartedAt = Date.now();
   paused = false;
-  await request("/Sessions/Playing", {
-    method: "POST",
-    body: JSON.stringify(playbackInfo()),
-  });
-  const currentSession = (await request(`/Sessions?DeviceId=${encodeURIComponent(deviceId)}`))
-    .find((candidate) => candidate.DeviceId === deviceId);
-  console.log(JSON.stringify({
-    transitionedTo: item.Id,
-    title: item.Name,
-    sessionId: currentSession?.Id ?? null,
-    sameSession: currentSession?.Id === session.Id,
-  }));
+  await reportPlayback();
+  const currentSession = await controlledSession();
+  console.log(
+    JSON.stringify({
+      transitionedTo: item.Id,
+      title: item.Name,
+      sessionId: currentSession?.Id ?? null,
+      sameSession: currentSession?.Id === session.Id,
+    }),
+  );
 }
 
 async function stop() {
@@ -235,10 +257,7 @@ async function stop() {
   clearInterval(progressTimer);
   clearTimeout(stopTimer);
   if (nextItemTimer) clearTimeout(nextItemTimer);
-  await request("/Sessions/Playing/Stopped", {
-    method: "POST",
-    body: JSON.stringify(playbackInfo()),
-  });
+  await reportPlayback("/Stopped");
   socket.close();
 }
 

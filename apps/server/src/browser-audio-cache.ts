@@ -17,7 +17,7 @@ export const browserAudioOutputLimit = () => Math.min(Math.floor(budget() / 4), 
 export async function verifyBrowserAudioRoot(): Promise<void> {
   await mkdir(config.browserAudioRoot, { recursive: true, mode: 0o700 });
   const root = await lstat(config.browserAudioRoot);
-  if (!root.isDirectory() || (process.getuid && (root.uid !== process.getuid() || (root.mode & 0o022)))) {
+  if (!root.isDirectory() || (process.getuid && (root.uid !== process.getuid() || root.mode & 0o022))) {
     throw new Error("Browser audio needs an application-owned directory that is not writable by others.");
   }
 }
@@ -28,7 +28,11 @@ export async function clearAbandonedBrowserAudio(): Promise<void> {
     if (!entry.isDirectory() || !stageName.test(entry.name)) continue;
     const directory = path.join(config.browserAudioRoot, entry.name);
     const info = await lstat(directory);
-    if (info.isDirectory() && Date.now() - info.mtimeMs > staleStageMs && (!process.getuid || info.uid === process.getuid())) {
+    if (
+      info.isDirectory() &&
+      Date.now() - info.mtimeMs > staleStageMs &&
+      (!process.getuid || info.uid === process.getuid())
+    ) {
       await rm(directory, { recursive: true, force: true });
     }
   }
@@ -41,7 +45,8 @@ export async function browserAudioInfo(name: string, touch = false) {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
-  if (!info?.isFile() || info.nlink !== 1 || info.size <= 0 || (process.getuid && info.uid !== process.getuid())) return null;
+  if (!info?.isFile() || info.nlink !== 1 || info.size <= 0 || (process.getuid && info.uid !== process.getuid()))
+    return null;
   if (touch) {
     const now = new Date();
     await utimes(filename, now, now);
@@ -85,7 +90,10 @@ export async function makeBrowserAudioSpace(requestBytes: number, alreadyWritten
       await unlink(path.join(root, entry.name));
       stored -= entry.size;
       free += entry.size;
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
-  if (stored + requestBytes > budget() || free < freeFloor) throw new Error("Not enough private browser audio cache space.");
+  if (stored + requestBytes > budget() || free < freeFloor)
+    throw new Error("Not enough private browser audio cache space.");
 }

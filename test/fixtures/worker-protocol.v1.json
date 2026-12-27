@@ -1,0 +1,48 @@
+{
+  "status": {
+    "schemaVersion": 1,
+    "readyCount": 3,
+    "records": {
+      "/library/sample.mkv": { "issueCode": "invalid-audio", "reviewRequired": true, "extraField": "private" }
+    },
+    "retryOutcomes": { "e7e23391-35df-4e63-8455-307f70e6a2fe": "needs-review" },
+    "extraField": "private"
+  },
+  "request": {
+    "version": 1,
+    "action": "retry",
+    "revision": "e7e23391-35df-4e63-8455-307f70e6a2fe",
+    "extraField": "private"
+  },
+  "unsupportedVersions": [2, 0, null, true, "1"],
+  "malformedSections": [{ "records": [] }, { "retryOutcomes": false }, { "readySignatures": null }],
+  "receipt": {
+    "version": 1,
+    "state": "ready",
+    "sourcePath": "/library/sample.mkv",
+    "audioFile": "ready.mka",
+    "streamTitle": "Companion audio",
+    "preparationTrack": { "language": "spa", "kind": "description" },
+    "confidence": 0.98,
+    "generatedAt": "2026-01-21T12:00:01.500Z",
+    "extraField": "private"
+  },
+  "receiptCases": [
+    { "name": "v1 with extra fields", "patch": {}, "accepted": true },
+    { "name": "UTC offset", "patch": { "generatedAt": "2026-01-21T13:00:01.500821+01:00" }, "accepted": true },
+    { "name": "missing timezone", "patch": { "generatedAt": "2026-01-21T12:00:01" }, "accepted": false },
+    { "name": "impossible date", "patch": { "generatedAt": "2026-02-30T12:00:01Z" }, "accepted": false },
+    {
+      "name": "uppercase code",
+      "patch": { "preparationTrack": { "language": "SPA", "kind": "standard" } },
+      "accepted": false
+    },
+    {
+      "name": "additive track field",
+      "patch": { "preparationTrack": { "language": "fra", "kind": "standard", "extraField": 1 } },
+      "accepted": true
+    },
+    { "name": "boolean confidence", "patch": { "confidence": true }, "accepted": false },
+    { "name": "outside folder", "patch": { "audioFile": "../ready.mka" }, "accepted": false }
+  ]
+}

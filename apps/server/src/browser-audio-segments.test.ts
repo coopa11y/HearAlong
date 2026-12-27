@@ -41,7 +41,10 @@ it("shares recent clips and re-encodes after the source changes", async () => {
   try {
     await writeFile(input, "test-source");
     const signal = new AbortController().signal;
-    const outputs = await Promise.all([browserAudioSegment(job, "first", signal), browserAudioSegment(job, "second", signal)]);
+    const outputs = await Promise.all([
+      browserAudioSegment(job, "first", signal),
+      browserAudioSegment(job, "second", signal),
+    ]);
     expect(outputs).toEqual([chunk, chunk]);
     expect(decode).toHaveBeenCalledOnce();
     expect(await browserAudioSegment(job, "first", signal)).toEqual(chunk);
@@ -49,7 +52,9 @@ it("shares recent clips and re-encodes after the source changes", async () => {
     await writeFile(input, "changed-test-source");
     expect(await browserAudioSegment(job, "first", signal)).toEqual(chunk);
     expect(decode).toHaveBeenCalledTimes(2);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 it("keeps recently used clips while evicting by byte budget before the entry limit", async () => {
@@ -66,9 +71,13 @@ it("keeps recently used clips while evicting by byte budget before the entry lim
   try {
     await writeFile(input, "large clips fixture");
     const signal = new AbortController().signal;
-    const request = (index: number) => browserAudioSegment({ type: "segment", input, stream: 0,
-      start: index * segmentMs, duration: segmentMs }, "fixture", signal);
-    const capacity = Math.floor(24 * 1024 ** 2 / largeClip.length);
+    const request = (index: number) =>
+      browserAudioSegment(
+        { type: "segment", input, stream: 0, start: index * segmentMs, duration: segmentMs },
+        "fixture",
+        signal,
+      );
+    const capacity = Math.floor((24 * 1024 ** 2) / largeClip.length);
     for (let index = 0; index < capacity; index++) await request(index);
     await request(0);
     await request(capacity);
@@ -76,5 +85,7 @@ it("keeps recently used clips while evicting by byte budget before the entry lim
     expect(decode).toHaveBeenCalledTimes(capacity + 1);
     await request(1);
     expect(decode).toHaveBeenCalledTimes(capacity + 2);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

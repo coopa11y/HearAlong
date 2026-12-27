@@ -1,15 +1,14 @@
 """FFmpeg and ffprobe calls survive non-ASCII metadata and never read the console."""
 
 import json
-import os
 import locale
+import os
 import subprocess
 import sys
 
 import numpy as np
 import pytest
 import soundfile as sf
-
 from hearalong_companion_engine.media.mux import mux_ad_track
 from hearalong_companion_engine.media.probe import probe
 from hearalong_companion_engine.models import MediaInfo, StreamInfo
@@ -24,7 +23,9 @@ ATTACHMENT_NAME = "フォント-ō.ttf"
 def _ffmpeg(*args):
     subprocess.run(
         [_find_binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     )
 
 
@@ -41,12 +42,32 @@ def titled_media(tmp_path_factory):
     font.write_bytes(b"fixture font")
     source = folder / "source.mkv"
     _ffmpeg(
-        "-f", "lavfi", "-i", "color=c=black:s=32x32:r=10:d=1",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
-        "-map", "0:v", "-map", "1:a", "-c:v", "ffv1", "-c:a", "flac",
-        "-metadata", f"title={FORMAT_TITLE}", "-metadata:s:a:0", f"title={STREAM_TITLE}",
-        "-attach", font, "-metadata:s:t:0", "mimetype=application/x-truetype-font",
-        "-metadata:s:t:0", f"filename={ATTACHMENT_NAME}",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=32x32:r=10:d=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=1",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "flac",
+        "-metadata",
+        f"title={FORMAT_TITLE}",
+        "-metadata:s:a:0",
+        f"title={STREAM_TITLE}",
+        "-attach",
+        font,
+        "-metadata:s:t:0",
+        "mimetype=application/x-truetype-font",
+        "-metadata:s:t:0",
+        f"filename={ATTACHMENT_NAME}",
         source,
     )
     return source
@@ -60,9 +81,21 @@ def test_mux_keeps_non_ascii_attachment_names(titled_media, tmp_path, default_wi
     output = tmp_path / "out.mkv"
     mux_ad_track(titled_media, np.zeros(48000, dtype=np.float32), 48000, output)
     raw = subprocess.run(
-        [_find_binary("ffprobe"), "-v", "error", "-select_streams", "t",
-         "-show_entries", "stream_tags", "-of", "json", str(output)],
-        check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        [
+            _find_binary("ffprobe"),
+            "-v",
+            "error",
+            "-select_streams",
+            "t",
+            "-show_entries",
+            "stream_tags",
+            "-of",
+            "json",
+            str(output),
+        ],
+        check=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
     ).stdout
     assert json.loads(raw.decode("utf-8"))["streams"][0]["tags"]["filename"] == ATTACHMENT_NAME
 
@@ -91,18 +124,19 @@ class _Spawned(Exception):
 
 
 def _two_audio_streams(path):
-    streams = [StreamInfo(index=i, codec_type="audio", channels=2, sample_rate=48000, language="eng")
-               for i in (1, 2)]
+    streams = [StreamInfo(index=i, codec_type="audio", channels=2, sample_rate=48000, language="eng") for i in (1, 2)]
     return MediaInfo(path=str(path), duration=1.0, video_streams=[], audio_streams=streams)
 
 
 def _spawn_prep(tmp_path):
     from hearalong_companion_engine.media.prep import _run_ffmpeg_with_progress
+
     _run_ffmpeg_with_progress(["-i", "in.mkv", "out.mkv"], 1.0, None)
 
 
 def _spawn_qc_decode(tmp_path):
     from hearalong_companion_engine.quality import verify_media_sync
+
     source = tmp_path / "rendered.mkv"
     source.write_bytes(b"")
     verify_media_sync(source, work_dir=tmp_path / "qc")
@@ -110,6 +144,7 @@ def _spawn_qc_decode(tmp_path):
 
 def _spawn_qc_hashes(tmp_path):
     from hearalong_companion_engine.quality import verify_video_preservation
+
     for name in ("source.mkv", "rendered.mkv"):
         (tmp_path / name).write_bytes(b"")
     verify_video_preservation(tmp_path / "source.mkv", tmp_path / "rendered.mkv")
@@ -117,6 +152,7 @@ def _spawn_qc_hashes(tmp_path):
 
 def _spawn_decode(tmp_path):
     from hearalong_companion_engine.media.extract import decode_audio
+
     decode_audio(_two_audio_streams(tmp_path / "in.mkv"))
 
 
@@ -182,8 +218,13 @@ def test_failed_decode_stops_ffmpeg_even_behind_a_launcher(tmp_path):
     (tmp_path / "launcher.py").write_text(_LAUNCHER, encoding="utf-8")
     (tmp_path / "scenario.py").write_text(_FAILING_DECODE, encoding="utf-8")
     try:
-        result = subprocess.run([sys.executable, str(tmp_path / "scenario.py"), str(tmp_path / "launcher.py"), str(source)],
-                                capture_output=True, text=True, timeout=30)
+        result = subprocess.run(
+            [sys.executable, str(tmp_path / "scenario.py"), str(tmp_path / "launcher.py"), str(source)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     finally:
         for proc in psutil.process_iter(["cmdline"]):
             if str(source) in " ".join(proc.info["cmdline"] or []):

@@ -1,7 +1,23 @@
-body { padding: var(--gutter); }
-main { max-width: 42rem; margin: 0 auto; }
-li { margin-block: .7rem; }
-.pass { color: var(--success); }
-.fail { color: var(--danger); }
-button { background: var(--primary); color: white; }
-button:hover { background: var(--primary-hover); }
+body {
+  padding: var(--gutter);
+}
+main {
+  max-width: 42rem;
+  margin: 0 auto;
+}
+li {
+  margin-block: 0.7rem;
+}
+.pass {
+  color: var(--success);
+}
+.fail {
+  color: var(--danger);
+}
+button {
+  background: var(--primary);
+  color: white;
+}
+button:hover {
+  background: var(--primary-hover);
+}

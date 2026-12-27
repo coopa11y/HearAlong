@@ -21,7 +21,10 @@ export interface ManagedAccount extends SignedInAccount {
   plexProfileName?: string;
 }
 
-export interface PlexLinkStart { challenge: string; url: string }
+export interface PlexLinkStart {
+  challenge: string;
+  url: string;
+}
 export type PlexLinkStatus = { status: "pending" } | { status: "verified"; profileName: string };
 
 export interface ListeningHistoryEntry {

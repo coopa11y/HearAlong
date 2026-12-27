@@ -4,7 +4,9 @@
   "corruptAudioBytes": "corrupted companion",
   "cases": [
     { "name": "current", "revision": "current", "statFields": true, "damaged": false, "ready": true },
+    { "name": "current-without-stat", "revision": "current", "statFields": false, "damaged": false, "ready": true },
     { "name": "legacy", "revision": "legacy", "statFields": false, "damaged": false, "ready": true },
+    { "name": "legacy-damaged", "revision": "legacy", "statFields": false, "damaged": true, "ready": false },
     { "name": "unsupported", "revision": "unsupported", "statFields": true, "damaged": false, "ready": false },
     { "name": "damaged", "revision": "current", "statFields": true, "damaged": true, "ready": false }
   ]

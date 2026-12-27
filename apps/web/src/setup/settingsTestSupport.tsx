@@ -18,36 +18,85 @@ export const status: SetupStatus = {
     access: { userId: "owner", userName: "Owner", allowAllDevices: true, allowedDevices: [] },
     mediaPaths: [{ embyPath: "/media", containerPath: "/media", readable: true }],
     companionAudio: { source: "embedded", pathMappings: [], processingDevice: "cpu", minimumConfidence: 0.9 },
-    arrIntegration: { enabled: false, sourcePolicy: "keep", retentionDays: 7, automaticRepair: false, companionCandidateLimit: 3, replaceUnhealthyPrimary: false },
+    arrIntegration: {
+      enabled: false,
+      sourcePolicy: "keep",
+      retentionDays: 7,
+      automaticRepair: false,
+      companionCandidateLimit: 3,
+      replaceUnhealthyPrimary: false,
+    },
     playback: { nextEpisodeBehavior: "always", primaryLanguage: "eng" },
     library: { refreshIntervalMinutes: 360 },
   },
 };
 
 export const connection = {
-  serverName: "Test Emby", users: [{ id: "owner", name: "Owner" }],
-  devices: [{ id: "tv", name: "Test TV", shareable: true }], libraries: [{ name: "Movies", paths: ["/media"] }],
+  serverName: "Test Emby",
+  users: [{ id: "owner", name: "Owner" }],
+  devices: [{ id: "tv", name: "Test TV", shareable: true }],
+  libraries: [{ name: "Movies", paths: ["/media"] }],
 };
-export const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
-  status, headers: { "Content-Type": "application/json" },
-});
+export const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 
-export const unmanaged: PluginSettings = { managed: false, policyAvailable: true, plugins: [
-  { capability: "preparation", name: "Companion Preparation", enabled: true, connection: "ready", pluginId: "hearalong.preparation", support: "official" },
-  { capability: "arr", name: "Arr Automation", enabled: true, connection: "ready", pluginId: "hearalong.arr", support: "official" },
-] };
+export const unmanaged: PluginSettings = {
+  managed: false,
+  policyAvailable: true,
+  plugins: [
+    {
+      capability: "preparation",
+      name: "Companion Preparation",
+      enabled: true,
+      connection: "ready",
+      pluginId: "hearalong.preparation",
+      support: "official",
+    },
+    {
+      capability: "arr",
+      name: "Arr Automation",
+      enabled: true,
+      connection: "ready",
+      pluginId: "hearalong.arr",
+      support: "official",
+    },
+  ],
+};
 
-export function renderSettings(initialTab: SettingsTab = "security", onTabChange = vi.fn(), initial = status, mockPlugins = true) {
+export function renderSettings(
+  initialTab: SettingsTab = "security",
+  onTabChange = vi.fn(),
+  initial = status,
+  mockPlugins = true,
+) {
   if (mockPlugins) {
     const fetcher = fetch;
-    vi.stubGlobal("fetch", vi.fn((...args: Parameters<typeof fetch>) => String(args[0]) === "/api/setup/plugins"
-      ? Promise.resolve(json(unmanaged)) : fetcher(...args)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((...args: Parameters<typeof fetch>) =>
+        String(args[0]) === "/api/setup/plugins" ? Promise.resolve(json(unmanaged)) : fetcher(...args),
+      ),
+    );
   }
   function Harness() {
     const [tab, setTab] = useState(initialTab);
     const [current, setStatus] = useState(initial);
-    return <AdminSettings status={current} selectedTab={tab} onTabChange={(next) => { onTabChange(next); setTab(next); }}
-      onStatus={setStatus} onClose={vi.fn()} onSignedOut={vi.fn(async () => undefined)} />;
+    return (
+      <AdminSettings
+        status={current}
+        selectedTab={tab}
+        onTabChange={next => {
+          onTabChange(next);
+          setTab(next);
+        }}
+        onStatus={setStatus}
+        onClose={vi.fn()}
+        onSignedOut={vi.fn(async () => undefined)}
+      />
+    );
   }
   return render(<Harness />);
 }

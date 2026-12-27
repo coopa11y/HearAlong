@@ -3,7 +3,11 @@ import { selectedMediaServer } from "../api/mediaServerUrl.js";
 const browseKeys = ["primary", "companion", "trackType", "media", "q"];
 
 export type BrowseShareFilters = {
-  primaryLanguage: string; companion: string; trackType: string; mediaType: string; search: string;
+  primaryLanguage: string;
+  companion: string;
+  trackType: string;
+  mediaType: string;
+  search: string;
 };
 
 export function clearBrowseUrl() {

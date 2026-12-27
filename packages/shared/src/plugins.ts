@@ -1,5 +1,5 @@
 export const pluginCapabilities = ["preparation", "arr"] as const;
-export type PluginCapability = typeof pluginCapabilities[number];
+export type PluginCapability = (typeof pluginCapabilities)[number];
 
 export interface PluginStatus {
   capability: PluginCapability;

@@ -1,20 +1,27 @@
 import json
-from hashlib import sha256
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 
+import arr_inventory
 import arr_settings
 import arr_topology
-import arr_inventory
 from arr_client import ArrApiError
 
-
 RADARR = {
-    "primary_radarr": {"endpoint": "http://radarr:7878", "libraryRoot": "/movies", "key": sha256(b"fixture-primary").hexdigest()},
-    "ad_radarr": {"endpoint": "http://radarr-ad:7878", "libraryRoot": "/movies", "key": sha256(b"fixture-companion").hexdigest()},
+    "primary_radarr": {
+        "endpoint": "http://radarr:7878",
+        "libraryRoot": "/movies",
+        "key": sha256(b"fixture-primary").hexdigest(),
+    },
+    "ad_radarr": {
+        "endpoint": "http://radarr-ad:7878",
+        "libraryRoot": "/movies",
+        "key": sha256(b"fixture-companion").hexdigest(),
+    },
 }
 REVISION = "12345678-1234-1234-1234-123456789abc"
 
@@ -24,11 +31,19 @@ def edit(roles):
 
 
 def manifest():
-    return {"version": 1, "roles": {
-        role: {"endpoint": row["endpoint"], "arrRoot": row["libraryRoot"], "localRoot": "/" + role,
-               "credentialSha256": "0" * 64, "marker": "hearalong-identity-" + str(index) * 32}
-        for index, (role, row) in enumerate(RADARR.items())
-    }}
+    return {
+        "version": 1,
+        "roles": {
+            role: {
+                "endpoint": row["endpoint"],
+                "arrRoot": row["libraryRoot"],
+                "localRoot": "/" + role,
+                "credentialSha256": "0" * 64,
+                "marker": "hearalong-identity-" + str(index) * 32,
+            }
+            for index, (role, row) in enumerate(RADARR.items())
+        },
+    }
 
 
 class ArrSettingsTests(unittest.TestCase):
@@ -47,13 +62,21 @@ class ArrSettingsTests(unittest.TestCase):
             base = root / "bindings.json"
             base.write_text(json.dumps(bindings))
             active = private / "active.json"
-            active.write_text(json.dumps({"version": 1, "manifestPin": arr_settings.manifest_pin(bindings), "roles": RADARR}))
+            active.write_text(
+                json.dumps({"version": 1, "manifestPin": arr_settings.manifest_pin(bindings), "roles": RADARR})
+            )
             previous = active.read_bytes()
             revision_file = state / "arr-settings-result.json"
             revision_file.write_text('{"revision":"unchanged"}')
-            probe = {"version": 1, "revision": REVISION, "kind": "radarr", "roles": {
-                **RADARR, "primary_radarr": {**RADARR["primary_radarr"], "key": ""},
-            }}
+            probe = {
+                "version": 1,
+                "revision": REVISION,
+                "kind": "radarr",
+                "roles": {
+                    **RADARR,
+                    "primary_radarr": {**RADARR["primary_radarr"], "key": ""},
+                },
+            }
             (intake / "test.json").write_text(json.dumps(probe))
             marker = bindings["roles"]["primary_radarr"]["marker"]
 
@@ -63,21 +86,35 @@ class ArrSettingsTests(unittest.TestCase):
                 self.assertEqual(list(intake.iterdir()), [])
                 if role == "ad_radarr":
                     raise ArrApiError(role, resource, method, 401)
-                return {"system/status": {"appName": "Radarr", "version": "6.2.1"},
-                        "rootfolder": [{"path": "/movies", "accessible": True}],
-                        "filesystem": {"directories": [{"name": marker, "path": f"/movies/{marker}"}]}}[resource]
+                return {
+                    "system/status": {"appName": "Radarr", "version": "6.2.1"},
+                    "rootfolder": [{"path": "/movies", "accessible": True}],
+                    "filesystem": {"directories": [{"name": marker, "path": f"/movies/{marker}"}]},
+                }[resource]
 
-            env = {"HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_ARR_SETTINGS_DIR": str(intake),
-                   "HEARALONG_ARR_ACTIVE_DIR": str(private)}
-            with (patch.dict(os.environ, env),
-                  patch.object(arr_topology, "bound_directory", side_effect=Path),
-                  patch.object(arr_topology, "_request_api", side_effect=read) as network):
+            env = {
+                "HEARALONG_CONTROLLER_ONLY": "1",
+                "HEARALONG_ARR_SETTINGS_DIR": str(intake),
+                "HEARALONG_ARR_ACTIVE_DIR": str(private),
+            }
+            with (
+                patch.dict(os.environ, env),
+                patch.object(arr_topology, "bound_directory", side_effect=Path),
+                patch.object(arr_topology, "_request_api", side_effect=read) as network,
+            ):
                 self.assertFalse(arr_settings.process_settings(state, base))
                 self.assertEqual(network.call_count, 4)
                 report = state / "arr-test-result.json"
-                self.assertEqual(json.loads(report.read_bytes()), {"revision": REVISION, "statuses": {
-                    "primary_radarr": "passed", "ad_radarr": "authentication",
-                }})
+                self.assertEqual(
+                    json.loads(report.read_bytes()),
+                    {
+                        "revision": REVISION,
+                        "statuses": {
+                            "primary_radarr": "passed",
+                            "ad_radarr": "authentication",
+                        },
+                    },
+                )
                 network.reset_mock()
                 probe["roles"]["primary_radarr"]["endpoint"] = "https://unapproved.invalid"
                 (intake / "test.json").write_text(json.dumps(probe))
@@ -93,17 +130,29 @@ class ArrSettingsTests(unittest.TestCase):
     def test_pair_patch_keeps_the_other_current_pair(self):
         sonarr = {"primary_sonarr": {}, "ad_sonarr": {}}
         binding = {**manifest(), "roles": {**manifest()["roles"], **sonarr}}
-        current = {**RADARR, "primary_sonarr": {"endpoint": "https://sonarr.invalid", "libraryRoot": "/tv", "key": "private"},
-                   "ad_sonarr": {"endpoint": "https://sonarr-ad.invalid", "libraryRoot": "/tv", "key": "private-ad"}}
+        current = {
+            **RADARR,
+            "primary_sonarr": {"endpoint": "https://sonarr.invalid", "libraryRoot": "/tv", "key": "private"},
+            "ad_sonarr": {"endpoint": "https://sonarr-ad.invalid", "libraryRoot": "/tv", "key": "private-ad"},
+        }
 
         def read_current(_role, _manifest, previous):
             return previous["endpoint"], "", previous["libraryRoot"], None, "", previous["key"]
 
-        with (patch.object(arr_settings, "active_overrides", return_value=current),
-              patch.object(arr_settings, "read_binding", side_effect=read_current)):
-            merged = arr_settings.requested_roles(binding, {
-                "version": 2, "revision": REVISION, "expectedRevision": None, "kind": "radarr", "roles": {},
-            })
+        with (
+            patch.object(arr_settings, "active_overrides", return_value=current),
+            patch.object(arr_settings, "read_binding", side_effect=read_current),
+        ):
+            merged = arr_settings.requested_roles(
+                binding,
+                {
+                    "version": 2,
+                    "revision": REVISION,
+                    "expectedRevision": None,
+                    "kind": "radarr",
+                    "roles": {},
+                },
+            )
         self.assertEqual(merged, {role: current[role] for role in sonarr})
 
     def test_controller_rejects_a_stale_pair_edit(self):
@@ -127,25 +176,34 @@ class ArrSettingsTests(unittest.TestCase):
                 {"directories": [{"name": marker, "path": f"/movies/{marker}"}]},
             ]
             with patch.object(arr_topology, "_request_api", side_effect=replies) as get:
-                arr_topology.verify_remote("primary_radarr", "/movies", marker, root, "fake",
-                                           "https://approved.invalid:443")
-                self.assertEqual([call.args[2] for call in get.call_args_list],
-                                 ["system/status", "rootfolder", "filesystem"])
+                arr_topology.verify_remote(
+                    "primary_radarr", "/movies", marker, root, "fake", "https://approved.invalid:443"
+                )
+                self.assertEqual(
+                    [call.args[2] for call in get.call_args_list], ["system/status", "rootfolder", "filesystem"]
+                )
                 self.assertTrue(all(call.args[3] == "GET" for call in get.call_args_list))
 
     def test_rejects_unapproved_endpoints_or_partial_pairs_before_contact(self):
         values = manifest()
-        for roles in ({"primary_radarr": RADARR["primary_radarr"]},
-                      {**RADARR, "ad_radarr": {**RADARR["ad_radarr"], "endpoint": "https://unapproved.invalid"}}):
-            with patch.object(arr_topology, "bound_directory", side_effect=Path), patch.object(arr_settings, "verify_remote") as check:
+        for roles in (
+            {"primary_radarr": RADARR["primary_radarr"]},
+            {**RADARR, "ad_radarr": {**RADARR["ad_radarr"], "endpoint": "https://unapproved.invalid"}},
+        ):
+            with (
+                patch.object(arr_topology, "bound_directory", side_effect=Path),
+                patch.object(arr_settings, "verify_remote") as check,
+            ):
                 with self.assertRaises(ValueError):
                     arr_settings.validate_candidate(values, edit(roles))
                 check.assert_not_called()
 
     def test_accepts_only_radarr_and_supports_no_integrations(self):
-        with (patch.object(arr_topology, "bound_directory", side_effect=Path),
-              patch.object(arr_topology, "overlaps", return_value=False),
-              patch.object(arr_settings, "verify_remote") as check):
+        with (
+            patch.object(arr_topology, "bound_directory", side_effect=Path),
+            patch.object(arr_topology, "overlaps", return_value=False),
+            patch.object(arr_settings, "verify_remote") as check,
+        ):
             self.assertEqual(arr_settings.validate_candidate(manifest(), edit(RADARR)), RADARR)
             self.assertEqual(check.call_count, 2)
             check.reset_mock()
@@ -164,14 +222,24 @@ class ArrSettingsTests(unittest.TestCase):
             base = root / "bindings.json"
             base.write_text(json.dumps(manifest()))
             active = private / "active.json"
-            active.write_text(json.dumps({"version": 1, "manifestPin": arr_settings.manifest_pin(manifest()), "roles": RADARR}))
+            active.write_text(
+                json.dumps({"version": 1, "manifestPin": arr_settings.manifest_pin(manifest()), "roles": RADARR})
+            )
             original = active.read_bytes()
             (intake / "pending.json").write_text(json.dumps(edit(RADARR)))
-            with (patch.dict(os.environ, {"HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_ARR_SETTINGS_DIR": str(intake),
-                                          "HEARALONG_ARR_ACTIVE_DIR": str(private)}),
-                  patch.object(arr_topology, "bound_directory", side_effect=Path),
-                  patch.object(arr_topology, "overlaps", return_value=False),
-                  patch.object(arr_settings, "verify_remote", side_effect=RuntimeError("bad fixture key"))):
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "HEARALONG_CONTROLLER_ONLY": "1",
+                        "HEARALONG_ARR_SETTINGS_DIR": str(intake),
+                        "HEARALONG_ARR_ACTIVE_DIR": str(private),
+                    },
+                ),
+                patch.object(arr_topology, "bound_directory", side_effect=Path),
+                patch.object(arr_topology, "overlaps", return_value=False),
+                patch.object(arr_settings, "verify_remote", side_effect=RuntimeError("bad fixture key")),
+            ):
                 self.assertTrue(arr_settings.process_settings(state, base))
                 self.assertEqual(active.read_bytes(), original)
             result = json.loads((state / "arr-settings-result.json").read_bytes())
@@ -188,17 +256,26 @@ class ArrSettingsTests(unittest.TestCase):
             base = root / "bindings.json"
             base.write_text(json.dumps(manifest()))
             (intake / "pending.json").write_text(json.dumps(edit(RADARR)))
-            env = {"HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_ARR_SETTINGS_DIR": str(intake),
-                   "HEARALONG_ARR_ACTIVE_DIR": str(private)}
+            env = {
+                "HEARALONG_CONTROLLER_ONLY": "1",
+                "HEARALONG_ARR_SETTINGS_DIR": str(intake),
+                "HEARALONG_ARR_ACTIVE_DIR": str(private),
+            }
             for role in RADARR:
                 (root / role).mkdir()
-            with (patch.dict(os.environ, env), patch.object(arr_topology, "bound_directory", side_effect=lambda name: root / Path(name).name),
-                  patch.object(arr_topology, "overlaps", return_value=False), patch.object(arr_settings, "verify_remote") as verify):
+            with (
+                patch.dict(os.environ, env),
+                patch.object(arr_topology, "bound_directory", side_effect=lambda name: root / Path(name).name),
+                patch.object(arr_topology, "overlaps", return_value=False),
+                patch.object(arr_settings, "verify_remote") as verify,
+            ):
                 self.assertIsNone(arr_settings.active_overrides(manifest()))
                 self.assertFalse((private / "active.json").exists())
-                with patch.object(arr_inventory, "apply_inventory_rebinds", side_effect=OSError("fixture interrupted")):
-                    with self.assertRaises(OSError):
-                        arr_settings.process_settings(state, base)
+                with (
+                    patch.object(arr_inventory, "apply_inventory_rebinds", side_effect=OSError("fixture interrupted")),
+                    self.assertRaises(OSError),
+                ):
+                    arr_settings.process_settings(state, base)
                 self.assertFalse((state / "arr-settings-result.json").exists())
                 self.assertEqual(json.loads((state / "arr-settings-pending.json").read_bytes()), {"revision": REVISION})
                 self.assertEqual(list(intake.iterdir()), [])
@@ -207,14 +284,19 @@ class ArrSettingsTests(unittest.TestCase):
                 self.assertEqual(verify.call_count, 2)  # No repeat verification on recovery.
                 self.assertEqual(arr_settings.active_overrides(manifest()), RADARR)
                 self.assertFalse((private / "prepared.json").exists())
-                self.assertEqual(json.loads((state / "arr-settings-result.json").read_bytes()),
-                                 {"revision": REVISION, "result": "applied"})
+                self.assertEqual(
+                    json.loads((state / "arr-settings-result.json").read_bytes()),
+                    {"revision": REVISION, "result": "applied"},
+                )
                 self.assertNotIn(RADARR["primary_radarr"]["key"], (state / "arr-connections.json").read_text())
 
     def test_controller_refuses_to_use_intake_as_private_storage(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = str(Path(temp).resolve())
-            env = {"HEARALONG_CONTROLLER_ONLY": "1", "HEARALONG_ARR_SETTINGS_DIR": directory,
-                   "HEARALONG_ARR_ACTIVE_DIR": directory}
+            env = {
+                "HEARALONG_CONTROLLER_ONLY": "1",
+                "HEARALONG_ARR_SETTINGS_DIR": directory,
+                "HEARALONG_ARR_ACTIVE_DIR": directory,
+            }
             with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, "separate mounts"):
                 arr_settings.settings_root()

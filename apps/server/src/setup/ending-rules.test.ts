@@ -18,8 +18,11 @@ it("saves both rule types without replacing other titles or exposing paths", asy
       saveEndingRule(issueId(first), { mode: "percentage", value: 92 }),
       saveEndingRule(issueId(second), { mode: "timestamp", value: 6160 }),
     ]);
-    await expect(saveEndingRule(issueId(first), { mode: "strict" }, () => { throw new Error("Authorization changed"); }))
-      .rejects.toThrow("Authorization changed");
+    await expect(
+      saveEndingRule(issueId(first), { mode: "strict" }, () => {
+        throw new Error("Authorization changed");
+      }),
+    ).rejects.toThrow("Authorization changed");
     const rules = JSON.parse(await readFile(path.join(directory, "endings.json"), "utf8"));
     expect(rules).toEqual({ [first]: 92, [second]: { seconds: 6160 } });
     expect((await readEndingSettings()).defaultPercentage).toBeNull();
@@ -29,8 +32,14 @@ it("saves both rule types without replacing other titles or exposing paths", asy
     ]);
     await expect(saveEndingRule(issueId(first), { mode: "percentage", value: 75 })).rejects.toThrow();
     await expect(saveEndingRule(issueId("/media/unknown.mkv"), null)).rejects.toThrow();
-    await Promise.all([saveEndingRule("default", { mode: "percentage", value: 92 }), saveEndingRule(issueId(first), { mode: "strict" })]);
-    expect(await readEndingSettings()).toMatchObject({ defaultPercentage: 92, titles: [{ rule: { mode: "strict" } }, { rule: { mode: "timestamp", value: 6160 } }] });
+    await Promise.all([
+      saveEndingRule("default", { mode: "percentage", value: 92 }),
+      saveEndingRule(issueId(first), { mode: "strict" }),
+    ]);
+    expect(await readEndingSettings()).toMatchObject({
+      defaultPercentage: 92,
+      titles: [{ rule: { mode: "strict" } }, { rule: { mode: "timestamp", value: 6160 } }],
+    });
     await expect(saveEndingRule("default", { mode: "timestamp", value: 100 })).rejects.toThrow();
     await saveEndingRule(issueId(first), null);
     expect((await readEndingSettings()).titles[0]?.rule).toBeNull();

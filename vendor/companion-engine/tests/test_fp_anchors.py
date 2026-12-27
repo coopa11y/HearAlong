@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from hearalong_companion_engine.align.candidate_lattice import augment_lattice_with_fingerprint
 from hearalong_companion_engine.align.confidence import compute_confidence
 from hearalong_companion_engine.align.fingerprint import FingerprintResult, FingerprintSpan
@@ -57,8 +56,7 @@ def test_augment_fills_starved_windows() -> None:
     for w in lattice:
         if not w.candidates:
             continue
-        expected = OFF_A if w.source_center < STEP_T - 2.0 else (
-            OFF_B if w.source_center > STEP_T + 2.0 else None)
+        expected = OFF_A if w.source_center < STEP_T - 2.0 else (OFF_B if w.source_center > STEP_T + 2.0 else None)
         if expected is None:
             continue
         best = w.candidates[0]
@@ -71,7 +69,8 @@ def test_decoded_path_follows_fingerprint() -> None:
     fp = _fake_fp()
     augment_lattice_with_fingerprint(lattice, fp)
     points, _cost = decode_warp_path(
-        lattice, offset_hint_fn=lambda t: fp.offset_at(t) or 0.0,
+        lattice,
+        offset_hint_fn=lambda t: fp.offset_at(t) or 0.0,
     )
     assert len(points) == len(lattice)
     for p in points:
@@ -87,10 +86,16 @@ def test_fp_anchored_confidence_clears_gate() -> None:
     fp = _fake_fp()
     augment_lattice_with_fingerprint(lattice, fp)
     points, _cost = decode_warp_path(
-        lattice, offset_hint_fn=lambda t: fp.offset_at(t) or 0.0,
+        lattice,
+        offset_hint_fn=lambda t: fp.offset_at(t) or 0.0,
     )
     _fns, _ranges, warp_path = fit_warp_function(points, AD_DUR, VID_DUR)
     confidence, _warnings = compute_confidence(
-        [], [], AD_DUR, VID_DUR, mode="warp", warp_path=warp_path,
+        [],
+        [],
+        AD_DUR,
+        VID_DUR,
+        mode="warp",
+        warp_path=warp_path,
     )
     assert confidence >= 0.70

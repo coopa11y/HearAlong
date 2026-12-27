@@ -24,8 +24,12 @@ def test_monotonic_filter_survives_bad_first_anchor() -> None:
 
 def test_monotonic_filter_still_monotone() -> None:
     anchors = [
-        _anchor(0.0, 10.0), _anchor(2.0, 14.0), _anchor(4.0, 12.0),
-        _anchor(6.0, 16.0), _anchor(8.0, 15.0), _anchor(10.0, 18.0),
+        _anchor(0.0, 10.0),
+        _anchor(2.0, 14.0),
+        _anchor(4.0, 12.0),
+        _anchor(6.0, 16.0),
+        _anchor(8.0, 15.0),
+        _anchor(10.0, 18.0),
     ]
     kept = _monotonic_filter(anchors)
     tgts = [a.target_time for a in kept]
@@ -37,10 +41,7 @@ def test_enforce_monotonicity_prefers_confidence() -> None:
     """A high-confidence point outweighs a longer chain of near-noise points
     (an unweighted LIS would keep the longer chain and drop it)."""
     strong = WarpPoint(source_time=5.0, target_time=100.0, confidence=0.9)
-    weak = [
-        WarpPoint(source_time=2.0 * i, target_time=10.0 + 2.0 * i, confidence=0.06)
-        for i in range(6)
-    ]
+    weak = [WarpPoint(source_time=2.0 * i, target_time=10.0 + 2.0 * i, confidence=0.06) for i in range(6)]
     kept = _enforce_monotonicity(weak + [strong])
     assert strong in kept
 

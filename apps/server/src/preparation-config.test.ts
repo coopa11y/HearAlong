@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { preparationConfidenceFromEnvironment, preparationControlRoot, preparationStateFile } from "./preparation-config.js";
+import {
+  preparationConfidenceFromEnvironment,
+  preparationControlRoot,
+  preparationStateFile,
+} from "./preparation-config.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
